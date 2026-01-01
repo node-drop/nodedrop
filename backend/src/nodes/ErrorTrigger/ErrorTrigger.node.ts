@@ -50,7 +50,7 @@ export interface WorkflowErrorData {
  */
 export const ErrorTriggerNode: NodeDefinition = {
   displayName: "Error Trigger",
-  name: "errorTrigger",
+  name: "error-trigger",
   group: ["trigger"],
   category: "trigger",
   triggerType: "error",

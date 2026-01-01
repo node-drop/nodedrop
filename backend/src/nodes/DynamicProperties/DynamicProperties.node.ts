@@ -15,7 +15,7 @@ import {
  */
 export const DynamicPropertiesNode: NodeDefinition = {
   displayName: "Dynamic Properties Example",
-  name: "dynamicPropertiesExample",
+  name: "dynamic-properties-example",
   group: ["transform"],
   description: "Example node showing how properties can be defined as a function for dynamic generation",
   version: 2,

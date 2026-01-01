@@ -6,7 +6,7 @@ import {
 
 export const ScheduleTriggerNode: NodeDefinition = {
   displayName: "Schedule Trigger",
-  name: "scheduleTrigger",
+  name: "schedule-trigger",
   group: ["trigger"],
   category: "trigger",
   triggerType: "schedule",

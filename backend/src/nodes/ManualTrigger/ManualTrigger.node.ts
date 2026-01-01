@@ -6,7 +6,7 @@ import {
 
 export const ManualTriggerNode: NodeDefinition = {
   displayName: "Manual Trigger",
-  name: "manualTrigger",
+  name: "manual-trigger",
   group: ["trigger"],
   category: "trigger",
   triggerType: "manual",

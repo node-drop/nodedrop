@@ -12,7 +12,7 @@ import {
  */
 export const DataPreviewNode: NodeDefinition = {
     displayName: "Data Preview",
-    name: "dataPreview",
+    name: "data-preview",
     group: ["transform"],
     version: 2,
     description: "Display data in a terminal-like collapsible preview for testing and debugging",

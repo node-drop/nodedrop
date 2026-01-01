@@ -6,7 +6,7 @@ import {
 
 export const WebhookTriggerNode: NodeDefinition = {
   displayName: "Webhook Trigger",
-  name: "webhookTrigger",
+  name: "webhook-trigger",
   group: ["trigger"],
   category: "trigger",
   triggerType: "webhook",

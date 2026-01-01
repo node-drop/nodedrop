@@ -6,7 +6,7 @@ import {
 
 export const WorkflowCalledNode: NodeDefinition = {
   displayName: "Called by Workflow",
-  name: "workflowCalled",
+  name: "workflow-called",
   group: ["trigger"],
   category: "trigger",
   triggerType: "workflow-called",

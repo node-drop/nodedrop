@@ -2,7 +2,7 @@ import { NodeDefinition, NodeExecutionContext, NodeInputData, NodeOutputData } f
 
 export const TestUploadNode: NodeDefinition = {
   displayName: "Test Upload Node",
-  name: "testUpload",
+  name: "test-upload",
   group: ["Custom"],
   version: 2,
   description: "A test node uploaded via ZIP",

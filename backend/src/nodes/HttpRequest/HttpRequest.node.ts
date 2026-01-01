@@ -10,7 +10,7 @@ import { UrlSecurityValidator } from "../../utils/security/UrlSecurityValidator"
 
 export const HttpRequestNode: NodeDefinition = {
   displayName: "HTTP Request",
-  name: "httpRequest",
+  name: "http-request",
   group: ["transform"],
   version: 2,
   description: "Make HTTP requests to any URL with support for authentication, headers, and body data.",

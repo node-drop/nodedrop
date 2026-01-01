@@ -16,7 +16,7 @@ import {
  */
 export const IfElseNode: NodeDefinition = {
     displayName: "IF",
-    name: "ifElse",
+    name: "if-else",
     group: ["transform"],
     version: 2,
     description: "Route data based on conditions. Simple, Combine, or Grouped modes.",

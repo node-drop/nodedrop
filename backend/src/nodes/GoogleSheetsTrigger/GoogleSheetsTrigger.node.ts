@@ -6,7 +6,7 @@ import {
 
 export const GoogleSheetsTriggerNode: NodeDefinition = {
   displayName: "Google Sheets Trigger",
-  name: "googleSheetsTrigger",
+  name: "google-sheets-trigger",
   group: ["trigger"],
   category: "trigger",
   version: 2,

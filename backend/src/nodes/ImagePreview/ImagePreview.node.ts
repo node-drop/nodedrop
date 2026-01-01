@@ -12,7 +12,7 @@ import {
  */
 export const ImagePreviewNode: NodeDefinition = {
   displayName: "Image Preview",
-  name: "imagePreview",
+  name: "image-preview",
   group: ["transform"],
   version: 2,
   description: "Display and preview images from URL with real-time rendering",

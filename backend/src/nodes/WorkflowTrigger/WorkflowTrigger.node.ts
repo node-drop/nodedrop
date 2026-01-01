@@ -7,7 +7,7 @@ import { WorkflowTriggerHelper } from "./WorkflowTriggerHelper";
 
 export const WorkflowTriggerNode: NodeDefinition = {
   displayName: "Trigger Workflow",
-  name: "workflowTrigger",
+  name: "workflow-trigger",
   group: ["automation"],
   category: "action",
   version: 2,

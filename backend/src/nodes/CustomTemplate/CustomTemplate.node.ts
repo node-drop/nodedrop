@@ -17,7 +17,7 @@ import {
  */
 export const CustomTemplateNode: NodeDefinition = {
   displayName: "Custom Template Example",
-  name: "customTemplateExample",
+  name: "custom-template-example",
   group: ["transform"],
 
   description: "Example node showing how to use custom templates in form configuration",
