@@ -2,7 +2,7 @@ import AdmZip from "adm-zip";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { db } from "../config/database";
-import { eq } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { logger } from "../utils/logger";
 
@@ -969,11 +969,17 @@ export class CustomNodeUploadHandler {
     return basename.replace(".node", "").replace(/[^a-zA-Z0-9]/g, "");
   }
 
-  private async saveNodeType(nodeDefinition: NodeDefinition): Promise<any> {
+  private async saveNodeType(nodeDefinition: NodeDefinition, workspaceId?: string): Promise<any> {
     try {
-      // Check if node type already exists
+      // Check if node type already exists for this workspace
+      // With composite unique key, we need to check (name, workspace_id)
       const existingNode = await db.query.nodeTypes.findFirst({
-        where: eq(schema.nodeTypes.name, nodeDefinition.type),
+        where: and(
+          eq(schema.nodeTypes.name, nodeDefinition.type),
+          workspaceId 
+            ? eq(schema.nodeTypes.workspaceId, workspaceId)
+            : isNull(schema.nodeTypes.workspaceId)
+        ),
       });
 
       if (existingNode) {
@@ -994,14 +1000,21 @@ export class CustomNodeUploadHandler {
             color: nodeDefinition.color,
             active: true,
             updatedAt: new Date(),
+            // Don't update isCore, workspaceId, packageVersion, or packageId on update
           })
-          .where(eq(schema.nodeTypes.name, nodeDefinition.type));
+          .where(and(
+            eq(schema.nodeTypes.name, nodeDefinition.type),
+            workspaceId 
+              ? eq(schema.nodeTypes.workspaceId, workspaceId)
+              : isNull(schema.nodeTypes.workspaceId)
+          ));
       } else {
         // Create new node
+        // Custom uploaded nodes are NOT core and are currently global (workspace_id = NULL)
+        // TODO: When workspace-specific installation is implemented, pass workspaceId
         return await db.insert(schema.nodeTypes).values({
           name: nodeDefinition.type,
           displayName: nodeDefinition.displayName,
-          name: nodeDefinition.name,
           group: nodeDefinition.group,
           version: nodeDefinition.version || 1,
           description: nodeDefinition.description,
@@ -1012,6 +1025,10 @@ export class CustomNodeUploadHandler {
           icon: nodeDefinition.icon,
           color: nodeDefinition.color,
           active: true,
+          isCore: false, // Custom uploaded nodes are never core
+          workspaceId: workspaceId || null, // NULL = globally available for now
+          packageVersion: '1.0.0', // Default version for uploaded packages
+          // packageId will be set later when we implement NodePackageManager integration
         });
       }
     } catch (error) {

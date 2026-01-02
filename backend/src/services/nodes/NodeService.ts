@@ -28,8 +28,17 @@ interface WorkspaceQueryOptions {
   workspaceId?: string;
 }
 
+/**
+ * Node registry entry with workspace context
+ */
+interface NodeRegistryEntry {
+  definition: NodeDefinition;
+  isCore: boolean;
+  workspaceId: string | null;
+}
+
 export class NodeService {
-  private nodeRegistry = new Map<string, NodeDefinition>();
+  private nodeRegistry = new Map<string, NodeRegistryEntry>();
   private secureExecutionService: SecureExecutionService;
   private initialized = false;
 
@@ -40,6 +49,7 @@ export class NodeService {
   /**
    * Load built-in nodes into memory only (no DB registration, no embeddings)
    * Call this explicitly during server startup
+   * All built-in nodes are marked as core nodes
    */
   async loadBuiltInNodes(): Promise<void> {
     if (this.initialized) return;
@@ -50,11 +60,15 @@ export class NodeService {
       const builtInNodeInfos = await nodeDiscovery.loadAllNodes();
       
       for (const nodeInfo of builtInNodeInfos) {
-        this.nodeRegistry.set(nodeInfo.definition.name, nodeInfo.definition);
+        this.nodeRegistry.set(nodeInfo.definition.name, {
+          definition: nodeInfo.definition,
+          isCore: true, // All built-in nodes are core
+          workspaceId: null // Core nodes have no workspace
+        });
       }
       
       this.initialized = true;
-      logger.info(`Loaded ${this.nodeRegistry.size} nodes into memory`);
+      logger.info(`Loaded ${this.nodeRegistry.size} core nodes into memory`);
     } catch (error) {
       logger.error('Failed to load built-in nodes into memory', { error });
     }
@@ -278,11 +292,17 @@ export class NodeService {
         };
       }
 
-      // Check if node already exists
+      // Check if node already exists FOR THIS WORKSPACE
+      // With composite unique key, we need to check (name, workspaceId)
       let existingNode;
       try {
         existingNode = await db.query.nodeTypes.findFirst({
-          where: eq(nodeTypes.name, name),
+          where: and(
+            eq(nodeTypes.name, name),
+            options?.workspaceId 
+              ? eq(nodeTypes.workspaceId, options.workspaceId)
+              : isNull(nodeTypes.workspaceId)
+          ),
         });
       } catch (dbError) {
         const errorMsg = dbError instanceof Error ? dbError.message : 'Database query failed';
@@ -300,7 +320,7 @@ export class NodeService {
 
       try {
         if (existingNode) {
-          // Update existing node
+          // Update existing node for this workspace
           await db
             .update(nodeTypes)
             .set({
@@ -324,7 +344,12 @@ export class NodeService {
               // Don't update active status on update - preserve user's choice
               // Don't update workspaceId on update - preserve original workspace
             })
-            .where(eq(nodeTypes.name, name));
+            .where(and(
+              eq(nodeTypes.name, name),
+              options?.workspaceId 
+                ? eq(nodeTypes.workspaceId, options.workspaceId)
+                : isNull(nodeTypes.workspaceId)
+            ));
         } else {
           // Create new node
           await db.insert(nodeTypes).values({
@@ -384,8 +409,12 @@ export class NodeService {
         };
       }
 
-      // Store in memory registry
-      this.nodeRegistry.set(nodeDefinition.name, nodeDefinition);
+      // Store in memory registry with workspace context
+      this.nodeRegistry.set(nodeDefinition.name, {
+        definition: nodeDefinition,
+        isCore: isCore,
+        workspaceId: options?.workspaceId || null
+      });
 
       // Note: Embeddings are generated separately via `bun run nodes:index` command
       // This keeps server startup fast and avoids loading the embedding model
@@ -420,16 +449,26 @@ export class NodeService {
 
   /**
    * Unregister a node type (sets inactive in database)
+   * With composite unique key, we need workspace context
    */
-  async unregisterNode(nodeType: string): Promise<void> {
+  async unregisterNode(nodeType: string, options?: WorkspaceQueryOptions): Promise<void> {
     try {
       await db
         .update(nodeTypes)
         .set({ active: false, updatedAt: new Date() })
-        .where(eq(nodeTypes.name, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      this.nodeRegistry.delete(nodeType);
-      logger.info(`Node type unregistered: ${nodeType}`);
+      // Only remove from registry if it's a core node (no workspace)
+      if (!options?.workspaceId) {
+        this.nodeRegistry.delete(nodeType);
+      }
+      
+      logger.info(`Node type unregistered: ${nodeType}`, { workspaceId: options?.workspaceId });
     } catch (error) {
       logger.error('Failed to unregister node', { error, nodeType });
       throw new Error(
@@ -455,65 +494,77 @@ export class NodeService {
 
   /**
    * Get all available node types from in-memory registry (live definitions)
+   * Filters by workspace: returns core nodes + workspace-specific nodes
    */
   async getNodeTypes(options?: WorkspaceQueryOptions): Promise<NodeTypeInfo[]> {
     try {
       const nodeTypesFromRegistry: NodeTypeInfo[] = [];
 
-      // First, get live node definitions from in-memory registry
-      for (const [name, nodeDefinition] of this.nodeRegistry.entries()) {
-        nodeTypesFromRegistry.push({
-          name: name,
-          displayName: nodeDefinition.displayName,
-          description: nodeDefinition.description,
-          group: nodeDefinition.group,
-          version: nodeDefinition.version,
-          defaults: nodeDefinition.defaults || {},
-          inputs: nodeDefinition.inputs,
-          outputs: nodeDefinition.outputs,
-          inputNames: nodeDefinition.inputNames,
-          outputNames: nodeDefinition.outputNames,
-          serviceInputs: nodeDefinition.serviceInputs,
-          inputsConfig: nodeDefinition.inputsConfig,
-          properties: this.resolveProperties(nodeDefinition.properties || []),
-          credentials: nodeDefinition.credentials,
-          credentialSelector: nodeDefinition.credentialSelector,
-          icon: nodeDefinition.icon,
-          color: nodeDefinition.color,
-          category: nodeDefinition.category,
-          triggerType: nodeDefinition.triggerType,
-          executionCapability:
-            nodeDefinition.executionCapability ||
-            this.getExecutionCapability(nodeDefinition),
-          canExecuteIndividually:
-            nodeDefinition.canExecuteIndividually ??
-            this.canExecuteIndividually(nodeDefinition),
-          canBeDisabled: nodeDefinition.canBeDisabled ?? true,
-        });
+      // Filter registry by workspace
+      for (const [name, entry] of this.nodeRegistry.entries()) {
+        // Include if:
+        // 1. It's a core node (isCore = true), OR
+        // 2. It belongs to the requested workspace
+        const shouldInclude = 
+          entry.isCore || 
+          (options?.workspaceId && entry.workspaceId === options.workspaceId);
+        
+        if (shouldInclude) {
+          nodeTypesFromRegistry.push({
+            name: name,
+            displayName: entry.definition.displayName,
+            description: entry.definition.description,
+            group: entry.definition.group,
+            version: entry.definition.version,
+            defaults: entry.definition.defaults || {},
+            inputs: entry.definition.inputs,
+            outputs: entry.definition.outputs,
+            inputNames: entry.definition.inputNames,
+            outputNames: entry.definition.outputNames,
+            serviceInputs: entry.definition.serviceInputs,
+            inputsConfig: entry.definition.inputsConfig,
+            properties: this.resolveProperties(entry.definition.properties || []),
+            credentials: entry.definition.credentials,
+            credentialSelector: entry.definition.credentialSelector,
+            icon: entry.definition.icon,
+            color: entry.definition.color,
+            category: entry.definition.category,
+            triggerType: entry.definition.triggerType,
+            executionCapability:
+              entry.definition.executionCapability ||
+              this.getExecutionCapability(entry.definition),
+            canExecuteIndividually:
+              entry.definition.canExecuteIndividually ??
+              this.canExecuteIndividually(entry.definition),
+            canBeDisabled: entry.definition.canBeDisabled ?? true,
+          });
+        }
       }
 
-      // If registry is empty, fallback to database
+      // If registry is empty, fallback to database with workspace filter
       if (nodeTypesFromRegistry.length === 0) {
         logger.warn('Node registry is empty, falling back to database');
         
-        const whereConditions = [eq(nodeTypes.active, true)];
-        
-        // Include workspace-specific custom nodes if workspaceId provided
         let dbNodeTypes;
         if (options?.workspaceId) {
+          // Get core nodes + workspace-specific nodes
           dbNodeTypes = await db.query.nodeTypes.findMany({
             where: and(
               eq(nodeTypes.active, true),
               or(
-                isNull(nodeTypes.workspaceId),
+                eq(nodeTypes.isCore, true),
                 eq(nodeTypes.workspaceId, options.workspaceId)
               )
             ),
             orderBy: (t) => t.displayName,
           });
         } else {
+          // Only core nodes if no workspace specified
           dbNodeTypes = await db.query.nodeTypes.findMany({
-            where: and(eq(nodeTypes.active, true), isNull(nodeTypes.workspaceId)),
+            where: and(
+              eq(nodeTypes.active, true),
+              eq(nodeTypes.isCore, true)
+            ),
             orderBy: (t) => t.displayName,
           });
         }
@@ -556,15 +607,15 @@ export class NodeService {
    */
   getNodeDefinitionSync(nodeType: string): NodeDefinition | null {
     try {
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (!nodeDefinition) {
+      const entry = this.nodeRegistry.get(nodeType);
+      if (!entry) {
         logger.warn(`Node definition not found in registry: ${nodeType}`, {
           nodeType,
           registrySize: this.nodeRegistry.size,
           availableNodes: Array.from(this.nodeRegistry.keys()).slice(0, 10), // Show first 10
         });
       }
-      return nodeDefinition || null;
+      return entry ? entry.definition : null;
     } catch (error) {
       logger.error(`Failed to get node definition for ${nodeType}`, { error });
       return null;
@@ -577,9 +628,9 @@ export class NodeService {
   async getNodeDefinition(nodeType: string): Promise<NodeDefinition | null> {
     try {
       await this.waitForInitialization();
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (nodeDefinition) {
-        return nodeDefinition;
+      const entry = this.nodeRegistry.get(nodeType);
+      if (entry) {
+        return entry.definition;
       }
       return null;
     } catch (error) {
@@ -595,9 +646,10 @@ export class NodeService {
     try {
       await this.waitForInitialization();
 
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
+      const entry = this.nodeRegistry.get(nodeType);
 
-      if (nodeDefinition) {
+      if (entry) {
+        const nodeDefinition = entry.definition;
         return {
           name: nodeType,
           displayName: nodeDefinition.displayName,
@@ -654,6 +706,44 @@ export class NodeService {
   }
 
   /**
+   * Check if a workspace can access a specific node type
+   * Core nodes are accessible to all workspaces
+   * Workspace-specific nodes only accessible to that workspace
+   */
+  async canAccessNode(
+    nodeType: string,
+    workspaceId?: string
+  ): Promise<boolean> {
+    try {
+      // Check in-memory registry first
+      const entry = this.nodeRegistry.get(nodeType);
+      if (entry) {
+        // Core nodes are accessible to all
+        if (entry.isCore) return true;
+        
+        // Workspace-specific nodes only accessible to that workspace
+        return entry.workspaceId === workspaceId;
+      }
+
+      // Fallback to database
+      const node = await db.query.nodeTypes.findFirst({
+        where: eq(nodeTypes.name, nodeType),
+      });
+
+      if (!node) return false;
+
+      // Core nodes are accessible to all
+      if (node.isCore) return true;
+
+      // Workspace-specific nodes only accessible to that workspace
+      return node.workspaceId === workspaceId;
+    } catch (error) {
+      logger.error('Failed to check node access', { error, nodeType, workspaceId });
+      return false;
+    }
+  }
+
+  /**
    * Execute a node securely
    */
   async executeNode(
@@ -678,8 +768,8 @@ export class NodeService {
     try {
       await this.waitForInitialization();
 
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (!nodeDefinition) {
+      const entry = this.nodeRegistry.get(nodeType);
+      if (!entry) {
         logger.error(`Node type not found in registry during execution`, {
           nodeType,
           registrySize: this.nodeRegistry.size,
@@ -687,6 +777,8 @@ export class NodeService {
         });
         throw new Error(`Node type not found: ${nodeType}`);
       }
+
+      const nodeDefinition = entry.definition;
 
       const inputValidation =
         this.secureExecutionService.validateInputData(inputData);
@@ -1066,20 +1158,27 @@ export class NodeService {
   }
 
   /**
-   * Activate a node type
+   * Activate a node type for a specific workspace
+   * With composite unique key, we need workspace context
    */
   async activateNode(
-    nodeType: string
+    nodeType: string,
+    options?: WorkspaceQueryOptions
   ): Promise<{ success: boolean; message: string }> {
     try {
       const existingNode = await db.query.nodeTypes.findFirst({
-        where: eq(nodeTypes.name, nodeType),
+        where: and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ),
       });
 
       if (!existingNode) {
         return {
           success: false,
-          message: `Node type '${nodeType}' not found`,
+          message: `Node type '${nodeType}' not found${options?.workspaceId ? ' in this workspace' : ''}`,
         };
       }
 
@@ -1093,9 +1192,14 @@ export class NodeService {
       await db
         .update(nodeTypes)
         .set({ active: true, updatedAt: new Date() })
-        .where(eq(nodeTypes.name, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      logger.info('Node type activated', { nodeType });
+      logger.info('Node type activated', { nodeType, workspaceId: options?.workspaceId });
       return {
         success: true,
         message: `Node type '${nodeType}' activated successfully`,
@@ -1110,20 +1214,27 @@ export class NodeService {
   }
 
   /**
-   * Deactivate a node type
+   * Deactivate a node type for a specific workspace
+   * With composite unique key, we need workspace context
    */
   async deactivateNode(
-    nodeType: string
+    nodeType: string,
+    options?: WorkspaceQueryOptions
   ): Promise<{ success: boolean; message: string }> {
     try {
       const existingNode = await db.query.nodeTypes.findFirst({
-        where: eq(nodeTypes.name, nodeType),
+        where: and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ),
       });
 
       if (!existingNode) {
         return {
           success: false,
-          message: `Node type '${nodeType}' not found`,
+          message: `Node type '${nodeType}' not found${options?.workspaceId ? ' in this workspace' : ''}`,
         };
       }
 
@@ -1137,9 +1248,14 @@ export class NodeService {
       await db
         .update(nodeTypes)
         .set({ active: false, updatedAt: new Date() })
-        .where(eq(nodeTypes.name, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      logger.info('Node type deactivated', { nodeType });
+      logger.info('Node type deactivated', { nodeType, workspaceId: options?.workspaceId });
       return {
         success: true,
         message: `Node type '${nodeType}' deactivated successfully`,
@@ -1393,9 +1509,17 @@ export class NodeService {
       const errors: string[] = [];
       
       // Add all nodes to the registry (without writing to database)
-      for (const nodeInfo of allNodeInfos) {
+      // Built-in nodes are core, custom nodes are not
+      for (let i = 0; i < allNodeInfos.length; i++) {
+        const nodeInfo = allNodeInfos[i];
+        const isBuiltIn = i < builtInNodeInfos.length;
+        
         try {
-          this.nodeRegistry.set(nodeInfo.definition.name, nodeInfo.definition);
+          this.nodeRegistry.set(nodeInfo.definition.name, {
+            definition: nodeInfo.definition,
+            isCore: isBuiltIn, // Built-in nodes are core
+            workspaceId: null // No workspace context in this method
+          });
           loaded++;
         } catch (error) {
           const errorMsg = `Failed to load ${nodeInfo.definition.name}: ${error instanceof Error ? error.message : 'Unknown error'}`;
@@ -1444,14 +1568,16 @@ export class NodeService {
     error?: { message: string };
   }> {
     try {
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
+      const entry = this.nodeRegistry.get(nodeType);
 
-      if (!nodeDefinition) {
+      if (!entry) {
         return {
           success: false,
           error: { message: `Node type '${nodeType}' not found` },
         };
       }
+
+      const nodeDefinition = entry.definition;
 
       if (
         !nodeDefinition.loadOptions ||

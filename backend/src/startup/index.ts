@@ -47,18 +47,24 @@ export async function initializeNodeSystems(
 /**
  * Register nodes that don't exist in database yet
  * Uses batch query for efficiency
+ * All built-in nodes are marked as core
+ * 
+ * With composite unique key (name, workspace_id), we check for core nodes
+ * where workspace_id IS NULL
  */
 async function registerNewNodes(nodeService: NodeService): Promise<void> {
   const nodeDefinitions = await nodeDiscovery.getAllNodeDefinitions();
   
   if (nodeDefinitions.length === 0) return;
 
-  // Get all existing node names in ONE query
+  // Get all existing CORE node names (workspace_id IS NULL)
   const nodeNames = nodeDefinitions.map(n => n.name);
   const existingNodes = await db
     .select({ name: nodeTypes.name })
     .from(nodeTypes)
-    .where(inArray(nodeTypes.name, nodeNames));
+    .where(
+      sql`${nodeTypes.name} = ANY(${nodeNames}) AND ${nodeTypes.workspaceId} IS NULL`
+    );
   
   const existingNames = new Set(existingNodes.map(n => n.name));
   
@@ -66,24 +72,29 @@ async function registerNewNodes(nodeService: NodeService): Promise<void> {
   const newNodes = nodeDefinitions.filter(n => !existingNames.has(n.name));
   
   if (newNodes.length === 0) {
-    logger.info(`✅ All ${nodeDefinitions.length} nodes already in database`);
+    logger.info(`✅ All ${nodeDefinitions.length} core nodes already in database`);
     return;
   }
 
-  logger.info(`📝 Registering ${newNodes.length} new nodes...`);
+  logger.info(`📝 Registering ${newNodes.length} new core nodes...`);
   
   let registered = 0;
   for (const node of newNodes) {
-    const result = await nodeService.registerNode(node);
+    // Mark all built-in nodes as core (isCore = true)
+    // No workspace context (options = undefined) means workspace_id = NULL
+    const result = await nodeService.registerNode(node, true);
     if (result.success) registered++;
   }
 
-  logger.info(`✅ Registered ${registered} new nodes to database`);
+  logger.info(`✅ Registered ${registered} new core nodes to database`);
 }
 
 /**
  * Generate embeddings for nodes that don't have them
  * Runs in background - doesn't block server startup
+ * 
+ * Note: With composite unique key, we generate embeddings for all nodes
+ * (both core and workspace-specific) that don't have embeddings yet
  */
 function generateMissingEmbeddings(nodeService: NodeService): void {
   // Fire and forget - run entirely in background

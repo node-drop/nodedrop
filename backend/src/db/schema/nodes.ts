@@ -11,19 +11,23 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 import { workspaces } from './workspace';
+import { nodePackages } from './node-packages';
 
 /**
  * NodeTypes table - stores node type definitions
  * Includes both core system nodes and custom workspace-specific nodes
  * Each node type defines inputs, outputs, properties, and credential requirements
+ * 
+ * Multi-tenant: Same node name can exist in multiple workspaces
+ * Uniqueness: (name, workspace_id) composite key
  */
 export const nodeTypes = pgTable(
   'nodes',
   {
     id: text('id').primaryKey().default(sql`cuid()`),
     
-    // Unique identifier for the node type (name is the unique identifier)
-    name: text('name').unique().notNull(),
+    // Node identifier (not unique alone - see composite unique constraint below)
+    name: text('name').notNull(),
     
     // Display information
     displayName: text('display_name').notNull(),
@@ -62,6 +66,10 @@ export const nodeTypes = pgTable(
     // Workspace association (NULL = global/system node)
     workspaceId: text('workspace_id'),
     
+    // Package version tracking for custom nodes (semantic version string)
+    packageVersion: text('package_version').default('1.0.0'),
+    packageId: text('package_id'), // References node_packages.id
+    
     // AI Embedding for semantic search (pgvector)
     // Using 384 dimensions for gte-small model (local, free, fast)
     embedding: vector('embedding', { dimensions: 384 }),
@@ -70,9 +78,15 @@ export const nodeTypes = pgTable(
     updatedAt: timestamp('updated_at').defaultNow(),
   },
   (table) => ({
-    nameUnique: uniqueIndex('nodes_name_unique').on(table.name),
+    // Composite unique constraint: same node name can exist in different workspaces
+    // This allows: ('slack-node', 'workspace-a'), ('slack-node', 'workspace-b')
+    nameWorkspaceUnique: uniqueIndex('nodes_name_workspace_unique').on(
+      table.name,
+      table.workspaceId
+    ),
     workspaceIdIdx: index('nodes_workspace_id_idx').on(table.workspaceId),
     isCoreIdx: index('nodes_is_core_idx').on(table.isCore),
+    packageIdIdx: index('nodes_package_id_idx').on(table.packageId),
     // Note: HNSW index for vector should be created via raw SQL migration:
     // CREATE INDEX nodes_embedding_idx ON nodes USING hnsw (embedding vector_cosine_ops);
   })
@@ -85,5 +99,9 @@ export const nodeTypesRelations = relations(nodeTypes, ({ one }) => ({
   workspace: one(workspaces, {
     fields: [nodeTypes.workspaceId],
     references: [workspaces.id],
+  }),
+  package: one(nodePackages, {
+    fields: [nodeTypes.packageId],
+    references: [nodePackages.id],
   }),
 }));

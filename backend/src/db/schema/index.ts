@@ -26,6 +26,7 @@ export * from './credentials';
 export * from './executions';
 export * from './git';
 export * from './nodes';
+export * from './node-packages';
 export * from './teams';
 export * from './triggers';
 export * from './variables';
