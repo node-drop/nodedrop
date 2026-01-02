@@ -237,6 +237,24 @@ export function WorkflowEditorPage() {
 
           // Set the snapshot workflow as current workflow
           setWorkflow(snapshotWorkflow)
+        } else {
+          // No snapshot available, try to load the current workflow
+          console.warn('No workflow snapshot in execution, loading current workflow')
+          if (id && id !== 'new') {
+            try {
+              const workflowData = await workflowService.getWorkflow(id)
+              setWorkflow(workflowData)
+            } catch (err) {
+              console.error('Failed to load workflow:', err)
+              setError('Workflow not found. The workflow may have been deleted.')
+              setIsLoadingExecution(false)
+              return
+            }
+          } else {
+            setError('Cannot view execution: No workflow snapshot and no workflow ID')
+            setIsLoadingExecution(false)
+            return
+          }
         }
 
         // Set execution mode
@@ -404,7 +422,7 @@ export function WorkflowEditorPage() {
       )
     }
 
-    if (!workflow) {
+    if (!workflow && !isLoadingExecution) {
       return (
         <div className="flex items-center justify-center h-full w-full bg-background">
           <div className="text-center">

@@ -157,6 +157,7 @@ function App() {
                     <Route index element={<Navigate to="/workflows" replace />} />
                     <Route path="workspace" element={<WorkspacePage />} />
                     <Route path="executions" element={<ExecutionsPage />} />
+                    <Route path="performance" element={<Navigate to="/executions" replace />} />
                     <Route path="backup" element={<BackupPage />} />
                     <Route path="webhook-requests" element={<WebhookRequestsPage />} />
                     <Route path="custom-nodes" element={<CustomNodesPage />} />

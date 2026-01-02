@@ -185,6 +185,9 @@ export class ExecutionServiceDrizzle {
                 description: true,
               },
             },
+            nodeExecutions: {
+              orderBy: (ne) => [desc(ne.startedAt)],
+            },
           },
         }),
         db.select({ count: count() }).from(executions).where(whereClause),
