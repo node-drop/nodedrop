@@ -42,6 +42,10 @@ import { webhookBodyParser } from "./middleware/webhookBodyParser";
 // Routes
 import { setupRoutes } from "./routes";
 
+// API Documentation
+import swaggerUi from "swagger-ui-express";
+import { swaggerSpec } from "./config/swagger";
+
 // Utils
 import { logger } from "./utils/logger";
 
@@ -208,7 +212,23 @@ app.use((req, res, next) => {
 // Routes
 // ============================================================================
 
-// Health check
+/**
+ * @swagger
+ * /health:
+ *   get:
+ *     summary: Health check
+ *     description: Check system health and service status
+ *     tags: [System]
+ *     responses:
+ *       200:
+ *         description: System health status
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/HealthCheckResponse'
+ *       500:
+ *         description: Health check failed
+ */
 app.get("/health", async (req, res) => {
   try {
     const nodes = await nodeService.getNodeTypes();
@@ -265,7 +285,32 @@ app.get("/api", (req, res) => {
     message: "Node Drop Backend API",
     version: "1.0.0",
     health: "/health",
+    documentation: "/api-docs",
   });
+});
+
+// API Documentation
+// Serve Swagger UI at /api-docs
+app.use(
+  "/api-docs",
+  swaggerUi.serve,
+  swaggerUi.setup(swaggerSpec, {
+    customCss: '.swagger-ui .topbar { display: none }',
+    customSiteTitle: "NodeDrop API Documentation",
+    customfavIcon: "/favicon.ico",
+    swaggerOptions: {
+      persistAuthorization: true,
+      displayRequestDuration: true,
+      filter: true,
+      tryItOutEnabled: true,
+    },
+  })
+);
+
+// Serve OpenAPI spec as JSON
+app.get("/api-docs.json", (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  res.send(swaggerSpec);
 });
 
 // Setup all API routes

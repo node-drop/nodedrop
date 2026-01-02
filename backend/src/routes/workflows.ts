@@ -26,6 +26,314 @@ import { validateWorkflow } from "../utils/workflowValidator";
 const router = Router();
 const categoryService = new CategoryServiceDrizzle();
 
+/**
+ * @swagger
+ * /workflows:
+ *   get:
+ *     summary: List all workflows
+ *     description: Retrieve a paginated list of workflows for the authenticated user
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - $ref: '#/components/parameters/page'
+ *       - $ref: '#/components/parameters/limit'
+ *       - name: sortBy
+ *         in: query
+ *         description: Field to sort by
+ *         schema:
+ *           type: string
+ *           enum: [name, createdAt, updatedAt]
+ *           default: createdAt
+ *       - name: sortOrder
+ *         in: query
+ *         description: Sort order
+ *         schema:
+ *           type: string
+ *           enum: [asc, desc]
+ *           default: desc
+ *       - name: category
+ *         in: query
+ *         description: Filter by category
+ *         schema:
+ *           type: string
+ *       - name: tags
+ *         in: query
+ *         description: Filter by tags (comma-separated)
+ *         schema:
+ *           type: string
+ *       - name: active
+ *         in: query
+ *         description: Filter by active status
+ *         schema:
+ *           type: boolean
+ *     responses:
+ *       200:
+ *         description: List of workflows
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/WorkflowListResponse'
+ *             example:
+ *               success: true
+ *               data:
+ *                 - id: wf_abc123
+ *                   name: Customer Onboarding
+ *                   description: Automated customer onboarding flow
+ *                   category: Sales
+ *                   tags: ["automation", "sales"]
+ *                   active: true
+ *                   createdAt: "2024-01-15T10:30:00Z"
+ *                   updatedAt: "2024-01-20T14:45:00Z"
+ *               pagination:
+ *                 page: 1
+ *                 limit: 20
+ *                 total: 45
+ *                 totalPages: 3
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ */
+
+/**
+ * @swagger
+ * /workflows:
+ *   post:
+ *     summary: Create a new workflow
+ *     description: Create a new workflow in the current workspace
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/CreateWorkflowRequest'
+ *           example:
+ *             name: My New Workflow
+ *             description: This workflow automates customer notifications
+ *             category: Marketing
+ *             tags: ["automation", "email", "notifications"]
+ *             settings:
+ *               saveExecutionHistory: true
+ *               executionTimeout: 300
+ *     responses:
+ *       201:
+ *         description: Workflow created successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   $ref: '#/components/schemas/Workflow'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ */
+
+/**
+ * @swagger
+ * /workflows/{id}:
+ *   get:
+ *     summary: Get workflow by ID
+ *     description: Retrieve a specific workflow by its ID
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Workflow ID
+ *         schema:
+ *           type: string
+ *           example: wf_abc123
+ *     responses:
+ *       200:
+ *         description: Workflow details
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   $ref: '#/components/schemas/Workflow'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ *       404:
+ *         $ref: '#/components/responses/NotFoundError'
+ */
+
+/**
+ * @swagger
+ * /workflows/{id}:
+ *   put:
+ *     summary: Update workflow
+ *     description: Update an existing workflow
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Workflow ID
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateWorkflowRequest'
+ *     responses:
+ *       200:
+ *         description: Workflow updated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   $ref: '#/components/schemas/Workflow'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ *       404:
+ *         $ref: '#/components/responses/NotFoundError'
+ */
+
+/**
+ * @swagger
+ * /workflows/{id}:
+ *   delete:
+ *     summary: Delete workflow
+ *     description: Delete a workflow permanently
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Workflow ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Workflow deleted successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: Workflow deleted successfully
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ *       404:
+ *         $ref: '#/components/responses/NotFoundError'
+ */
+
+/**
+ * @swagger
+ * /workflows/{id}/execute:
+ *   post:
+ *     summary: Execute workflow
+ *     description: Trigger a workflow execution manually
+ *     tags: [Workflows]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Workflow ID
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               triggerData:
+ *                 type: object
+ *                 description: Input data for the workflow
+ *                 additionalProperties: true
+ *               environment:
+ *                 type: string
+ *                 enum: [DEVELOPMENT, STAGING, PRODUCTION]
+ *                 default: DEVELOPMENT
+ *           example:
+ *             triggerData:
+ *               userId: "user_123"
+ *               email: "user@example.com"
+ *             environment: DEVELOPMENT
+ *     responses:
+ *       200:
+ *         description: Workflow execution started
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     executionId:
+ *                       type: string
+ *                       example: exec_xyz789
+ *                     status:
+ *                       type: string
+ *                       example: RUNNING
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         $ref: '#/components/responses/ForbiddenError'
+ *       404:
+ *         $ref: '#/components/responses/NotFoundError'
+ */
+
 // GET /api/workflows/for-trigger - Get workflows with active triggers for triggering
 router.get(
   "/for-trigger",

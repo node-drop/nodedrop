@@ -27,8 +27,29 @@ import {
 const router = Router();
 
 /**
- * GET /api/auth - Auth endpoints info
- * Returns available authentication endpoints
+ * @swagger
+ * /auth:
+ *   get:
+ *     summary: Get auth endpoints info
+ *     description: Returns available authentication endpoints
+ *     tags: [Authentication]
+ *     responses:
+ *       200:
+ *         description: List of auth endpoints
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     message:
+ *                       type: string
+ *                     endpoints:
+ *                       type: object
  */
 router.get("/", (_req: Request, res: Response) => {
   const response: ApiResponse = {
@@ -59,10 +80,29 @@ router.get("/", (_req: Request, res: Response) => {
 });
 
 /**
- * GET /api/auth/setup-status - Check if setup is needed
- * Returns whether the system needs initial setup (first user registration)
- * 
- * Requirements: 12.1, 12.4
+ * @swagger
+ * /auth/setup-status:
+ *   get:
+ *     summary: Check setup status
+ *     description: Check if the system needs initial setup (first user registration)
+ *     tags: [Authentication]
+ *     responses:
+ *       200:
+ *         description: Setup status
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     needsSetup:
+ *                       type: boolean
+ *                     hasUsers:
+ *                       type: boolean
  */
 router.get(
   "/setup-status",
@@ -79,10 +119,30 @@ router.get(
 );
 
 /**
- * GET /api/auth/me - Get current authenticated user
- * Returns the current user's data from the session
- * 
- * Requirements: 15.2
+ * @swagger
+ * /auth/me:
+ *   get:
+ *     summary: Get current user
+ *     description: Returns the authenticated user's profile information
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Current user data
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/User'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: User not found
  */
 router.get(
   "/me",
@@ -108,11 +168,166 @@ router.get(
 const passwordResetService = passwordResetServiceDrizzle;
 
 /**
- * POST /api/auth/forgot-password - Request password reset
- * Generates a secure reset token and sends reset email (logs for now)
- * Rate limited per email address to prevent abuse.
- * 
- * Requirements: 6.1, 6.2, 14.3, 14.4
+ * @swagger
+ * /auth/sign-in/email:
+ *   post:
+ *     summary: Sign in with email
+ *     description: Authenticate user with email and password
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: user@example.com
+ *               password:
+ *                 type: string
+ *                 format: password
+ *                 example: mypassword123
+ *     responses:
+ *       200:
+ *         description: Login successful
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     user:
+ *                       $ref: '#/components/schemas/User'
+ *                     session:
+ *                       type: object
+ *       400:
+ *         description: Invalid credentials
+ *       429:
+ *         description: Too many login attempts
+ */
+
+/**
+ * @swagger
+ * /auth/sign-up/email:
+ *   post:
+ *     summary: Sign up with email
+ *     description: Register a new user account
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *               - name
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: newuser@example.com
+ *               password:
+ *                 type: string
+ *                 format: password
+ *                 minLength: 8
+ *                 example: securepassword123
+ *               name:
+ *                 type: string
+ *                 example: John Doe
+ *     responses:
+ *       201:
+ *         description: Registration successful
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     user:
+ *                       $ref: '#/components/schemas/User'
+ *       400:
+ *         description: Validation error or email already exists
+ *       429:
+ *         description: Too many registration attempts
+ */
+
+/**
+ * @swagger
+ * /auth/sign-out:
+ *   post:
+ *     summary: Sign out
+ *     description: End the current user session
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Logout successful
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ */
+
+/**
+ * @swagger
+ * /auth/forgot-password:
+ *   post:
+ *     summary: Request password reset
+ *     description: Send password reset email to user
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: user@example.com
+ *     responses:
+ *       200:
+ *         description: Reset email sent (or user not found - same response for security)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     message:
+ *                       type: string
+ *       400:
+ *         description: Invalid email
+ *       429:
+ *         description: Too many reset requests
  */
 router.post(
   "/forgot-password",
@@ -140,10 +355,51 @@ router.post(
 );
 
 /**
- * POST /api/auth/reset-password - Reset password with token
- * Validates token, updates password, and invalidates all sessions
- * 
- * Requirements: 6.3, 6.4, 6.5
+ * @swagger
+ * /auth/reset-password:
+ *   post:
+ *     summary: Reset password
+ *     description: Reset user password using reset token from email
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - token
+ *               - newPassword
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               token:
+ *                 type: string
+ *                 description: Reset token from email
+ *               newPassword:
+ *                 type: string
+ *                 format: password
+ *                 minLength: 8
+ *                 maxLength: 128
+ *     responses:
+ *       200:
+ *         description: Password reset successful
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     message:
+ *                       type: string
+ *       400:
+ *         description: Invalid token or password
  */
 router.post(
   "/reset-password",

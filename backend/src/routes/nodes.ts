@@ -20,7 +20,61 @@ const getNodeService = () => {
 
 const router = Router();
 
-// GET /api/nodes - List available node types
+/**
+ * @swagger
+ * /nodes:
+ *   get:
+ *     summary: List available node types
+ *     description: Retrieve a paginated list of node types available to the workspace
+ *     tags: [Nodes]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - $ref: '#/components/parameters/page'
+ *       - $ref: '#/components/parameters/limit'
+ *       - name: category
+ *         in: query
+ *         description: Filter by node category
+ *         schema:
+ *           type: string
+ *       - name: search
+ *         in: query
+ *         description: Search nodes by name or description
+ *         schema:
+ *           type: string
+ *       - name: sortBy
+ *         in: query
+ *         description: Field to sort by
+ *         schema:
+ *           type: string
+ *           default: displayName
+ *       - name: sortOrder
+ *         in: query
+ *         description: Sort order
+ *         schema:
+ *           type: string
+ *           enum: [asc, desc]
+ *           default: asc
+ *     responses:
+ *       200:
+ *         description: List of node types
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/NodeType'
+ *                 pagination:
+ *                   $ref: '#/components/schemas/PaginationMeta'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/",
   requireAuth,
@@ -89,7 +143,41 @@ router.get(
   })
 );
 
-// GET /api/nodes/categories - Get node categories
+/**
+ * @swagger
+ * /nodes/categories:
+ *   get:
+ *     summary: Get node categories
+ *     description: Retrieve all available node categories with counts
+ *     tags: [Nodes]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     responses:
+ *       200:
+ *         description: List of node categories
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       name:
+ *                         type: string
+ *                       displayName:
+ *                         type: string
+ *                       count:
+ *                         type: integer
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/categories",
   requireAuth,
@@ -117,8 +205,32 @@ router.get(
   })
 );
 
-// GET /api/nodes/:type/icon - Serve custom node or credential icon files
-// IMPORTANT: This must come BEFORE the /:type route to match correctly
+/**
+ * @swagger
+ * /nodes/{type}/icon:
+ *   get:
+ *     summary: Get node icon
+ *     description: Retrieve the icon file for a specific node type
+ *     tags: [Nodes]
+ *     parameters:
+ *       - name: type
+ *         in: path
+ *         required: true
+ *         description: Node type identifier
+ *         schema:
+ *           type: string
+ *           example: slack-message
+ *     responses:
+ *       200:
+ *         description: Node icon (SVG)
+ *         content:
+ *           image/svg+xml:
+ *             schema:
+ *               type: string
+ *               format: binary
+ *       404:
+ *         description: Icon not found
+ */
 router.get(
   "/:type/icon",
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -220,7 +332,43 @@ router.get(
   })
 );
 
-// GET /api/nodes/:type - Get node type details
+/**
+ * @swagger
+ * /nodes/{type}:
+ *   get:
+ *     summary: Get node type details
+ *     description: Retrieve detailed schema and configuration for a specific node type
+ *     tags: [Nodes]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: type
+ *         in: path
+ *         required: true
+ *         description: Node type identifier
+ *         schema:
+ *           type: string
+ *           example: http-request
+ *     responses:
+ *       200:
+ *         description: Node type details
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/NodeSchema'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Access denied to this node type
+ *       404:
+ *         description: Node type not found
+ */
 router.get(
   "/:type",
   requireAuth,
@@ -265,7 +413,71 @@ router.get(
   })
 );
 
-// POST /api/nodes/:type/execute - Test node execution
+/**
+ * @swagger
+ * /nodes/{type}/execute:
+ *   post:
+ *     summary: Test node execution
+ *     description: Execute a node with test parameters to verify functionality
+ *     tags: [Nodes]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: type
+ *         in: path
+ *         required: true
+ *         description: Node type identifier
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               parameters:
+ *                 type: object
+ *                 description: Node parameters
+ *                 additionalProperties: true
+ *               inputData:
+ *                 type: object
+ *                 description: Input data for the node
+ *                 properties:
+ *                   main:
+ *                     type: array
+ *                     items:
+ *                       type: array
+ *               credentials:
+ *                 type: object
+ *                 description: Credentials for the node
+ *                 additionalProperties: true
+ *           example:
+ *             parameters:
+ *               url: https://api.example.com/data
+ *               method: GET
+ *             inputData:
+ *               main: [[]]
+ *     responses:
+ *       200:
+ *         description: Node execution result
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *       400:
+ *         description: Execution error
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Access denied to this node type
+ */
 router.post(
   "/:type/execute",
   requireAuth,
@@ -320,7 +532,70 @@ router.post(
   })
 );
 
-// POST /api/nodes/:type/load-options - Load dynamic options for a field
+/**
+ * @swagger
+ * /nodes/{type}/load-options:
+ *   post:
+ *     summary: Load dynamic options
+ *     description: Load dynamic options for a node field (e.g., dropdown values from API)
+ *     tags: [Nodes]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: type
+ *         in: path
+ *         required: true
+ *         description: Node type identifier
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - method
+ *             properties:
+ *               method:
+ *                 type: string
+ *                 description: Load options method name
+ *                 example: getChannels
+ *               parameters:
+ *                 type: object
+ *                 description: Node parameters
+ *                 additionalProperties: true
+ *               credentials:
+ *                 type: object
+ *                 description: Credentials for the node
+ *                 additionalProperties: true
+ *     responses:
+ *       200:
+ *         description: Dynamic options loaded
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       name:
+ *                         type: string
+ *                       value:
+ *                         type: string
+ *       400:
+ *         description: Load options error
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Access denied to this node type
+ */
 router.post(
   "/:type/load-options",
   requireAuth,

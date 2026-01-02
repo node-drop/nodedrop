@@ -41,10 +41,71 @@ const teamFeatureGate = requireEditionFeature('teamCollaboration');
 // TEAM CRUD ROUTES
 // ============================================
 
-// GET /api/teams - Get all teams for current user
+/**
+ * @swagger
+ * /teams:
+ *   get:
+ *     summary: List teams
+ *     description: Get all teams for the current user (Cloud Pro+ only)
+ *     tags: [Teams]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     responses:
+ *       200:
+ *         description: List of teams
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Team'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Feature not available in current edition
+ */
 router.get("/", requireAuth, requireWorkspace, teamFeatureGate, getUserTeams);
 
-// POST /api/teams - Create a new team
+/**
+ * @swagger
+ * /teams:
+ *   post:
+ *     summary: Create team
+ *     description: Create a new team (Cloud Pro+ only)
+ *     tags: [Teams]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: Engineering Team
+ *               description:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Team created
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Feature not available
+ */
 router.post("/", requireAuth, requireWorkspace, teamFeatureGate, createTeam);
 
 // GET /api/teams/:id - Get team by ID

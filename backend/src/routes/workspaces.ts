@@ -29,8 +29,30 @@ const router = Router();
 // ============================================
 
 /**
- * GET /api/workspaces
- * List all workspaces for the authenticated user
+ * @swagger
+ * /workspaces:
+ *   get:
+ *     summary: List workspaces
+ *     description: Get all workspaces for the authenticated user
+ *     tags: [Workspaces]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: List of workspaces
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Workspace'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
  */
 router.get(
   "/",
@@ -69,9 +91,49 @@ router.get(
 );
 
 /**
- * POST /api/workspaces
- * Create a new workspace
- * Cloud only - Community edition has single workspace created at registration
+ * @swagger
+ * /workspaces:
+ *   post:
+ *     summary: Create workspace
+ *     description: Create a new workspace (Cloud edition only)
+ *     tags: [Workspaces]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: My Workspace
+ *               slug:
+ *                 type: string
+ *                 example: my-workspace
+ *               description:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Workspace created
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Workspace'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       403:
+ *         description: Feature not available in Community edition
  */
 router.post(
   "/",

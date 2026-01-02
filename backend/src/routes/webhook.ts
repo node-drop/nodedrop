@@ -13,6 +13,65 @@ import {
 
 const router = Router();
 
+/**
+ * @swagger
+ * /webhook/{webhookId}:
+ *   post:
+ *     summary: Trigger webhook
+ *     description: Trigger a workflow via webhook (public endpoint)
+ *     tags: [Webhooks]
+ *     parameters:
+ *       - name: webhookId
+ *         in: path
+ *         required: true
+ *         description: Webhook ID from workflow
+ *         schema:
+ *           type: string
+ *           example: abc123xyz
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: true
+ *           example:
+ *             userId: "123"
+ *             action: "user_created"
+ *     responses:
+ *       200:
+ *         description: Webhook received and workflow triggered
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ *                 executionId:
+ *                   type: string
+ *       404:
+ *         description: Webhook not found
+ *       429:
+ *         description: Rate limit exceeded
+ *   get:
+ *     summary: Trigger webhook (GET)
+ *     description: Trigger a workflow via GET request
+ *     tags: [Webhooks]
+ *     parameters:
+ *       - name: webhookId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Webhook received
+ *       404:
+ *         description: Webhook not found
+ */
 
 /**
  * Helper function to send standardized error response
