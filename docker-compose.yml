@@ -37,10 +37,15 @@ services:
         GIT_SHA: "${GIT_SHA:-unknown}"
         BUILD_DATE: "${BUILD_DATE:-unknown}"
     container_name: node-drop
-    ports:
-      - "5678:5678"
+    expose:
+      - "5678"
     environment:
       - NODE_ENV=production
+      - DISABLE_REGISTRATION=true
+      - FRONTEND_URL=https://demo.nodedrop.app
+      - BETTER_AUTH_URL=https://demo.nodedrop.app
+      - CORS_ORIGIN=https://demo.nodedrop.app,https://demoapi.nodedrop.app
+      - REDIS_HOST=redis
       - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/node_drop
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
@@ -50,7 +55,6 @@ services:
       - NODE_OPTIONS=--max-old-space-size=2048
       - CONTAINER_NAME=node-drop
       - IMAGE_NAME=ghcr.io/node-drop/nodedrop:latest
-      - INSTALL_DIR=/host-compose
       - DB_SSL_REJECT_UNAUTHORIZED=false
       # Execution Queue Configuration
       - EXECUTION_WORKER_CONCURRENCY=${EXECUTION_WORKER_CONCURRENCY:-5}
@@ -62,10 +66,6 @@ services:
       - custom_nodes_data:/app/custom-nodes
       - temp_data:/app/temp
       - logs_data:/app/logs
-      - .:/host-compose:ro
-      # REMOVED FOR SECURITY: Docker socket mount
-      # Self-updates are disabled. Use docker-compose pull and restart instead.
-      # - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,14 +73,11 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5678/api/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:5678/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
-    # Note: Running as root to enable in-app updates via Docker socket
-    # If you don't need in-app updates, uncomment the line below for better security:
-    # user: "1001:1001"
     deploy:
       resources:
         limits:

@@ -340,7 +340,7 @@ export class NodeService {
             isCore: isCore,
             active: true,
             workspaceId: options?.workspaceId || null,
-          });
+          }).onConflictDoNothing({ target: nodeTypes.identifier });
         }
       } catch (dbWriteError) {
         const errorMessage = dbWriteError instanceof Error ? dbWriteError.message : String(dbWriteError);

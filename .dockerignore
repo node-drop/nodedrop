@@ -1,0 +1,12 @@
+**/node_modules
+**/.env*
+**/dist
+**/coverage
+**/logs
+**/temp
+**/*.log
+.git
+.kiro
+.vscode
+backend/custom-nodes*
+frontend/.vite

@@ -111,7 +111,7 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Custom role plugin for ADMIN/USER assignment
  */
 export const auth = betterAuth({
-  secret: process.env.BETTER_AUTH_SECRET || "default-secret-change-in-production",
+  secret: process.env.BETTER_AUTH_SECRET,
   
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -128,7 +128,8 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        defaultValue: "USER"
+        input: false,
+        defaultValue: "user"
       },
       active: {
         type: "boolean",
@@ -139,6 +140,7 @@ export const auth = betterAuth({
   
   // Email and password authentication configuration
   emailAndPassword: {
+    disableSignUp: process.env.DISABLE_REGISTRATION === "true",
     enabled: true,
     requireEmailVerification: false, // Can enable later
     minPasswordLength: 8,
@@ -197,7 +199,7 @@ export const auth = betterAuth({
   ],
   
   // Trust host header for proxy setups
-  trustedOrigins: process.env.CORS_ORIGIN ? [process.env.CORS_ORIGIN] : ["http://localhost:3000"],
+  trustedOrigins: (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
   
   // Database hooks for user lifecycle events
   databaseHooks: {

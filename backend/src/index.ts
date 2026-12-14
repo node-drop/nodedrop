@@ -345,7 +345,7 @@ const corsOriginFunction = (origin: string | undefined, callback: (err: Error | 
   }
 
   // Allow localhost origins (for unified Docker image and development)
-  if (origin.includes('localhost') || origin.includes('127.0.0.1')) {
+  if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     return callback(null, true);
   }
 
@@ -431,7 +431,7 @@ app.get("/health", async (req, res) => {
     // Determine overall status
     // Degraded if queue is unhealthy, adapter is enabled but disconnected, or worker is not running
     let overallStatus = "ok";
-    if (queueStatus === "error" || (workerStatus && !workerStatus.isRunning)) {
+    if (nodeTypes.length === 0 || queueStatus !== "ok" || (workerStatus && !workerStatus.isRunning)) {
       overallStatus = "degraded";
     }
     // Check if adapter is enabled but disconnected
@@ -443,7 +443,7 @@ app.get("/health", async (req, res) => {
       overallStatus = "degraded";
     }
 
-    res.status(200).json({
+    res.status(overallStatus === "ok" ? 200 : 503).json({
       status: overallStatus,
       timestamp: new Date().toISOString(),
       service: "node-drop-backend",
@@ -555,7 +555,7 @@ app.get("/api", (req, res) => {
 
 // Debug routes (remove in production)
 import debugCredentialsRoutes from "./routes/debug-credentials";
-app.use("/api", debugCredentialsRoutes);
+if (process.env.NODE_ENV !== "production") app.use("/api", debugCredentialsRoutes);
 
 // API routes
 app.use("/api/auth", authRoutes);

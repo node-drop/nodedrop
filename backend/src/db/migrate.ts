@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import path from 'path';
@@ -46,6 +47,14 @@ export async function applyMigrations(): Promise<MigrationResult> {
       };
     }
 
+    await db.execute(sql`
+      DO $setup$ BEGIN
+        IF to_regprocedure('public.cuid()') IS NULL THEN
+          CREATE FUNCTION public.cuid() RETURNS text LANGUAGE sql VOLATILE
+            AS 'SELECT ''c'' || replace(gen_random_uuid()::text, ''-'', '''')';
+        END IF;
+      END $setup$
+    `);
     // Run migrations using Drizzle's migrate function
     const result = await migrate(db, {
       migrationsFolder: migrationsPath,
