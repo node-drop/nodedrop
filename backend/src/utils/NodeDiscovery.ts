@@ -209,6 +209,7 @@ export class NodeDiscovery {
    * Load nodes from custom-nodes directory
    */
   async loadCustomNodes(): Promise<NodeInfo[]> {
+    if (process.env.NODE_ENV === "production") return [];
     const nodeInfos: NodeInfo[] = [];
     const customNodesDir = path.join(process.cwd(), "custom-nodes");
 

@@ -308,7 +308,7 @@ async function initializeNodeSystems() {
     }
 
     // Then, load custom nodes
-    await nodeLoader.initialize();
+    if (process.env.NODE_ENV !== "production") await nodeLoader.initialize();
     
     // Show total nodes loaded
     const totalNodes = await nodeService.getNodeTypes();
@@ -559,6 +559,15 @@ if (process.env.NODE_ENV !== "production") app.use("/api", debugCredentialsRoute
 
 // API routes
 app.use("/api/auth", authRoutes);
+// Closed demo. Authentication and health stay reachable before sign-in.
+import { requireAuth } from "./middleware/auth";
+if (process.env.NODE_ENV === "production") {
+  app.use("/api", requireAuth);
+  app.use("/api/node-types", (req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/debug")) return res.sendStatus(404);
+    next();
+  });
+}
 app.use("/api/users", userRoutes);
 
 // System routes
@@ -576,7 +585,7 @@ app.use("/api/variables", variableRoutes);
 app.use("/api/teams", teamRoutes);
 app.use("/api/workspaces", workspaceRoutes);
 app.use("/api/triggers", triggerRoutes);
-app.use("/api/custom-nodes", customNodeRoutes);
+if (process.env.NODE_ENV !== "production") app.use("/api/custom-nodes", customNodeRoutes);
 app.use("/api/flow-execution", flowExecutionRoutes);
 app.use("/api/execution-control", executionControlRoutes);
 app.use("/api/execution-history", executionHistoryRoutes);
@@ -585,7 +594,7 @@ app.use("/api/executions", executionResumeRoutes);
 app.use("/api", oauthGenericRoutes);
 app.use("/api/google", googleRoutes);
   app.use("/api/ai-memory", aiMemoryRoutes);
-  app.use("/api/backup", backupRoutes);
+  if (process.env.NODE_ENV !== "production") app.use("/api/backup", backupRoutes);
   app.use("/api", webhookLogsRoutes);
   app.use("/api/git", gitRouter);
   app.use("/webhook/forms", publicFormsRoutes);
