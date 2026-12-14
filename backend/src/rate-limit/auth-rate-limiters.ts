@@ -39,7 +39,9 @@ export const loginRateLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req: Request) => shouldSkipRateLimit(req.ip),
   handler: (req: Request, res: Response) => {
-    const retryAfterSeconds = Math.ceil(rateLimitConfig.authLogin.windowMs / 1000);
+    const retryAfterSeconds = Number(res.getHeader("Retry-After")) ||
+      Math.ceil(rateLimitConfig.authLogin.windowMs / 1000);
+    res.setHeader("Retry-After", retryAfterSeconds);
     res.status(429).json(
       createRateLimitResponse(
         rateLimitConfig.authLogin.message,
