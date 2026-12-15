@@ -39,9 +39,14 @@ interface CustomNodeData extends Record<string, unknown> {
   executionResult?: any
   isExecuting?: boolean
   hasError?: boolean
+  // Mock data properties for pin indicator
+  mockData?: any
+  mockDataPinned?: boolean
 }
 
 type CustomNodeType = Node<CustomNodeData>
+
+export type { CustomNodeData }
 
 export const CustomNode = memo(function CustomNode({ data, selected, id }: NodeProps<CustomNodeType>) {
   // OPTIMIZATION: Use Zustand selector to prevent unnecessary re-renders
@@ -72,19 +77,19 @@ export const CustomNode = memo(function CustomNode({ data, selected, id }: NodeP
 
   // Check if this is a trigger node (memoize to prevent recalculation)
   const isTrigger = useMemo(() => {
-    const nodeCategory = (data.nodeTypeDefinition as any)?.nodeCategory
-    return nodeCategory === 'trigger' || data.executionCapability === 'trigger'
+    const category = (data.nodeTypeDefinition as any)?.category
+    return category === 'trigger' || data.executionCapability === 'trigger'
   }, [data.nodeTypeDefinition, data.executionCapability])
 
   // Check if this is a service node (tool, memory, model) - hide labels in compact mode
   const isServiceNode = useMemo(() => {
-    const nodeCategory = (data.nodeTypeDefinition as any)?.nodeCategory
-    const isService = nodeCategory === 'service' || nodeCategory === 'tool'
+    const category = (data.nodeTypeDefinition as any)?.category
+    const isService = category === 'service' || category === 'tool'
     
-    // Debug logging to verify nodeCategory is received
+    // Debug logging to verify category is received
     if (data.nodeType === 'openai-model' || data.nodeType === 'http-request-tool' || data.nodeType === 'slack-tool') {
       console.log(`[CustomNode] ${data.nodeType} detection:`, {
-        nodeCategory,
+        category,
         isService,
         nodeTypeDefinition: data.nodeTypeDefinition,
       });
@@ -201,13 +206,19 @@ export const CustomNode = memo(function CustomNode({ data, selected, id }: NodeP
     return outputCount > 1
   }, [computedOutputs?.length])
 
-  // Calculate node width - service nodes are smaller
+  // Calculate node width - use node definition style.width if provided, otherwise use defaults
   const nodeWidth = useMemo(() => {
+    // First check if node definition has a custom width in style
+    if (data.nodeTypeDefinition?.style?.width) {
+      return data.nodeTypeDefinition.style.width
+    }
+    
+    // Fallback to category-based defaults
     if (isServiceNode) {
       return '100px' // Smaller width for service nodes (tools, memory, model)
     }
     return '150px' // Default width for regular nodes
-  }, [isServiceNode])
+  }, [data.nodeTypeDefinition?.style?.width, isServiceNode])
 
   return (
     <BaseNodeWrapper

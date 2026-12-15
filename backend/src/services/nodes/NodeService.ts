@@ -1,34 +1,26 @@
-import { eq, and, or, inArray, isNull } from 'drizzle-orm';
+import type { LoadedPackage } from './OfficialCatalog'
+import { workflows } from '../../db/schema/workflows'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '../../db/client';
 import { nodeTypes } from '../../db/schema/nodes';
 import {
-  NodeDefinition,
-  NodeExecutionContext,
-  NodeExecutionResult,
-  NodeInputData,
-  NodeOutputData,
-  NodeProperty,
-  NodeRegistrationResult,
-  NodeSchema,
-  NodeTypeInfo,
-  NodeValidationError,
-  NodeValidationResult,
-  StandardizedNodeOutput,
+    NodeDefinition,
+    NodeExecutionResult,
+    NodeInputData,
+    NodeOutputData,
+    NodeProperty,
+    NodeRegistrationResult,
+    NodeSchema,
+    NodeTypeInfo,
+    NodeValidationError,
+    NodeValidationResult,
+    StandardizedNodeOutput
 } from '../../types/node.types';
 import { NodeSettingsConfig } from '../../types/settings.types';
 import { logger } from '../../utils/logger';
 import {
-  extractJsonData,
-  normalizeInputItems,
-  wrapJsonData,
-} from '@nodedrop/utils';
-import {
-  resolvePath,
-  resolveValue,
-} from '@nodedrop/utils/expressions/resolver.js';
-import {
-  SecureExecutionOptions,
-  SecureExecutionService,
+    SecureExecutionOptions,
+    SecureExecutionService,
 } from '../execution/SecureExecutionService';
 
 /**
@@ -38,21 +30,103 @@ interface WorkspaceQueryOptions {
   workspaceId?: string;
 }
 
+/**
+ * Node registry entry with workspace context
+ */
+interface NodeRegistryEntry {
+  definition: NodeDefinition;
+  isCore: boolean;
+  workspaceId: string | null;
+}
+
 export class NodeService {
-  private nodeRegistry = new Map<string, NodeDefinition>();
+  private nodeRegistry = new Map<string, NodeRegistryEntry>();
   private secureExecutionService: SecureExecutionService;
-  private initializationPromise: Promise<void>;
+  private initialized = false;
+
+  getCoreNodeCount(): number {
+    return Array.from(this.nodeRegistry.values()).filter(entry => entry.isCore).length;
+  }
+
+  // Package code is immutable and shared. Availability and version are read per workspace.
+  private readonly official = new Map<string, LoadedPackage>()
+
+  bindPackage(pkg: LoadedPackage) {
+    for (const def of pkg.definitions) {
+      const current = this.official.get(def.name)
+      if (current ? current.id !== pkg.id : this.nodeRegistry.has(def.name))
+        throw Error('Package conflicts with existing node ' + def.name)
+    }
+    const previous = [...this.official.values()].find(p => p.id === pkg.id)
+    if (previous) this.unbindPackage(previous)
+    for (const definition of pkg.definitions) {
+      this.official.set(definition.name, pkg)
+      this.nodeRegistry.set(definition.name, { definition, isCore: false, workspaceId: null })
+    }
+  }
+
+  unbindPackage(pkg: LoadedPackage) {
+    for (const def of pkg.definitions) {
+      if (this.official.get(def.name) !== pkg) continue
+      this.official.delete(def.name)
+      this.nodeRegistry.delete(def.name)
+    }
+  }
+
+  private async workflowWorkspace(workflowId: string) {
+    return (await db.query.workflows.findFirst({
+      where: eq(workflows.id, workflowId), columns: { workspaceId: true },
+    }))?.workspaceId ?? undefined
+  }
+
+  private async installedDefinition(name: string, workspaceId?: string, workflowId?: string) {
+    const pkg = this.official.get(name)
+    if (!pkg && !name.startsWith('community-')) return this.nodeRegistry.get(name)?.definition
+    if (!workspaceId && workflowId) {
+      workspaceId = await this.workflowWorkspace(workflowId)
+    }
+    if (!workspaceId) return undefined
+    const { resolveInstallation } = await import('./PackageInstallations')
+    return resolveInstallation(name, workspaceId, pkg)
+  }
 
   constructor() {
     this.secureExecutionService = new SecureExecutionService();
-    this.initializationPromise = this.initializeBuiltInNodes();
   }
 
   /**
-   * Wait for built-in nodes to be initialized
+   * Load built-in nodes into memory only (no DB registration, no embeddings)
+   * Call this explicitly during server startup
+   * All built-in nodes are marked as core nodes
+   */
+  async loadBuiltInNodes(): Promise<void> {
+    if (this.initialized) return;
+    
+    try {
+      logger.info('Loading built-in nodes into memory...');
+      const { nodeDiscovery } = await import('../../utils/NodeDiscovery');
+      const builtInNodeInfos = await nodeDiscovery.loadAllNodes();
+      
+      for (const nodeInfo of builtInNodeInfos) {
+        this.nodeRegistry.set(nodeInfo.definition.name, {
+          definition: nodeInfo.definition,
+          isCore: true, // All built-in nodes are core
+          workspaceId: null // Core nodes have no workspace
+        });
+      }
+      
+      this.initialized = true;
+      logger.info(`Loaded ${this.nodeRegistry.size} core nodes into memory`);
+    } catch (error) {
+      logger.error('Failed to load built-in nodes into memory', { error });
+    }
+  }
+
+  /**
+   * @deprecated Use loadBuiltInNodes() instead. Kept for backward compatibility.
    */
   async waitForInitialization(): Promise<void> {
-    await this.initializationPromise;
+    await this.loadBuiltInNodes();
   }
 
   /**
@@ -72,7 +146,7 @@ export class NodeService {
    * All nodes should return data in this format for uniform processing
    */
   private standardizeNodeOutput(
-    identifier: string,
+    name: string,
     outputs: NodeOutputData[],
     nodeDefinition?: NodeDefinition
   ): StandardizedNodeOutput {
@@ -101,7 +175,7 @@ export class NodeService {
         main: mainOutput,
         branches,
         metadata: {
-          nodeType: identifier,
+          nodeType: name,
           outputCount: outputs.length,
           hasMultipleBranches: true,
         },
@@ -139,7 +213,7 @@ export class NodeService {
         main: mainOutput,
         branches,
         metadata: {
-          nodeType: identifier,
+          nodeType: name,
           outputCount: outputs.length,
           hasMultipleBranches: true,
         },
@@ -157,7 +231,7 @@ export class NodeService {
     return {
       main: mainOutput,
       metadata: {
-        nodeType: identifier,
+        nodeType: name,
         outputCount: outputs.length,
         hasMultipleBranches: false,
       },
@@ -169,16 +243,12 @@ export class NodeService {
    */
   private preValidateNodeDefinition(nodeDefinition: NodeDefinition): { valid: boolean; error?: string } {
     // Check required fields exist and are correct type
-    if (!nodeDefinition.identifier || typeof nodeDefinition.identifier !== 'string') {
-      return { valid: false, error: 'Node identifier is required and must be a string' };
+    if (!nodeDefinition.name || typeof nodeDefinition.name !== 'string') {
+      return { valid: false, error: 'Node name is required and must be a string' };
     }
 
     if (!nodeDefinition.displayName || typeof nodeDefinition.displayName !== 'string') {
       return { valid: false, error: 'Node displayName is required and must be a string' };
-    }
-
-    if (!nodeDefinition.name || typeof nodeDefinition.name !== 'string') {
-      return { valid: false, error: 'Node name is required and must be a string' };
     }
 
     if (!nodeDefinition.description || typeof nodeDefinition.description !== 'string') {
@@ -216,7 +286,7 @@ export class NodeService {
     isCore: boolean = false,
     options?: WorkspaceQueryOptions
   ): Promise<NodeRegistrationResult> {
-    const nodeIdentifier = nodeDefinition?.identifier || 'unknown';
+    const name = nodeDefinition?.name || 'unknown';
     const nodeDisplayName = nodeDefinition?.displayName || 'unknown';
     
     try {
@@ -225,7 +295,7 @@ export class NodeService {
       if (!preValidation.valid) {
         const errorMsg = preValidation.error || 'Node definition validation failed';
         logger.error('Node definition pre-validation failed', {
-          identifier: nodeIdentifier,
+          name: name,
           displayName: nodeDisplayName,
           error: errorMsg,
           service: 'node-drop-backend',
@@ -241,7 +311,7 @@ export class NodeService {
       if (!validation.valid) {
         const validationErrors = validation.errors.map((e) => e.message);
         logger.error('Node definition validation failed', {
-          identifier: nodeIdentifier,
+          name: name,
           displayName: nodeDisplayName,
           errors: validationErrors,
           service: 'node-drop-backend',
@@ -259,7 +329,7 @@ export class NodeService {
       } catch (propError) {
         const errorMsg = propError instanceof Error ? propError.message : 'Failed to resolve properties';
         logger.error('Failed to resolve node properties', {
-          identifier: nodeIdentifier,
+          name: name,
           displayName: nodeDisplayName,
           error: errorMsg,
           service: 'node-drop-backend',
@@ -270,16 +340,22 @@ export class NodeService {
         };
       }
 
-      // Check if node already exists
+      // Check if node already exists FOR THIS WORKSPACE
+      // With composite unique key, we need to check (name, workspaceId)
       let existingNode;
       try {
         existingNode = await db.query.nodeTypes.findFirst({
-          where: eq(nodeTypes.identifier, nodeDefinition.identifier),
+          where: and(
+            eq(nodeTypes.name, name),
+            options?.workspaceId 
+              ? eq(nodeTypes.workspaceId, options.workspaceId)
+              : isNull(nodeTypes.workspaceId)
+          ),
         });
       } catch (dbError) {
         const errorMsg = dbError instanceof Error ? dbError.message : 'Database query failed';
         logger.error('Failed to query existing node', {
-          identifier: nodeIdentifier,
+          name: name,
           displayName: nodeDisplayName,
           error: errorMsg,
           service: 'node-drop-backend',
@@ -292,12 +368,11 @@ export class NodeService {
 
       try {
         if (existingNode) {
-          // Update existing node
+          // Update existing node for this workspace
           await db
             .update(nodeTypes)
             .set({
               displayName: nodeDefinition.displayName,
-              name: nodeDefinition.name,
               group: nodeDefinition.group,
               version: nodeDefinition.version,
               description: nodeDefinition.description,
@@ -310,22 +385,27 @@ export class NodeService {
               credentialSelector: (nodeDefinition.credentialSelector as any) || null,
               icon: nodeDefinition.icon || null,
               color: nodeDefinition.color || null,
+              style: nodeDefinition.style ?? null,
               outputComponent: nodeDefinition.outputComponent || null,
-              nodeCategory: nodeDefinition.nodeCategory || null,
+              category: nodeDefinition.category || null,
               updatedAt: new Date(),
               // Don't update active status on update - preserve user's choice
               // Don't update workspaceId on update - preserve original workspace
             })
-            .where(eq(nodeTypes.identifier, nodeDefinition.identifier));
+            .where(and(
+              eq(nodeTypes.name, name),
+              options?.workspaceId 
+                ? eq(nodeTypes.workspaceId, options.workspaceId)
+                : isNull(nodeTypes.workspaceId)
+            ));
         } else {
           // Create new node
           await db.insert(nodeTypes).values({
-            identifier: nodeDefinition.identifier,
+            name: name,
             displayName: nodeDefinition.displayName,
-            name: nodeDefinition.name,
+            description: nodeDefinition.description,
             group: nodeDefinition.group,
             version: nodeDefinition.version,
-            description: nodeDefinition.description,
             defaults: nodeDefinition.defaults as any,
             inputs: nodeDefinition.inputs,
             outputs: nodeDefinition.outputs,
@@ -335,8 +415,9 @@ export class NodeService {
             credentialSelector: (nodeDefinition.credentialSelector as any) || null,
             icon: nodeDefinition.icon || null,
             color: nodeDefinition.color || null,
+            style: nodeDefinition.style ?? null,
             outputComponent: nodeDefinition.outputComponent || null,
-            nodeCategory: nodeDefinition.nodeCategory || null,
+            category: nodeDefinition.category || null,
             isCore: isCore,
             active: true,
             workspaceId: options?.workspaceId || null,
@@ -351,7 +432,7 @@ export class NodeService {
         let userFriendlyError = errorMessage;
         if (errorCode === '23505') {
           // Unique constraint violation
-          userFriendlyError = `Node with identifier '${nodeIdentifier}' already exists`;
+          userFriendlyError = `Node with name '${name}' already exists`;
         } else if (errorCode === '23502') {
           // Not null constraint violation
           userFriendlyError = `Missing required field: ${errorDetail || 'unknown'}`;
@@ -361,7 +442,7 @@ export class NodeService {
         }
         
         logger.error('Failed to write node to database', {
-          identifier: nodeIdentifier,
+          name: name,
           displayName: nodeDisplayName,
           errorMessage,
           errorCode,
@@ -376,12 +457,19 @@ export class NodeService {
         };
       }
 
-      // Store in memory registry
-      this.nodeRegistry.set(nodeDefinition.identifier, nodeDefinition);
+      // Store in memory registry with workspace context
+      this.nodeRegistry.set(nodeDefinition.name, {
+        definition: nodeDefinition,
+        isCore: isCore,
+        workspaceId: options?.workspaceId || null
+      });
+
+      // Note: Embeddings are generated separately via `bun run nodes:index` command
+      // This keeps server startup fast and avoids loading the embedding model
 
       return {
         success: true,
-        identifier: nodeDefinition.identifier,
+        name: name,
       };
     } catch (error) {
       // Catch-all for unexpected errors
@@ -390,7 +478,7 @@ export class NodeService {
       const errorName = error instanceof Error ? error.name : typeof error;
       
       logger.error('Unexpected error during node registration', {
-        identifier: nodeIdentifier,
+        name: name,
         displayName: nodeDisplayName,
         errorMessage,
         errorName,
@@ -409,16 +497,26 @@ export class NodeService {
 
   /**
    * Unregister a node type (sets inactive in database)
+   * With composite unique key, we need workspace context
    */
-  async unregisterNode(nodeType: string): Promise<void> {
+  async unregisterNode(nodeType: string, options?: WorkspaceQueryOptions): Promise<void> {
     try {
       await db
         .update(nodeTypes)
         .set({ active: false, updatedAt: new Date() })
-        .where(eq(nodeTypes.identifier, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      this.nodeRegistry.delete(nodeType);
-      logger.info(`Node type unregistered: ${nodeType}`);
+      // Only remove from registry if it's a core node (no workspace)
+      if (!options?.workspaceId) {
+        this.nodeRegistry.delete(nodeType);
+      }
+      
+      logger.info(`Node type unregistered: ${nodeType}`, { workspaceId: options?.workspaceId });
     } catch (error) {
       logger.error('Failed to unregister node', { error, nodeType });
       throw new Error(
@@ -444,74 +542,96 @@ export class NodeService {
 
   /**
    * Get all available node types from in-memory registry (live definitions)
+   * Filters by workspace: returns core nodes + workspace-specific nodes
    */
   async getNodeTypes(options?: WorkspaceQueryOptions): Promise<NodeTypeInfo[]> {
     try {
       const nodeTypesFromRegistry: NodeTypeInfo[] = [];
 
-      // First, get live node definitions from in-memory registry
-      for (const [identifier, nodeDefinition] of this.nodeRegistry.entries()) {
-        nodeTypesFromRegistry.push({
-          identifier: nodeDefinition.identifier,
-          displayName: nodeDefinition.displayName,
-          name: nodeDefinition.name,
-          description: nodeDefinition.description,
-          group: nodeDefinition.group,
-          version: nodeDefinition.version,
-          defaults: nodeDefinition.defaults || {},
-          inputs: nodeDefinition.inputs,
-          outputs: nodeDefinition.outputs,
-          inputNames: nodeDefinition.inputNames,
-          outputNames: nodeDefinition.outputNames,
-          serviceInputs: nodeDefinition.serviceInputs,
-          inputsConfig: nodeDefinition.inputsConfig,
-          properties: this.resolveProperties(nodeDefinition.properties || []),
-          credentials: nodeDefinition.credentials,
-          credentialSelector: nodeDefinition.credentialSelector,
-          icon: nodeDefinition.icon,
-          color: nodeDefinition.color,
-          nodeCategory: nodeDefinition.nodeCategory,
-          triggerType: nodeDefinition.triggerType,
-          executionCapability:
-            nodeDefinition.executionCapability ||
-            this.getExecutionCapability(nodeDefinition),
-          canExecuteIndividually:
-            nodeDefinition.canExecuteIndividually ??
-            this.canExecuteIndividually(nodeDefinition),
-          canBeDisabled: nodeDefinition.canBeDisabled ?? true,
-        });
+      const installed = options?.workspaceId
+        ? await db.query.nodeTypes.findMany({ where: and(eq(nodeTypes.active, true),
+            or(eq(nodeTypes.workspaceId, options.workspaceId), isNull(nodeTypes.workspaceId))) })
+        : []
+      const visible = new Set(installed.map(row => row.name))
+      // Filter registry by workspace
+      for (const [name, entry] of this.nodeRegistry.entries()) {
+        // Include if:
+        // 1. It's a core node (isCore = true), OR
+        // 2. It belongs to the requested workspace
+        const shouldInclude = 
+          entry.isCore || (this.official.has(name) && (!options?.workspaceId || visible.has(name))) ||
+          (options?.workspaceId && entry.workspaceId === options.workspaceId);
+        
+        if (shouldInclude) {
+          nodeTypesFromRegistry.push({
+            name: name,
+            displayName: entry.definition.displayName,
+            description: entry.definition.description,
+            group: entry.definition.group,
+            version: entry.definition.version,
+            defaults: entry.definition.defaults || {},
+            inputs: entry.definition.inputs,
+            outputs: entry.definition.outputs,
+            inputNames: entry.definition.inputNames,
+            outputNames: entry.definition.outputNames,
+            serviceInputs: entry.definition.serviceInputs,
+            inputsConfig: entry.definition.inputsConfig,
+            properties: this.resolveProperties(entry.definition.properties || []),
+            credentials: entry.definition.credentials,
+            credentialSelector: entry.definition.credentialSelector,
+            icon: entry.definition.icon,
+            color: entry.definition.color,
+            category: entry.definition.category,
+            triggerType: entry.definition.triggerType,
+            executionCapability:
+              entry.definition.executionCapability ||
+              this.getExecutionCapability(entry.definition),
+            canExecuteIndividually:
+              entry.definition.canExecuteIndividually ??
+              this.canExecuteIndividually(entry.definition),
+            canBeDisabled: entry.definition.canBeDisabled ?? true,
+          });
+        }
       }
 
-      // If registry is empty, fallback to database
+      for (const row of installed) {
+        if (row.packageId && row.name.startsWith('community-')) {
+          nodeTypesFromRegistry.push({ name: row.name, displayName: row.displayName, description: row.description,
+            group: row.group ?? [], version: row.version ?? 1, defaults: {}, inputs: ['main'], outputs: ['main'], properties: [] })
+        }
+      }
+
+      // If registry is empty, fallback to database with workspace filter
       if (nodeTypesFromRegistry.length === 0) {
         logger.warn('Node registry is empty, falling back to database');
         
-        const whereConditions = [eq(nodeTypes.active, true)];
-        
-        // Include workspace-specific custom nodes if workspaceId provided
         let dbNodeTypes;
         if (options?.workspaceId) {
+          // Get core nodes + workspace-specific nodes
           dbNodeTypes = await db.query.nodeTypes.findMany({
             where: and(
               eq(nodeTypes.active, true),
               or(
-                isNull(nodeTypes.workspaceId),
+                eq(nodeTypes.isCore, true),
                 eq(nodeTypes.workspaceId, options.workspaceId)
               )
             ),
             orderBy: (t) => t.displayName,
           });
         } else {
+          // Only core nodes if no workspace specified
           dbNodeTypes = await db.query.nodeTypes.findMany({
-            where: and(eq(nodeTypes.active, true), isNull(nodeTypes.workspaceId)),
+            where: and(
+              eq(nodeTypes.active, true),
+              eq(nodeTypes.isCore, true)
+            ),
             orderBy: (t) => t.displayName,
           });
         }
 
         return dbNodeTypes.map((node) => ({
-          identifier: node.identifier,
-          displayName: node.displayName,
           name: node.name,
+          displayName: node.displayName,
           description: node.description,
           group: (node.group as string[]) || [],
           version: (node.version as number) || 1,
@@ -547,15 +667,15 @@ export class NodeService {
    */
   getNodeDefinitionSync(nodeType: string): NodeDefinition | null {
     try {
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (!nodeDefinition) {
+      const entry = this.nodeRegistry.get(nodeType);
+      if (!entry) {
         logger.warn(`Node definition not found in registry: ${nodeType}`, {
           nodeType,
           registrySize: this.nodeRegistry.size,
           availableNodes: Array.from(this.nodeRegistry.keys()).slice(0, 10), // Show first 10
         });
       }
-      return nodeDefinition || null;
+      return entry ? entry.definition : null;
     } catch (error) {
       logger.error(`Failed to get node definition for ${nodeType}`, { error });
       return null;
@@ -568,9 +688,9 @@ export class NodeService {
   async getNodeDefinition(nodeType: string): Promise<NodeDefinition | null> {
     try {
       await this.waitForInitialization();
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (nodeDefinition) {
-        return nodeDefinition;
+      const entry = this.nodeRegistry.get(nodeType);
+      if (entry) {
+        return entry.definition;
       }
       return null;
     } catch (error) {
@@ -582,17 +702,17 @@ export class NodeService {
   /**
    * Get node schema by type from in-memory registry (live definition)
    */
-  async getNodeSchema(nodeType: string): Promise<NodeSchema | null> {
+  async getNodeSchema(nodeType: string, workspaceId?: string): Promise<NodeSchema | null> {
     try {
       await this.waitForInitialization();
 
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
+      const entry = this.nodeRegistry.get(nodeType);
 
-      if (nodeDefinition) {
+      if (entry) {
+        const nodeDefinition = entry.definition;
         return {
-          identifier: nodeDefinition.identifier,
+          name: nodeType,
           displayName: nodeDefinition.displayName,
-          name: nodeDefinition.name,
           group: nodeDefinition.group,
           version: nodeDefinition.version,
           description: nodeDefinition.description,
@@ -604,7 +724,7 @@ export class NodeService {
           credentialSelector: nodeDefinition.credentialSelector,
           icon: nodeDefinition.icon,
           color: nodeDefinition.color,
-          nodeCategory: nodeDefinition.nodeCategory,
+          category: nodeDefinition.category,
           inputsConfig: nodeDefinition.inputsConfig,
         };
       }
@@ -615,7 +735,8 @@ export class NodeService {
       );
       const node = await db.query.nodeTypes.findFirst({
         where: and(
-          eq(nodeTypes.identifier, nodeType),
+          eq(nodeTypes.name, nodeType),
+          workspaceId ? or(eq(nodeTypes.workspaceId, workspaceId), isNull(nodeTypes.workspaceId)) : isNull(nodeTypes.workspaceId),
           eq(nodeTypes.active, true)
         ),
       });
@@ -625,9 +746,8 @@ export class NodeService {
       }
 
       return {
-        identifier: node.identifier,
-        displayName: node.displayName,
         name: node.name,
+        displayName: node.displayName,
         group: node.group || [],
         version: node.version || 1,
         description: node.description,
@@ -643,6 +763,45 @@ export class NodeService {
       throw new Error(
         `Failed to get node schema: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    }
+  }
+
+  /**
+   * Check if a workspace can access a specific node type
+   * Core nodes are accessible to all workspaces
+   * Workspace-specific nodes only accessible to that workspace
+   */
+  async canAccessNode(
+    nodeType: string,
+    workspaceId?: string
+  ): Promise<boolean> {
+    try {
+      if (this.official.has(nodeType) || nodeType.startsWith('community-'))
+        return Boolean(await this.installedDefinition(nodeType, workspaceId))
+      const entry = this.nodeRegistry.get(nodeType);
+      if (entry) {
+        // Core nodes are accessible to all
+        if (entry.isCore) return true;
+        
+        // Workspace-specific nodes only accessible to that workspace
+        return entry.workspaceId === workspaceId;
+      }
+
+      // Fallback to database
+      const node = await db.query.nodeTypes.findFirst({
+        where: and(eq(nodeTypes.name, nodeType), workspaceId ? or(eq(nodeTypes.workspaceId, workspaceId), isNull(nodeTypes.workspaceId)) : isNull(nodeTypes.workspaceId)),
+      });
+
+      if (!node) return false;
+
+      // Core nodes are accessible to all
+      if (node.isCore) return true;
+
+      // Workspace-specific nodes only accessible to that workspace
+      return node.workspaceId === workspaceId;
+    } catch (error) {
+      logger.error('Failed to check node access', { error, nodeType, workspaceId });
+      return false;
     }
   }
 
@@ -671,15 +830,11 @@ export class NodeService {
     try {
       await this.waitForInitialization();
 
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
-      if (!nodeDefinition) {
-        logger.error(`Node type not found in registry during execution`, {
-          nodeType,
-          registrySize: this.nodeRegistry.size,
-          availableNodes: Array.from(this.nodeRegistry.keys()).sort(),
-        });
-        throw new Error(`Node type not found: ${nodeType}`);
-      }
+      // Internal service calls must inherit the same workspace as package resolution.
+      const workspaceId = options?.workspaceId ?? (nodeType === 'nodedrop' && workflowId
+        ? await this.workflowWorkspace(workflowId) : undefined)
+      const nodeDefinition = await this.installedDefinition(nodeType, workspaceId, workflowId)
+      if (!nodeDefinition) throw Error('Node type unavailable for this workspace: ' + nodeType)
 
       const inputValidation =
         this.secureExecutionService.validateInputData(inputData);
@@ -706,18 +861,28 @@ export class NodeService {
       const context = Object.create(nodeDefinition);
       Object.assign(context, baseContext);
 
+      context.signal = options?.signal;
+      if (nodeType === "nodedrop") context.workspaceId = workspaceId;
+      if (nodeType.startsWith("community-")) context.isCancelled = options?.isCancelled;
       context._executionId = execId;
       context._nodeId = options?.nodeId;
       context._serviceNodeId = options?.nodeId;
 
       try {
-        const { injectLoggingMethods } = require('../../custom-nodes/utils/serviceLogger');
+        // Fix path to point to backend/official-nodes/utils/serviceLogger
+        // NodeService is in src/services/nodes, so we need to go up 3 levels to reach backend root
+        const { injectLoggingMethods } = require('../../../official-nodes/utils/serviceLogger');
         injectLoggingMethods(context);
       } catch (error) {
-        logger.warn('Failed to inject logging methods into node context', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          nodeType,
-        });
+        // Only log if it's not a missing module error, as custom-nodes might not exist in all environments
+        if ((error as any).code !== 'MODULE_NOT_FOUND') {
+          logger.warn('Failed to inject logging methods into node context', {
+            error: error instanceof Error ? error.message : 'Unknown error',
+            nodeType,
+          });
+        } else {
+             logger.debug('serviceLogger not found, moving on', { nodeType });
+        }
       }
 
       const result = await nodeDefinition.execute.call(
@@ -746,6 +911,14 @@ export class NodeService {
         data: standardizedOutput,
       };
     } catch (error) {
+      // Re-throw ExecutionPauseError - it's not a failure, it's a pause signal
+      // Import dynamically to avoid circular dependencies
+      const { ExecutionPauseError } = await import('../../errors/ExecutionPauseError');
+      if (ExecutionPauseError.isExecutionPauseError(error)) {
+        await this.secureExecutionService.cleanupExecution(execId);
+        throw error;
+      }
+
       logger.error('Secure node execution failed', {
         error: {
           message: error instanceof Error ? error.message : String(error),
@@ -814,10 +987,10 @@ export class NodeService {
   validateNodeDefinition(definition: NodeDefinition): NodeValidationResult {
     const errors: NodeValidationError[] = [];
 
-    if (!definition.identifier || typeof definition.identifier !== 'string') {
+    if (!definition.name || typeof definition.name !== 'string') {
       errors.push({
-        property: 'type',
-        message: 'Node type is required and must be a string',
+        property: 'name',
+        message: 'Node name is required and must be a string',
       });
     }
 
@@ -825,13 +998,6 @@ export class NodeService {
       errors.push({
         property: 'displayName',
         message: 'Display name is required and must be a string',
-      });
-    }
-
-    if (!definition.name || typeof definition.name !== 'string') {
-      errors.push({
-        property: 'name',
-        message: 'Name is required and must be a string',
       });
     }
 
@@ -963,31 +1129,19 @@ export class NodeService {
   }
 
   /**
-   * Initialize built-in nodes
+   * Register all built-in nodes to database with embeddings
+   * Use this for CLI registration (nodes:register command)
    */
-  private async initializeBuiltInNodes(): Promise<void> {
-    try {
-      logger.info('Starting built-in nodes initialization');
-      await this.registerBuiltInNodes();
-      logger.info(`Built-in nodes initialization complete. Registry size: ${this.nodeRegistry.size}`);
-    } catch (error) {
-      logger.error('Failed to initialize built-in nodes', { error });
-    }
-  }
-
-  /**
-   * Register all built-in nodes using auto-discovery
-   */
-  private async registerBuiltInNodes(): Promise<void> {
+  async registerAllNodes(): Promise<void> {
     const { nodeDiscovery } = await import('../../utils/NodeDiscovery');
 
     try {
       const builtInNodeInfos = await nodeDiscovery.loadAllNodes();
-      const customNodeInfos = await nodeDiscovery.loadCustomNodes();
+      // Note: Custom nodes are loaded separately by NodeLoader
 
       let successCount = 0;
       let failureCount = 0;
-      const failedNodes: Array<{ identifier: string; displayName: string; error: string }> = [];
+      const failedNodes: Array<{ name: string; displayName: string; error: string }> = [];
 
       for (const nodeInfo of builtInNodeInfos) {
         try {
@@ -996,13 +1150,13 @@ export class NodeService {
             failureCount++;
             const errorMsg = result.errors?.join('; ') || 'Unknown error';
             failedNodes.push({
-              identifier: nodeInfo.definition.identifier,
+              name: nodeInfo.definition.name,
               displayName: nodeInfo.definition.displayName,
               error: errorMsg,
             });
             logger.error(`Error registering built-in node ${nodeInfo.definition.displayName}:`, {
               errors: result.errors,
-              identifier: nodeInfo.definition.identifier,
+              name: nodeInfo.definition.name,
               service: 'node-drop-backend',
             });
           } else {
@@ -1012,7 +1166,7 @@ export class NodeService {
           failureCount++;
           const errorMsg = error instanceof Error ? error.message : String(error);
           failedNodes.push({
-            identifier: nodeInfo.definition.identifier,
+            name: nodeInfo.definition.name,
             displayName: nodeInfo.definition.displayName,
             error: errorMsg,
           });
@@ -1022,46 +1176,7 @@ export class NodeService {
               name: error instanceof Error ? error.name : typeof error,
               stack: error instanceof Error ? error.stack : undefined,
             },
-            identifier: nodeInfo.definition.identifier,
-            service: 'node-drop-backend',
-          });
-        }
-      }
-
-      for (const nodeInfo of customNodeInfos) {
-        try {
-          const result = await this.registerNode(nodeInfo.definition, false);
-          if (!result.success) {
-            failureCount++;
-            const errorMsg = result.errors?.join('; ') || 'Unknown error';
-            failedNodes.push({
-              identifier: nodeInfo.definition.identifier,
-              displayName: nodeInfo.definition.displayName,
-              error: errorMsg,
-            });
-            logger.error(`Error registering custom node ${nodeInfo.definition.displayName}:`, {
-              errors: result.errors,
-              identifier: nodeInfo.definition.identifier,
-              service: 'node-drop-backend',
-            });
-          } else {
-            successCount++;
-          }
-        } catch (error) {
-          failureCount++;
-          const errorMsg = error instanceof Error ? error.message : String(error);
-          failedNodes.push({
-            identifier: nodeInfo.definition.identifier,
-            displayName: nodeInfo.definition.displayName,
-            error: errorMsg,
-          });
-          logger.error(`Exception registering custom node ${nodeInfo.definition.displayName}:`, {
-            error: {
-              message: errorMsg,
-              name: error instanceof Error ? error.name : typeof error,
-              stack: error instanceof Error ? error.stack : undefined,
-            },
-            identifier: nodeInfo.definition.identifier,
+            name: nodeInfo.definition.name,
             service: 'node-drop-backend',
           });
         }
@@ -1074,7 +1189,7 @@ export class NodeService {
           failureCount,
           totalAttempted: successCount + failureCount,
           failedNodes: failedNodes.map(n => ({
-            identifier: n.identifier,
+            name: n.name,
             displayName: n.displayName,
             error: n.error,
           })),
@@ -1095,28 +1210,34 @@ export class NodeService {
   }
 
   /**
-   * Register all discovered nodes from the nodes directory
-   * This is an alias for registerBuiltInNodes for backward compatibility
+   * @deprecated Use registerAllNodes() instead
    */
   async registerDiscoveredNodes(): Promise<void> {
-    await this.registerBuiltInNodes();
+    await this.registerAllNodes();
   }
 
   /**
-   * Activate a node type
+   * Activate a node type for a specific workspace
+   * With composite unique key, we need workspace context
    */
   async activateNode(
-    nodeType: string
+    nodeType: string,
+    options?: WorkspaceQueryOptions
   ): Promise<{ success: boolean; message: string }> {
     try {
       const existingNode = await db.query.nodeTypes.findFirst({
-        where: eq(nodeTypes.identifier, nodeType),
+        where: and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ),
       });
 
       if (!existingNode) {
         return {
           success: false,
-          message: `Node type '${nodeType}' not found`,
+          message: `Node type '${nodeType}' not found${options?.workspaceId ? ' in this workspace' : ''}`,
         };
       }
 
@@ -1130,9 +1251,14 @@ export class NodeService {
       await db
         .update(nodeTypes)
         .set({ active: true, updatedAt: new Date() })
-        .where(eq(nodeTypes.identifier, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      logger.info('Node type activated', { nodeType });
+      logger.info('Node type activated', { nodeType, workspaceId: options?.workspaceId });
       return {
         success: true,
         message: `Node type '${nodeType}' activated successfully`,
@@ -1147,20 +1273,27 @@ export class NodeService {
   }
 
   /**
-   * Deactivate a node type
+   * Deactivate a node type for a specific workspace
+   * With composite unique key, we need workspace context
    */
   async deactivateNode(
-    nodeType: string
+    nodeType: string,
+    options?: WorkspaceQueryOptions
   ): Promise<{ success: boolean; message: string }> {
     try {
       const existingNode = await db.query.nodeTypes.findFirst({
-        where: eq(nodeTypes.identifier, nodeType),
+        where: and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ),
       });
 
       if (!existingNode) {
         return {
           success: false,
-          message: `Node type '${nodeType}' not found`,
+          message: `Node type '${nodeType}' not found${options?.workspaceId ? ' in this workspace' : ''}`,
         };
       }
 
@@ -1174,9 +1307,14 @@ export class NodeService {
       await db
         .update(nodeTypes)
         .set({ active: false, updatedAt: new Date() })
-        .where(eq(nodeTypes.identifier, nodeType));
+        .where(and(
+          eq(nodeTypes.name, nodeType),
+          options?.workspaceId 
+            ? eq(nodeTypes.workspaceId, options.workspaceId)
+            : isNull(nodeTypes.workspaceId)
+        ));
 
-      logger.info('Node type deactivated', { nodeType });
+      logger.info('Node type deactivated', { nodeType, workspaceId: options?.workspaceId });
       return {
         success: true,
         message: `Node type '${nodeType}' deactivated successfully`,
@@ -1195,7 +1333,7 @@ export class NodeService {
    */
   async getActiveNodes(): Promise<
     Array<{
-      identifier: string;
+      name: string;
       displayName: string;
       group: string[];
       description: string;
@@ -1205,7 +1343,7 @@ export class NodeService {
       const nodes = await db.query.nodeTypes.findMany({
         where: eq(nodeTypes.active, true),
         columns: {
-          identifier: true,
+          name: true,
           displayName: true,
           group: true,
           description: true,
@@ -1214,7 +1352,7 @@ export class NodeService {
       });
 
       return nodes.map((node) => ({
-        identifier: node.identifier,
+        name: node.name,
         displayName: node.displayName,
         group: (node.group as string[]) || [],
         description: node.description,
@@ -1230,7 +1368,7 @@ export class NodeService {
    */
   async getNodesWithStatus(): Promise<
     Array<{
-      identifier: string;
+      name: string;
       displayName: string;
       active: boolean;
       group: string[];
@@ -1240,7 +1378,7 @@ export class NodeService {
     try {
       const nodes = await db.query.nodeTypes.findMany({
         columns: {
-          identifier: true,
+          name: true,
           displayName: true,
           active: true,
           group: true,
@@ -1250,7 +1388,7 @@ export class NodeService {
       });
 
       return nodes.map((node) => ({
-        identifier: node.identifier,
+        name: node.name,
         displayName: node.displayName,
         active: (node.active as boolean) || false,
         group: (node.group as string[]) || [],
@@ -1276,7 +1414,7 @@ export class NodeService {
           active,
           updatedAt: new Date(),
         })
-        .where(inArray(nodeTypes.identifier, nodeTypeIds));
+        .where(inArray(nodeTypes.name, nodeTypeIds));
 
       const action = active ? 'activated' : 'deactivated';
       const updatedCount = result.rowCount || 0;
@@ -1305,13 +1443,13 @@ export class NodeService {
   }
 
   /**
-   * Determine execution capability based on nodeCategory
+   * Determine execution capability based on category
    */
   private getExecutionCapability(
     nodeDefinition: NodeDefinition
   ): 'trigger' | 'action' | 'transform' | 'condition' {
-    if (nodeDefinition.nodeCategory) {
-      switch (nodeDefinition.nodeCategory) {
+    if (nodeDefinition.category) {
+      switch (nodeDefinition.category) {
         case 'trigger':
           return 'trigger';
         case 'condition':
@@ -1342,8 +1480,8 @@ export class NodeService {
    * Determine if node can execute individually
    */
   private canExecuteIndividually(nodeDefinition: NodeDefinition): boolean {
-    if (nodeDefinition.nodeCategory) {
-      return nodeDefinition.nodeCategory === 'trigger';
+    if (nodeDefinition.category) {
+      return nodeDefinition.category === 'trigger';
     }
     
     return nodeDefinition.group.includes('trigger');
@@ -1352,143 +1490,46 @@ export class NodeService {
   /**
    * Refresh and register custom nodes from the custom-nodes directory
    */
-  async refreshCustomNodes(): Promise<{ success: boolean; message: string; registered: number }> {
-    try {
-      const { nodeDiscovery } = await import('../../utils/NodeDiscovery');
-      const customNodeInfos = await nodeDiscovery.loadCustomNodes();
-      
-      let registered = 0;
-      const errors: string[] = [];
-      
-      for (const nodeInfo of customNodeInfos) {
-        try {
-          const result = await this.registerNode(nodeInfo.definition);
-          if (result.success) {
-            registered++;
-            logger.info('Registered custom node', {
-              nodeType: nodeInfo.definition.identifier,
-              displayName: nodeInfo.definition.displayName,
-              path: nodeInfo.path,
-            });
-          } else {
-            errors.push(`Failed to register ${nodeInfo.definition.identifier}: ${result.errors?.join(', ')}`);
-          }
-        } catch (error) {
-          const errorMsg = `Failed to register ${nodeInfo.definition.identifier}: ${error instanceof Error ? error.message : 'Unknown error'}`;
-          errors.push(errorMsg);
-          logger.warn(errorMsg, { error });
-        }
-      }
-      
-      const message = registered > 0 
-        ? `Successfully registered ${registered} custom node(s)${errors.length > 0 ? ` (${errors.length} errors)` : ''}`
-        : `No custom nodes registered${errors.length > 0 ? ` (${errors.length} errors)` : ''}`;
-      
-      logger.info('Custom nodes refresh completed', {
-        registered,
-        errors: errors.length,
-        totalFound: customNodeInfos.length,
-      });
-      
-      return {
-        success: registered > 0 || errors.length === 0,
-        message,
-        registered,
-      };
-    } catch (error) {
-      const errorMsg = `Failed to refresh custom nodes: ${error instanceof Error ? error.message : 'Unknown error'}`;
-      logger.error(errorMsg, { error });
-      return {
-        success: false,
-        message: errorMsg,
-        registered: 0,
-      };
-    }
+  async refreshCustomNodes() {
+    const loader = global.nodeLoader
+    if (!loader) throw Error('Node catalog is unavailable')
+    await loader.initialize()
+    const registered = loader.getCatalog().reduce((n, pkg) => n + pkg.definitions.length, 0)
+    return { success: true, message: 'Refreshed official catalog', registered }
   }
 
-  /**
-   * Reload all nodes from filesystem into the in-memory registry
-   * This is useful after running registration scripts to sync the registry with the database
-   */
-  async reloadAllNodes(): Promise<{ success: boolean; message: string; loaded: number }> {
-    try {
-      const { nodeDiscovery } = await import('../../utils/NodeDiscovery');
-      
-      // Clear the current registry
-      this.nodeRegistry.clear();
-      logger.info('Cleared node registry');
-      
-      // Load built-in nodes
-      const builtInNodeInfos = await nodeDiscovery.loadAllNodes();
-      
-      // Load custom nodes
-      const customNodeInfos = await nodeDiscovery.loadCustomNodes();
-      
-      const allNodeInfos = [...builtInNodeInfos, ...customNodeInfos];
-      
-      let loaded = 0;
-      const errors: string[] = [];
-      
-      // Add all nodes to the registry (without writing to database)
-      for (const nodeInfo of allNodeInfos) {
-        try {
-          this.nodeRegistry.set(nodeInfo.definition.identifier, nodeInfo.definition);
-          loaded++;
-        } catch (error) {
-          const errorMsg = `Failed to load ${nodeInfo.definition.identifier}: ${error instanceof Error ? error.message : 'Unknown error'}`;
-          errors.push(errorMsg);
-          logger.warn(errorMsg, { error });
-        }
-      }
-      
-      const message = loaded > 0 
-        ? `Successfully loaded ${loaded} node(s) into registry${errors.length > 0 ? ` (${errors.length} errors)` : ''}`
-        : `No nodes loaded${errors.length > 0 ? ` (${errors.length} errors)` : ''}`;
-      
-      logger.info('Node registry reload completed', {
-        loaded,
-        errors: errors.length,
-        totalFound: allNodeInfos.length,
-      });
-      
-      return {
-        success: loaded > 0 || errors.length === 0,
-        message,
-        loaded,
-      };
-    } catch (error) {
-      const errorMsg = `Failed to reload nodes: ${error instanceof Error ? error.message : 'Unknown error'}`;
-      logger.error(errorMsg, { error });
-      return {
-        success: false,
-        message: errorMsg,
-        loaded: 0,
-      };
+  async reloadAllNodes() {
+    const { nodeDiscovery } = await import('../../utils/NodeDiscovery')
+    const builtIns = await nodeDiscovery.loadAllNodes()
+    await this.refreshCustomNodes()
+    for (const { definition } of builtIns) {
+      this.nodeRegistry.set(definition.name, { definition, isCore: true, workspaceId: null })
     }
+    return { success: true, message: 'Reloaded node catalog', loaded: this.nodeRegistry.size }
   }
 
-  /**
-   * Load dynamic options for a node field
-   */
   async loadNodeOptions(
     nodeType: string,
     method: string,
     parameters: Record<string, any> = {},
-    credentials: Record<string, any> = {}
+    credentials: Record<string, any> = {},
+    actor?: { userId: string; workspaceId: string }
   ): Promise<{
     success: boolean;
     data?: Array<{ name: string; value: any; description?: string }>;
     error?: { message: string };
   }> {
     try {
-      const nodeDefinition = this.nodeRegistry.get(nodeType);
+      const entry = this.nodeRegistry.get(nodeType);
 
-      if (!nodeDefinition) {
+      if (!entry) {
         return {
           success: false,
           error: { message: `Node type '${nodeType}' not found` },
         };
       }
+
+      const nodeDefinition = entry.definition;
 
       if (
         !nodeDefinition.loadOptions ||
@@ -1540,6 +1581,7 @@ export class NodeService {
             throw new Error('Credential service not initialized');
           }
 
+          if (!actor?.userId || !actor.workspaceId) throw new Error("Workspace context required");
           let credentialId = credentials[credentialType];
 
           if (!credentialId) {
@@ -1554,15 +1596,15 @@ export class NodeService {
           }
 
           if (!credentialId) {
-            for (const [fieldName, value] of Object.entries(credentials)) {
+            for (const [_fieldName, value] of Object.entries(credentials)) {
               if (value && (typeof value === 'string' || typeof value === 'number')) {
                 try {
-                  const credential = await credentialService.getCredentialById(String(value));
+                  const credential = await credentialService.getCredential(String(value), actor.userId, { workspaceId: actor.workspaceId });
                   if (credential && credential.type === credentialType) {
                     credentialId = value;
                     break;
                   }
-                } catch (error) {
+                } catch {
                   // Continue checking other fields
                 }
               }
@@ -1574,12 +1616,11 @@ export class NodeService {
               typeof credentialId === 'string' ||
               typeof credentialId === 'number'
             ) {
-              const credential = await credentialService.getCredentialById(
-                String(credentialId)
+              const credential = await credentialService.getCredential(
+                String(credentialId), actor.userId, { workspaceId: actor.workspaceId }
               );
-              if (credential) {
-                return credential.data;
-              }
+              if (!credential || credential.type !== credentialType) throw new Error("Credential unavailable");
+              return credential.data;
             }
             return credentialId;
           }

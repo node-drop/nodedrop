@@ -1,0 +1,41 @@
+{
+  "version": "5",
+  "dialect": "pg",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1700000000000,
+      "tag": "0000_supreme_kulan_gath",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1766759615638,
+      "tag": "0001_powerful_dazzler",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1766759615639,
+      "tag": "0002_scheduled_waits",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1766759615640,
+      "tag": "0003_remove_identifier_column",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1766759615641,
+      "tag": "0004_workspace_nodes",
+      "breakpoints": true
+    }
+  ]
+}

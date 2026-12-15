@@ -14,7 +14,7 @@ import { z } from "zod";
 /**
  * High-level category for node organization and execution control
  */
-export const NodeCategorySchema = z.enum([
+export const CategorySchema = z.enum([
   "trigger",
   "action",
   "service",
@@ -22,7 +22,7 @@ export const NodeCategorySchema = z.enum([
   "condition",
   "transform",
 ]);
-export type NodeCategory = z.infer<typeof NodeCategorySchema>;
+export type Category = z.infer<typeof CategorySchema>;
 
 /**
  * Execution capability of a node
@@ -136,6 +136,10 @@ export const NodePropertySchema = z.object({
   componentProps: z.record(z.any()).optional(),
   /** For credential type - array of credential type names that can be selected */
   allowedTypes: z.array(z.string()).optional(),
+  /** Keywords for AI semantic understanding of this property */
+  keywords: z.array(z.string()).optional(),
+  /** Example value for AI reference when generating defaults */
+  exampleValue: z.any().optional(),
 });
 
 // Override the inferred type to ensure options uses the correct NodePropertyOption type
@@ -157,6 +161,10 @@ export interface NodeProperty {
   componentProps?: Record<string, any>;
   /** For credential type - array of credential type names that can be selected */
   allowedTypes?: string[];
+  /** Keywords for AI semantic understanding of this property */
+  keywords?: string[];
+  /** Example value for AI reference when generating defaults */
+  exampleValue?: any;
 }
 
 // =============================================================================
@@ -280,8 +288,6 @@ export type NodeSettingsConfig = z.infer<typeof NodeSettingsConfigSchema>;
  * Node type information for frontend display
  */
 export const NodeTypeInfoSchema = z.object({
-  /** Unique identifier for the node type */
-  identifier: z.string(),
   displayName: z.string(),
   name: z.string(),
   description: z.string(),
@@ -306,13 +312,17 @@ export const NodeTypeInfoSchema = z.object({
   /** Optional custom output component identifier */
   outputComponent: z.string().optional(),
   /** Node category for high-level organization */
-  nodeCategory: NodeCategorySchema.optional(),
+  category: CategorySchema.optional(),
   /** Trigger-specific metadata */
   triggerType: TriggerTypeSchema.optional(),
   /** Execution metadata */
   executionCapability: ExecutionCapabilitySchema.optional(),
   canExecuteIndividually: z.boolean().optional(),
   canBeDisabled: z.boolean().optional(),
+  /** Keywords for AI semantic search and understanding */
+  keywords: z.array(z.string()).optional(),
+  /** Optional custom node styles (width, height, etc.) */
+  style: z.record(z.any()).optional(),
 });
 export type NodeTypeInfo = z.infer<typeof NodeTypeInfoSchema>;
 
@@ -321,15 +331,15 @@ export type NodeTypeInfo = z.infer<typeof NodeTypeInfoSchema>;
  * Used for API responses and frontend consumption
  */
 export const NodeSchemaSchema = z.object({
-  /** Unique identifier for the node type */
-  identifier: z.string(),
   /** High-level category */
-  nodeCategory: NodeCategorySchema.optional(),
+  category: CategorySchema.optional(),
   displayName: z.string(),
   name: z.string(),
   group: z.array(z.string()),
   version: z.number(),
   description: z.string(),
+  /** Keywords for AI semantic search and understanding */
+  keywords: z.array(z.string()).optional(),
   defaults: z.record(z.any()),
   inputs: z.array(z.string()),
   outputs: z.array(z.string()),
@@ -375,7 +385,7 @@ export type NodeValidationResult = z.infer<typeof NodeValidationResultSchema>;
  */
 export const NodeRegistrationResultSchema = z.object({
   success: z.boolean(),
-  identifier: z.string().optional(),
+  name: z.string().optional(),
   errors: z.array(z.string()).optional(),
 });
 export type NodeRegistrationResult = z.infer<typeof NodeRegistrationResultSchema>;

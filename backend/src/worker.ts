@@ -6,13 +6,14 @@
  * 
  * Usage:
  *   npm run start:worker
- *   node dist/worker.js
+ *   bun src/worker.ts
  */
 
 import 'dotenv/config';
 import { checkDatabaseConnection, disconnectDatabase } from './db/client';
 import { getExecutionWorker } from './services/execution/ExecutionWorker';
-import { NodeService } from './services';
+import { getCredentialService } from './services/CredentialService.factory';
+import { NodeLoader, NodeService } from './services';
 import { logger } from './utils/logger';
 
 async function startWorker() {
@@ -28,7 +29,13 @@ async function startWorker() {
 
     // Initialize NodeService
     const nodeService = new NodeService();
-    await nodeService.waitForInitialization();
+    await nodeService.loadBuiltInNodes();
+    const credentials = getCredentialService();
+    credentials.registerCoreCredentials();
+    global.nodeService = nodeService;
+    global.credentialService = credentials;
+    global.nodeLoader = new NodeLoader(nodeService, credentials);
+    await global.nodeLoader.initialize();
     
     const nodeTypes = await nodeService.getNodeTypes();
     logger.info(`✅ Loaded ${nodeTypes.length} node types`);

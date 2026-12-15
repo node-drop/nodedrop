@@ -91,7 +91,7 @@ class ApiClient {
 
       return {
         message:
-          errorData?.message ||
+          (typeof errorData === "string" ? errorData : errorData?.message) ||
           error.response.data?.message ||
           "An error occurred",
         code: errorData?.code || error.response.data?.code,

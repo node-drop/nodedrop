@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * Script to automatically register all discovered nodes
- * Run this to register all nodes in the nodes directory without manual configuration
+ * Register core nodes and report the available official catalog
  */
 
 import { NodeService } from "../services";
@@ -15,35 +14,32 @@ async function registerAllDiscoveredNodes() {
   try {
     logger.info("🔄 Auto-discovering and registering nodes...\n");
 
-    // Auto-discover all nodes
-    const nodeDefinitions = await nodeDiscovery.getAllNodeDefinitions();
+    // Load built-in nodes (core) and custom nodes separately
+    const builtInNodeInfos = await nodeDiscovery.loadAllNodes();
+    const customNodeInfos = await nodeDiscovery.loadCustomNodes();
+    
+    const builtInNodes = builtInNodeInfos.map(info => info.definition);
+    const customNodes = customNodeInfos.map(info => info.definition);
 
-    if (nodeDefinitions.length === 0) {
-      logger.warn("⚠️  No nodes discovered in the nodes directory");
-      return;
-    }
-
-    logger.info(`📦 Discovered ${nodeDefinitions.length} node(s):\n`);
-
-    // List discovered nodes
-    nodeDefinitions.forEach((node, index) => {
-      logger.info(`   ${index + 1}. ${node.displayName} (${node.identifier})`);
-    });
-
-    logger.info("\n🔄 Registering nodes...\n");
+    logger.info(`📦 Discovered nodes:`);
+    logger.info(`   Built-in (core): ${builtInNodes.length}`);
+    logger.info(`   Custom: ${customNodes.length}`);
+    logger.info(`   Total: ${builtInNodes.length + customNodes.length}\n`);
 
     let registered = 0;
     let failed = 0;
 
-    for (const node of nodeDefinitions) {
+    // Register built-in nodes as CORE
+    logger.info("🔧 Registering built-in nodes (core)...\n");
+    for (const node of builtInNodes) {
       try {
-        const result = await nodeService.registerNode(node);
+        const result = await nodeService.registerNode(node, true); // isCore = true
 
         if (result.success) {
-          logger.info(`✅ Registered: ${node.displayName} (${node.identifier})`);
+          logger.info(`✅ Core: ${node.displayName} (${node.name})`);
           registered++;
         } else {
-          logger.error(`❌ Failed: ${node.displayName} (${node.identifier})`);
+          logger.error(`❌ Failed: ${node.displayName} (${node.name})`);
           result.errors?.forEach((error) => logger.error(`   ${error}`));
           failed++;
         }
@@ -53,10 +49,14 @@ async function registerAllDiscoveredNodes() {
       }
     }
 
+    // The marketplace manages installation per workspace. Only core nodes are global.
+
     logger.info(`\n📊 Summary:`);
+    logger.info(`   Core nodes: ${builtInNodes.length}`);
+    logger.info(`   Available in catalog: ${customNodes.length}`);
     logger.info(`   Registered: ${registered}`);
     logger.info(`   Failed: ${failed}`);
-    logger.info(`   Total: ${nodeDefinitions.length}`);
+    logger.info(`   Total: ${builtInNodes.length + customNodes.length}`);
 
     // Show nodes grouped by directory
     logger.info(`\n📁 Nodes by directory:`);
@@ -91,11 +91,12 @@ registerAllDiscoveredNodes()
       
       if (response.ok) {
         const result = await response.json();
+        if (!result || typeof result !== "object" || !("message" in result)) throw new Error("Missing registry reload result");
         logger.info(`✅ Server registry reloaded: ${result.message}`);
       } else {
         logger.warn(`⚠️  Could not reload server registry (server may not be running): ${response.status} ${response.statusText}`);
       }
-    } catch (reloadError) {
+    } catch {
       logger.warn("⚠️  Could not reload server registry (server may not be running)");
     }
     

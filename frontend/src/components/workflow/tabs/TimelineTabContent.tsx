@@ -1,15 +1,15 @@
-import { ExecutionFlowStatus, NodeExecutionResult } from '@/types'
-import { useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { Clock, Activity, CheckCircle2, XCircle, AlertCircle, ZoomIn, ZoomOut } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useWorkflowStore } from '@/stores/workflow'
+import { ExecutionFlowStatus, NodeExecutionResult } from '@/types'
+import { Activity, AlertCircle, CheckCircle2, Clock, XCircle, ZoomIn, ZoomOut } from 'lucide-react'
+import { useMemo, useState } from 'react'
 
 interface TimelineTabContentProps {
   flowExecutionStatus?: ExecutionFlowStatus | null
@@ -36,7 +36,7 @@ export function TimelineTabContent({
   
   // Get execution state for accurate total duration
   const executionState = useWorkflowStore((state) => state.executionState)
-  const { workflow } = useWorkflowStore()
+  const workflow = useWorkflowStore(state => state.workflow)
 
   const timelineData = useMemo(() => {
     const nodeResults = Array.from(realTimeResults.entries())

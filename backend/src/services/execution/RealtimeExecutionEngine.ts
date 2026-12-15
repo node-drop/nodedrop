@@ -20,6 +20,10 @@ import { buildCredentialsMapping, extractCredentialProperties } from "../../util
 import { logger } from "../../utils/logger";
 import { NodeService } from "../nodes/NodeService";
 import { ExecutionQueueService, getExecutionQueueService } from "./ExecutionQueueService";
+import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
+import { getWaitJobManager } from "./WaitJobManager";
+import { StoredExecutionState } from "../../db/schema/scheduled-waits";
+import { WaitStateManager } from "./WaitStateManager";
 
 interface WorkflowNode {
     id: string;
@@ -49,7 +53,7 @@ interface ExecutionContext {
     nodeIdToName: Map<string, string>; // Map nodeId -> nodeName for $node["Name"] support
     connections: WorkflowConnection[]; // Store connections for branch checking
     nodes: any[]; // Store nodes for service input resolution
-    status: "running" | "completed" | "failed" | "cancelled";
+    status: "running" | "completed" | "failed" | "cancelled" | "paused";
     startTime: number;
     currentNodeId?: string;
     saveToDatabase?: boolean; // Whether to save execution to database
@@ -118,7 +122,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         let nodeTypeProperties: any[] = [];
         try {
             const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.identifier === node.type);
+            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === node.type);
             nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
         } catch (error) {
             logger.error(`[RealtimeExecution] Failed to get node type definition`, { error });
@@ -336,9 +340,24 @@ export class RealtimeExecutionEngine extends EventEmitter {
             // Build execution graph
             const nodeMap = new Map(nodes.map((n) => [n.id, n]));
             const graph = this.buildExecutionGraph(nodes, connections);
+            
+            // DEBUG: Log the execution graph
+            console.log(`[DEBUG-EXEC] Execution graph for ${executionId}:`);
+            console.log(`[DEBUG-EXEC] Start node: ${startNodeId}`);
+            console.log(`[DEBUG-EXEC] All nodes:`, nodes.map(n => `${n.id}(${n.type})`).join(', '));
+            graph.forEach((downstream, nodeId) => {
+                console.log(`[DEBUG-EXEC]   ${nodeId} -> [${downstream.join(', ')}]`);
+            });
 
             // Execute nodes in order starting from trigger
             await this.executeNode(executionId, startNodeId, nodeMap, graph, context);
+
+            // Check if execution was paused (webhook wait)
+            if (context.status === "paused") {
+                logger.info(`[RealtimeExecution] Execution ${executionId} paused for webhook wait`);
+                // Don't mark as completed - it will be resumed later
+                return;
+            }
 
             // Mark execution as completed
             await this.completeExecution(executionId);
@@ -358,7 +377,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
     private async isServiceNode(nodeType: string): Promise<boolean> {
         try {
             const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.identifier === nodeType);
+            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === nodeType);
             
             if (!nodeTypeInfo) {
                 return false;
@@ -379,7 +398,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
     }
 
     /**
-     * Validate a service node (model, memory, tool)
+     * Validate a service node (model, memory, tool, or worker agent)
      */
     private validateServiceNode(
         serviceNode: any,
@@ -388,11 +407,18 @@ export class RealtimeExecutionEngine extends EventEmitter {
     ): { valid: boolean; errors: string[] } {
         const errors: string[] = [];
         
-        // Validate that the service node has no inputs (is actually a service node)
+        // Validate that the service node is a valid service node
+        // Service nodes either:
+        // 1. Have no inputs (inputs: []) - traditional service nodes like models, tools
+        // 2. Have only service inputs (no 'main' input) - like worker-agent which has modelService, toolService
         if (nodeDefinition && Array.isArray(nodeDefinition.inputs) && nodeDefinition.inputs.length > 0) {
-            errors.push(
-                `Invalid service node: ${serviceNode.type} has inputs and cannot be used as a service node`
-            );
+            const hasMainInput = nodeDefinition.inputs.includes('main');
+            if (hasMainInput) {
+                errors.push(
+                    `Invalid service node: ${serviceNode.type} has a 'main' input and cannot be used as a service node`
+                );
+            }
+            // If it only has service inputs (no 'main'), it's valid as a service node
         }
         
         // Validate required parameters
@@ -451,6 +477,10 @@ export class RealtimeExecutionEngine extends EventEmitter {
         context: ExecutionContext
     ): Promise<void> {
         const node = nodeMap.get(nodeId);
+        
+        // DEBUG: Log every executeNode call
+        console.log(`[DEBUG-EXEC] executeNode called for nodeId=${nodeId}, type=${node?.type}, name=${node?.name}`);
+        
         if (!node) {
             logger.warn(`[RealtimeExecution] Node ${nodeId} not found`);
             return;
@@ -466,6 +496,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // Service nodes are identified by having no inputs (inputs: [])
         // This includes model nodes, memory nodes, and tool nodes
         const isServiceNode = await this.isServiceNode(node.type);
+        
+        console.log(`[DEBUG-EXEC] Node ${nodeId} (${node.type}): isServiceNode=${isServiceNode}`);
         
         if (isServiceNode) {
             logger.info(`[RealtimeExecution] Skipping service node ${nodeId} (${node.type}) - will be called by parent node`);
@@ -502,7 +534,19 @@ export class RealtimeExecutionEngine extends EventEmitter {
             );
             
             if (incomingConnections.length > 0) {
-                const upstreamNodeIds = [...new Set(incomingConnections.map(conn => conn.sourceNodeId))];
+                // Filter out service connections - connections to service inputs (not 'main')
+                // Service inputs include: modelService, memoryService, toolService, agentService, etc.
+                // These nodes are called by the parent node, not executed independently
+                const mainConnections = incomingConnections.filter(conn => {
+                    const targetInput = conn.targetInput || 'main';
+                    const isServiceInput = targetInput !== 'main' && targetInput.toLowerCase().includes('service');
+                    if (isServiceInput) {
+                        logger.debug(`[RealtimeExecution] Skipping service connection from ${conn.sourceNodeId} to ${nodeId} (input: ${targetInput})`);
+                    }
+                    return !isServiceInput;
+                });
+                
+                const upstreamNodeIds = [...new Set(mainConnections.map(conn => conn.sourceNodeId))];
                 
                 // Filter out service nodes from upstream dependencies
                 // Service nodes (model, memory, tools) don't execute independently and shouldn't be waited for
@@ -593,7 +637,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 credentialsMapping, // Pass credentials mapping
                 executionId,
                 context.userId,
-                { timeout: 30000, nodeId }, // Pass nodeId for logging
+                { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
                 context.workflowId,
                 node.settings, // Pass node settings (includes continueOnFail)
                 context.nodeOutputs, // Pass node outputs for $node expression resolution
@@ -702,6 +746,78 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
             // Execute downstream nodes (outside try-catch so errors don't affect this node)
         } catch (error: any) {
+            // Check if this is a pause error (webhook wait)
+            if (ExecutionPauseError.isExecutionPauseError(error)) {
+                logger.info(`[RealtimeExecution] Node ${nodeId} paused for webhook wait`, {
+                    waitId: error.waitId,
+                    resumeUrl: error.resumeUrl,
+                });
+
+                // Save execution state for later resume
+                await this.saveExecutionStateForResume(context, error.waitId, nodeId, nodeMap);
+
+                // Update node execution record to PAUSED status
+                if (context.saveToDatabase !== false && nodeExecution) {
+                    await this.db
+                        .update(schema.nodeExecutions)
+                        .set({
+                            status: 'PAUSED' as any,
+                            outputData: error.outputData ? { main: [{ json: error.outputData }] } : null,
+                            finishedAt: new Date(),
+                        })
+                        .where(eq(schema.nodeExecutions.id, nodeExecution.id));
+                }
+
+                // Update execution status to PAUSED
+                if (context.saveToDatabase !== false) {
+                    await this.db
+                        .update(schema.executions)
+                        .set({
+                            status: 'PAUSED',
+                            pausedAt: new Date(),
+                        })
+                        .where(eq(schema.executions.id, executionId));
+                }
+
+                // Emit node-paused event
+                this.emit("node-paused", {
+                    executionId,
+                    nodeId,
+                    nodeName: node.name,
+                    nodeType: node.type,
+                    waitId: error.waitId,
+                    resumeUrl: error.resumeUrl,
+                    expiresAt: error.resumeAt,
+                    timestamp: new Date(),
+                });
+
+                // Emit execution-paused event
+                this.emit("execution-paused", {
+                    executionId,
+                    workflowId: context.workflowId,
+                    pausedAtNodeId: nodeId,
+                    waitId: error.waitId,
+                    resumeUrl: error.resumeUrl,
+                    timestamp: new Date(),
+                });
+
+                // Don't throw - just return to stop execution gracefully
+                // Set context status to paused so parent knows to stop
+                context.status = "paused";
+                
+                // Clean up active execution context after a delay
+                // The state is saved in DB, so we don't need to keep it in memory
+                setTimeout(() => {
+                    const ctx = this.activeExecutions.get(executionId);
+                    if (ctx && ctx.status === "paused") {
+                        this.activeExecutions.delete(executionId);
+                        logger.debug(`[RealtimeExecution] Cleaned up paused execution context: ${executionId}`);
+                    }
+                }, 30000); // 30 second delay to allow any pending operations
+                
+                return;
+            }
+
             logger.error(`[RealtimeExecution] Node ${nodeId} failed`, { error });
 
             // Update node execution record (if saveToDatabase is enabled)
@@ -738,11 +854,25 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
         // Execute downstream nodes AFTER try-catch
         // This way, if a downstream node fails, it doesn't affect this node's status
+        
+        // If execution was paused (webhook wait), don't execute downstream nodes
+        if (context.status === "paused") {
+            logger.info(`[RealtimeExecution] Execution paused at node ${nodeId}, not executing downstream nodes`);
+            return;
+        }
+        
         const downstreamNodes = graph.get(nodeId) || [];
 
         logger.debug(`[RealtimeExecution] Node ${nodeId} has ${downstreamNodes.length} downstream nodes`);
 
         for (const downstreamNodeId of downstreamNodes) {
+            // Check if execution was paused by a previous downstream node
+            // Use type assertion since recursive executeNode calls can change status
+            if ((context.status as string) === "paused") {
+                logger.info(`[RealtimeExecution] Execution paused, stopping downstream execution`);
+                return;
+            }
+            
             // Check if downstream node will have data from this connection
             const willHaveData = this.willNodeHaveData(
                 nodeId,
@@ -844,7 +974,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     credentialsMapping, // Pass credentials mapping
                     executionId,
                     context.userId,
-                    { timeout: 30000, nodeId }, // Pass nodeId for state management
+                    { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
                     context.workflowId,
                     node.settings,
                     context.nodeOutputs // Pass node outputs for $node expression resolution
@@ -1032,6 +1162,36 @@ export class RealtimeExecutionEngine extends EventEmitter {
     }
 
     /**
+     * Save execution state for later resume (webhook waits)
+     * Uses shared WaitStateManager for consistent serialization
+     */
+    private async saveExecutionStateForResume(
+        context: ExecutionContext,
+        waitId: string,
+        pausedAtNodeId: string,
+        nodeMap: Map<string, WorkflowNode>
+    ): Promise<void> {
+        await WaitStateManager.saveExecutionState({
+            waitId,
+            executionId: context.executionId,
+            context: {
+                nodeOutputs: context.nodeOutputs,
+                nodeIdToName: context.nodeIdToName,
+                executionPath: [], // RealtimeEngine doesn't track this the same way
+                triggerData: context.triggerData,
+                triggerNodeId: undefined,
+                executionOptions: {
+                    saveProgress: true,
+                    saveData: true,
+                    saveToDatabase: context.saveToDatabase,
+                },
+                startTime: context.startTime,
+            },
+            pausedAtNodeId,
+        });
+    }
+
+    /**
      * Build execution graph (node dependencies)
      */
     private buildExecutionGraph(
@@ -1053,6 +1213,146 @@ export class RealtimeExecutionEngine extends EventEmitter {
         });
 
         return graph;
+    }
+
+    /**
+     * Recursively get nested service connections for a node
+     * This allows nested service nodes (e.g., Worker Agent's Model/Tools) to be discovered
+     */
+    private async getNestedServiceConnections(
+        nodeId: string,
+        context: ExecutionContext,
+        depth: number = 0
+    ): Promise<Record<string, any[]>> {
+        const MAX_DEPTH = 3;
+        
+        logger.info(`[RealtimeExecution-Nested] Getting nested services for ${nodeId} at depth ${depth}`);
+        
+        if (depth >= MAX_DEPTH) {
+            logger.debug(`[RealtimeExecution-Nested] Max depth reached for ${nodeId}`);
+            return {};
+        }
+        
+        const serviceConnections: Record<string, any[]> = {};
+        
+        // Find connections targeting this node
+        const incomingConnections = context.connections.filter(
+            (conn) => conn.targetNodeId === nodeId
+        );
+        
+        logger.info(`[RealtimeExecution-Nested] Found ${incomingConnections.length} connections for ${nodeId}`, {
+            connections: incomingConnections.map(c => ({
+                source: c.sourceNodeId,
+                targetInput: c.targetInput,
+            })),
+        });
+        
+        // Group by target input
+        const connectionsByInput = new Map<string, typeof incomingConnections>();
+        for (const connection of incomingConnections) {
+            const targetInput = connection.targetInput || 'main';
+            if (!connectionsByInput.has(targetInput)) {
+                connectionsByInput.set(targetInput, []);
+            }
+            connectionsByInput.get(targetInput)!.push(connection);
+        }
+        
+        // Process service inputs only
+        for (const [inputName, connections] of connectionsByInput.entries()) {
+            const isServiceInput = inputName !== 'main' && inputName !== 'done';
+            
+            if (isServiceInput && connections.length > 0) {
+                const serviceNodes: any[] = [];
+                
+                for (const connection of connections) {
+                    const sourceNode = context.nodes.find((n: any) => n.id === connection.sourceNodeId);
+                    
+                    logger.info(`[RealtimeExecution-Nested] Processing nested service`, {
+                        sourceNodeId: connection.sourceNodeId,
+                        sourceNodeType: sourceNode?.type,
+                        inputName,
+                    });
+                    
+                    if (sourceNode) {
+                        const nodeParameters = sourceNode.parameters || {};
+                        
+                        // Emit node-started event for nested service node
+                        const isToolNode = inputName === 'tools';
+                        if (!isToolNode) {
+                            logger.info(`[RealtimeExecution-Nested] 🔵 Emitting node-started for nested service node ${sourceNode.id} (${sourceNode.type})`, {
+                                executionId: context.executionId,
+                                nodeId: sourceNode.id,
+                            });
+                            this.emit('node-started', {
+                                executionId: context.executionId,
+                                nodeId: sourceNode.id,
+                                nodeName: sourceNode.parameters?.name || sourceNode.type,
+                                nodeType: sourceNode.type,
+                                timestamp: new Date(),
+                            });
+                        }
+                        
+                        // Build credentials mapping
+                        let credentialsMapping: Record<string, string> = {};
+                        try {
+                            const allNodeTypes = await this.nodeService.getNodeTypes();
+                            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === sourceNode.type);
+                            const nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
+                            
+                            const { mapping } = await buildCredentialsMapping({
+                                nodeParameters,
+                                nodeTypeProperties,
+                                userId: context.userId,
+                                legacyCredentials: sourceNode.credentials,
+                                logPrefix: "[RealtimeExecution-NestedService]",
+                            });
+                            
+                            credentialsMapping = mapping;
+                        } catch (error) {
+                            logger.warn(`[RealtimeExecution-Nested] Failed to build credentials for ${connection.sourceNodeId}`, {
+                                error: error instanceof Error ? error.message : "Unknown error",
+                            });
+                        }
+                        
+                        // Recursively get this service node's own service connections
+                        const nestedServices = await this.getNestedServiceConnections(
+                            connection.sourceNodeId,
+                            context,
+                            depth + 1
+                        );
+                        
+                        logger.info(`[RealtimeExecution-Nested] Got nested services for ${connection.sourceNodeId}`, {
+                            nestedKeys: Object.keys(nestedServices),
+                        });
+                        
+                        serviceNodes.push({
+                            id: sourceNode.id,
+                            type: sourceNode.type,
+                            nodeId: connection.sourceNodeId,
+                            parameters: nodeParameters,
+                            credentials: credentialsMapping,
+                            inputData: Object.keys(nestedServices).length > 0 ? nestedServices : undefined,
+                        });
+                        
+                        // NOTE: Do NOT emit node-completed here!
+                        // Nested service nodes are only being discovered/validated at this point.
+                        // The actual execution happens later when the parent node calls them.
+                        // The parent node (e.g., Supervisor/Worker Agent) is responsible for
+                        // emitting node-completed or node-failed based on actual execution results.
+                    }
+                }
+                
+                if (serviceNodes.length > 0) {
+                    serviceConnections[inputName] = serviceNodes;
+                }
+            }
+        }
+        
+        logger.info(`[RealtimeExecution-Nested] Completed for ${nodeId}`, {
+            serviceKeys: Object.keys(serviceConnections),
+        });
+        
+        return serviceConnections;
     }
 
     /**
@@ -1284,12 +1584,31 @@ export class RealtimeExecutionEngine extends EventEmitter {
                                 });
                             }
                             
+                            // Get nested service connections for this service node
+                            // This allows nodes like Worker Agent to have their Model/Tools discovered
+                            logger.info(`[RealtimeExecution] Getting nested services for ${connection.sourceNodeId} (${sourceNode.type})`);
+                            const nestedInputData = await this.getNestedServiceConnections(
+                                connection.sourceNodeId,
+                                context,
+                                0
+                            );
+                            
+                            logger.info(`[RealtimeExecution] Nested services result for ${connection.sourceNodeId}`, {
+                                hasNestedData: Object.keys(nestedInputData).length > 0,
+                                nestedKeys: Object.keys(nestedInputData),
+                                nestedDetails: Object.fromEntries(
+                                    Object.entries(nestedInputData).map(([k, v]) => [k, (v as any[]).map(n => n.type)])
+                                ),
+                            });
+                            
                             serviceNodes.push({
                                 id: sourceNode.id,
                                 type: sourceNode.type,
                                 nodeId: connection.sourceNodeId,
                                 parameters: nodeParameters,
                                 credentials: credentialsMapping,
+                                // Include nested service connections (e.g., Worker's Model, Tools)
+                                inputData: Object.keys(nestedInputData).length > 0 ? nestedInputData : undefined,
                             });
                         }
                     }
@@ -1330,11 +1649,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 logger.info(`[RealtimeExecution] ✅ Prepared service input '${inputName}' for node ${nodeId}`, {
                     serviceNodeCount: serviceNodes.length,
                     serviceNodeTypes: serviceNodes.map((n: any) => n.type),
+                    hasNestedServices: serviceNodes.some((n: any) => n.inputData),
                     serviceNodesDetails: serviceNodes.map((n: any) => ({
                         type: n.type,
                         nodeId: n.nodeId,
                         credentialKeys: Object.keys(n.credentials || {}),
                         credentials: n.credentials,
+                        hasInputData: !!n.inputData,
+                        inputDataKeys: n.inputData ? Object.keys(n.inputData) : [],
                     })),
                 });
             } else {
@@ -1596,6 +1918,188 @@ export class RealtimeExecutionEngine extends EventEmitter {
         } catch (error) {
             logger.error("[RealtimeExecution] Failed to get queue stats", { error });
             return null;
+        }
+    }
+
+    /**
+     * Resume execution from a webhook wait
+     * This reconstructs the execution context from saved state and continues from the Wait node
+     * Uses shared WaitStateManager for consistent state restoration
+     */
+    async resumeFromWait(
+        waitId: string,
+        executionId: string,
+        workflowId: string,
+        nodeId: string,
+        inputData: any,
+        executionState: StoredExecutionState | null,
+        webhookData?: any
+    ): Promise<void> {
+        logger.info("[RealtimeExecution] Resuming execution from wait", {
+            waitId,
+            executionId,
+            workflowId,
+            nodeId,
+            hasExecutionState: !!executionState,
+        });
+
+        try {
+            // Load the workflow from database
+            const workflow = await this.db.query.workflows.findFirst({
+                where: eq(schema.workflows.id, workflowId),
+            });
+
+            if (!workflow) {
+                throw new Error(`Workflow ${workflowId} not found`);
+            }
+
+            // Get the execution record
+            const executionRecord = await this.db.query.executions.findFirst({
+                where: eq(schema.executions.id, executionId),
+            });
+
+            if (!executionRecord) {
+                throw new Error(`Execution ${executionId} not found`);
+            }
+
+            // Parse workflow data
+            const nodes = Array.isArray(workflow.nodes)
+                ? workflow.nodes
+                : JSON.parse(workflow.nodes as string);
+            const connections = Array.isArray(workflow.connections)
+                ? workflow.connections
+                : JSON.parse(workflow.connections as string);
+
+            // Build node ID to name mapping
+            const nodeIdToName = buildNodeIdToNameMap(nodes);
+
+            // Use WaitStateManager to restore context data if available
+            let restoredNodeOutputs = new Map<string, any>();
+            let startTime = Date.now();
+            let saveToDatabase = true;
+
+            if (executionState) {
+                const restoredData = WaitStateManager.restoreContextFromState(executionState);
+                restoredNodeOutputs = restoredData.nodeOutputs;
+                startTime = restoredData.startTime;
+                saveToDatabase = restoredData.executionOptions?.saveToDatabase !== false;
+            }
+
+            // Reconstruct execution context
+            const context: ExecutionContext = {
+                executionId,
+                workflowId,
+                userId: executionRecord.workspaceId || 'system',
+                triggerData: executionState?.triggerData || {},
+                nodeOutputs: restoredNodeOutputs,
+                nodeIdToName,
+                connections,
+                nodes,
+                status: "running",
+                startTime,
+                saveToDatabase,
+            };
+
+            // Add the Wait node's output with webhook data using WaitStateManager
+            const waitNodeOutput = WaitStateManager.createWaitNodeOutput(waitId, inputData, webhookData);
+            context.nodeOutputs.set(nodeId, waitNodeOutput);
+
+            // Register this context
+            this.activeExecutions.set(executionId, context);
+
+            // Update execution status in database
+            await this.db
+                .update(schema.executions)
+                .set({
+                    status: ExecutionStatus.RUNNING,
+                    resumedAt: new Date(),
+                })
+                .where(eq(schema.executions.id, executionId));
+
+            // Emit execution resumed event
+            this.emit("execution-resumed", {
+                executionId,
+                workflowId,
+                nodeId,
+                waitId,
+                timestamp: new Date(),
+            });
+
+            // Build execution graph
+            const nodeMap = new Map<string, WorkflowNode>(nodes.map((n: any) => [n.id, n]));
+            const graph = this.buildExecutionGraph(nodes, connections);
+
+            // Find downstream nodes of the Wait node and execute them
+            const downstreamNodes = graph.get(nodeId) || [];
+
+            logger.info("[RealtimeExecution] Executing downstream nodes after wait resume", {
+                waitNodeId: nodeId,
+                downstreamNodes,
+            });
+
+            for (const downstreamNodeId of downstreamNodes) {
+                // Check if execution was paused/cancelled
+                if (context.status !== "running") {
+                    logger.info("[RealtimeExecution] Execution no longer running, stopping resume");
+                    return;
+                }
+
+                // Check if downstream node will have data
+                const willHaveData = this.willNodeHaveData(nodeId, downstreamNodeId, context);
+                if (!willHaveData) {
+                    logger.info(`[RealtimeExecution] Skipping downstream node ${downstreamNodeId} - no data from branch`);
+                    continue;
+                }
+
+                await this.executeNode(executionId, downstreamNodeId, nodeMap, graph, context);
+            }
+
+            // Check if execution was paused again (nested wait)
+            if (context.status === "paused") {
+                logger.info("[RealtimeExecution] Execution paused again after resume");
+                return;
+            }
+
+            // Mark execution as completed
+            await this.completeExecution(executionId);
+
+        } catch (error) {
+            logger.error("[RealtimeExecution] Failed to resume execution from wait", {
+                waitId,
+                executionId,
+                error: error instanceof Error ? error.message : 'Unknown error',
+            });
+
+            // Update execution as failed
+            await this.db
+                .update(schema.executions)
+                .set({
+                    status: ExecutionStatus.ERROR,
+                    error: { message: error instanceof Error ? error.message : 'Unknown error' },
+                    finishedAt: new Date(),
+                })
+                .where(eq(schema.executions.id, executionId));
+
+            // Emit failure event
+            this.emit("execution-failed", {
+                executionId,
+                workflowId,
+                error: error instanceof Error ? error.message : 'Unknown error',
+                timestamp: new Date(),
+            });
+
+            throw error;
+        } finally {
+            // Clean up active execution context after resume completes or fails
+            // (unless it was paused again for another wait)
+            const ctx = this.activeExecutions.get(executionId);
+            if (ctx && ctx.status !== "paused") {
+                // Delay cleanup to allow any pending events to be processed
+                setTimeout(() => {
+                    this.activeExecutions.delete(executionId);
+                    logger.debug(`[RealtimeExecution] Cleaned up resumed execution context: ${executionId}`);
+                }, 5000);
+            }
         }
     }
 }

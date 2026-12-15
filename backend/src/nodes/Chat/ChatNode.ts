@@ -5,13 +5,28 @@ import {
 } from "../../types/node.types";
 
 export const ChatNode: NodeDefinition = {
-  identifier: "chat",
   displayName: "Chat",
   name: "chat",
-  group: ["communication", "ai"],
-  version: 1,
-  description:
-    "Interactive chat interface - Send messages and trigger workflows. Can be used as a trigger or accept input from other nodes.",
+  category: "trigger",
+  group: ["communication", "ai","chat","trigger"],
+  description: "Interactive chat interface - Send messages and trigger workflows. Can be used as a trigger or accept input from other nodes.",
+  version: 2,
+  ai: {
+    description: "An AI Chat Interface is a chat trigger node. Use this to build chatbots or conversational agents.",
+    useCases: [
+      "Ai-agnet node can use it as input for chat message",
+      "Can be use when building chat bot provide webhook url",
+      "Customer support chatbot",
+      "Interactive data query assistant",
+      "Human-in-the-loop approval workflow"
+    ],
+    tags: ["chat", "ai", "bot", "interface", "conversation","trigger"],
+    rules: [
+      "Set 'AI Service' to 'None' if you want to handle the response logic yourself (e.g. via Chain of Thought)",
+      "Enable 'Accept Input' to use context from previous nodes"
+    ],
+    complexityScore: 3
+  },
   icon: "lucide:message-circle",
   color: "#3b82f6",
   executionCapability: "trigger",
@@ -321,29 +336,12 @@ export const ChatNode: NodeDefinition = {
               aiResponse = response.choices[0]?.message?.content || "No response generated";
 
             } else if (aiService === "anthropic") {
-              // Get Anthropic credentials
-              const credentials = await this.getCredentials("anthropicApi");
-              if (!credentials || !credentials.apiKey) {
-                throw new Error("Anthropic API key is required. Please configure credentials.");
-              }
-
-              // Import Anthropic dynamically
-              const Anthropic = require("@anthropic-ai/sdk");
-              const anthropic = new Anthropic({
-                apiKey: credentials.apiKey as string,
-              });
-
-              const response = await anthropic.messages.create({
-                model: aiModel,
-                max_tokens: maxTokens,
-                temperature: temperature,
-                system: systemPrompt,
-                messages: [
-                  { role: "user", content: userMessage }
-                ],
-              });
-
-              aiResponse = response.content[0]?.text || "No response generated";
+              // Anthropic direct SDK removed - use ai-agent with anthropic-model node instead
+              throw new Error(
+                "Direct Anthropic integration has been removed from Chat node. " +
+                "Please use the AI Agent node with an Anthropic Model node connected, " +
+                "or set AI Service to 'None' and connect to an AI Agent workflow."
+              );
             } else {
               throw new Error(`Unsupported AI service: ${aiService}`);
             }

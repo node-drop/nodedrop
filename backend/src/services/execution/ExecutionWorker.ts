@@ -570,7 +570,7 @@ export class ExecutionWorker {
 
     try {
       const allNodeTypes = await this.nodeService.getNodeTypes();
-      const nodeTypeInfo = allNodeTypes.find((nt) => nt.identifier === nodeType);
+      const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === nodeType);
 
       if (!nodeTypeInfo) {
         return false;
@@ -743,7 +743,7 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { timeout: 30000, nodeId },
+        { timeout: 30000, nodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         node.settings,
         nodeOutputs,
@@ -957,7 +957,7 @@ export class ExecutionWorker {
     let nodeTypeProperties: any[] = [];
     try {
       const allNodeTypes = await this.nodeService.getNodeTypes();
-      const nodeTypeInfo = allNodeTypes.find((nt) => nt.identifier === node.type);
+      const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === node.type);
       nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
     } catch (error) {
       logger.error("[ExecutionWorker] Failed to get node type definition", {
@@ -1175,12 +1175,13 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { timeout: 30000, nodeId: triggerNodeId },
+        { timeout: 30000, nodeId: triggerNodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         targetNode.settings,
         new Map(),
         nodeIdToNameMap
       );
+      if (await this.stateStore.getStatus(executionId) === "cancelled") return;
 
       const duration = Date.now() - startTime;
 

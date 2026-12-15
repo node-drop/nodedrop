@@ -1,7 +1,7 @@
 import {
-  NodeDefinition,
-  NodeInputData,
-  NodeOutputData,
+    NodeDefinition,
+    NodeInputData,
+    NodeOutputData,
 } from "../../types/node.types";
 
 /**
@@ -14,13 +14,22 @@ import {
  * Custom components allow you to pass custom templates/components for complex UI
  */
 export const DynamicPropertiesNode: NodeDefinition = {
-  identifier: "dynamic-properties-example",
   displayName: "Dynamic Properties Example",
-  name: "dynamicPropertiesExample",
+  name: "dynamic-properties-example",
   group: ["transform"],
-  version: 1,
-  description:
-    "Example node showing how properties can be defined as a function for dynamic generation",
+  description: "Example node showing how properties can be defined as a function for dynamic generation",
+  version: 2,
+  ai: {
+    description: "A demonstration node for dynamic properties and custom UI components.",
+    useCases: [
+      "Example of Visual Query Builder",
+      "Example of Custom Code Editor",
+      "Test dynamic property generation"
+    ],
+    tags: ["example", "demo", "dynamic", "properties", "custom ui"],
+    rules: [],
+    complexityScore: 2
+  },
   icon: "fa:magic",
   color: "#9C27B0",
   defaults: {
@@ -48,7 +57,6 @@ export const DynamicPropertiesNode: NodeDefinition = {
         template: "json-editor",
         enableCodeCompletion: true,
         defaultSchema: {
-          identifier: "object",
           properties: {
             timeout: { type: "number" },
             retries: { type: "number" },

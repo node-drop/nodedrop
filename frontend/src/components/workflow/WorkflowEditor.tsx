@@ -10,15 +10,13 @@ import {
     ResizablePanel,
     ResizablePanelGroup,
 } from '@/components/ui/resizable'
-import { useExecutionAwareEdges } from '@/hooks/workflow'
 import {
-    useCopyPaste,
-    useExecutionControls,
+    useCopyPaste, useExecutionAwareEdges, useExecutionControls,
     useExecutionPanelData,
     useKeyboardShortcuts,
     useReactFlowInteractions,
     useSelectedNodes,
-    useWorkflowOperations,
+    useWorkflowOperations
 } from '@/hooks/workflow'
 import { useReactFlowUIStore, useWorkflowStore, useWorkflowToolbarStore } from '@/stores'
 import { useNodeTypes } from '@/stores/nodeTypes'
@@ -26,11 +24,11 @@ import { NodeType } from '@/types'
 import { RightSidebar } from './RightSidebar'
 
 import { ChatDialog } from './ChatDialog'
-import { TemplateVariableDialog } from './TemplateVariableDialog'
 import { CustomNode } from './CustomNode'
 import { ExecutionPanel } from './ExecutionPanel'
 import { NodeConfigDialog } from './NodeConfigDialog'
 import { AnnotationNode, ChatInterfaceNode, DataPreviewNode, FormGeneratorNode, GroupNode, ImagePreviewNode, NodeSelectorNode } from './nodes'
+import { TemplateVariableDialog } from './TemplateVariableDialog'
 import { WorkflowCanvas } from './WorkflowCanvas'
 import { WorkflowErrorBoundary } from './WorkflowErrorBoundary'
 import {
@@ -87,8 +85,8 @@ export function WorkflowEditor({
         // For dynamically uploaded nodes, they all use the CustomNode component
         // The CustomNode component handles different node types based on the data.nodeType
         storeNodeTypes.forEach(nodeType => {
-            if (!baseNodeTypes[nodeType.identifier]) {
-                baseNodeTypes[nodeType.identifier] = CustomNode as any
+            if (!baseNodeTypes[nodeType.name]) {
+                baseNodeTypes[nodeType.name] = CustomNode as any
             }
         })
 
@@ -282,8 +280,13 @@ export function WorkflowEditor({
         // Create a key that changes when execution state changes to force edge re-renders
         // This ensures edge buttons become visible after execution completes
         const executionStateKey = `${executionState.status}-${executionState.executionId || 'none'}`
-        return transformWorkflowEdgesToReactFlow(workflow.connections, executionStateKey)
-    }, [workflow?.connections, executionState.status, executionState.executionId])
+        return transformWorkflowEdgesToReactFlow(
+            workflow.connections, 
+            executionStateKey,
+            workflow.nodes,
+            availableNodeTypes
+        )
+    }, [workflow?.connections, workflow?.nodes, availableNodeTypes, executionState.status, executionState.executionId])
 
     // Sync Zustand workflow â†’ React Flow
     // Only sync when workflow ID changes (new workflow loaded) OR when blockSync is false
@@ -405,7 +408,7 @@ export function WorkflowEditor({
 
     // Memoize node type map for O(1) lookups
     const nodeTypeMap = useMemo(() => {
-        return new Map(availableNodeTypes.map(nt => [nt.identifier, nt]))
+        return new Map(availableNodeTypes.map(nt => [nt.name, nt]))
     }, [availableNodeTypes])
 
     // Memoize workflow nodes map for O(1) lookups

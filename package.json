@@ -24,6 +24,7 @@
     "packages/config",
     "packages/types",
     "packages/utils",
+    "packages/node-sdk",
     "frontend",
     "backend",
     "cli",
@@ -42,7 +43,7 @@
     "start:frontend": "cd frontend && bun run preview",
     "test": "npm run test:backend && npm run test:frontend",
     "test:backend": "cd backend && bun test",
-    "test:frontend": "cd frontend && bun test",
+    "test:frontend": "cd frontend && bun run test --run",
     "docker:dev": "docker-compose up --build",
     "docker:prod": "docker-compose -f docker-compose.yml up --build",
     "docker:setup": "node -e \"require('child_process').execSync(process.platform === 'win32' ? 'scripts\\\\dev.bat' : 'bash scripts/dev.sh', {stdio: 'inherit'})\"",
@@ -61,7 +62,12 @@
     "nodedrop": "node scripts/nodedrop.js",
     "check-version": "node scripts/check-version.js",
     "lint": "npm run lint --workspaces --if-present",
-    "format": "npm run format --workspaces --if-present"
+    "format": "npm run format --workspaces --if-present",
+    "build:shared": "cd packages/types && bun run build && cd ../utils && bun run build && cd ../node-sdk && bun run build",
+    "typecheck:frontend": "tsc -p frontend --noEmit",
+    "typecheck:backend": "tsc -p backend --noEmit",
+    "test:nodes": "bun test ./backend/src/services/nodes/__tests__ ./packages/node-sdk/tests ./backend/official-nodes/google-sheets/tests/test-google-sheets.js",
+    "nodes:sync": "node scripts/sync-official-nodes.mjs"
   },
   "devDependencies": {
     "@types/pg": "^8.16.0",

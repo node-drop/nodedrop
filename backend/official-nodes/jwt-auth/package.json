@@ -1,0 +1,19 @@
+{
+  "name": "jwt-auth",
+  "version": "1.0.0",
+  "description": "JWT token generation, verification, and authentication for REST APIs",
+  "author": "node-drop",
+  "dependencies": {
+    "jsonwebtoken": "^9.0.2"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/JwtAuth.node.js"
+    ],
+    "credentials": [
+      "credentials/jwt.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "main": "index.js"
+}

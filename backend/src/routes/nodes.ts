@@ -2,6 +2,7 @@ import { Response, Router } from "express";
 import fs from "fs";
 import path from "path";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { WorkspaceRequest, requireWorkspace, requireWorkspaceRole } from "../middleware/workspace";
 import { asyncHandler } from "../middleware/errorHandler";
 import { validateQuery } from "../middleware/validation";
 import { ApiResponse, NodeQuerySchema } from "../types/api";
@@ -23,8 +24,9 @@ const router = Router();
 router.get(
   "/",
   requireAuth,
+  requireWorkspace,
   validateQuery(NodeQuerySchema),
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const {
       page = 1,
       limit = 50,
@@ -34,7 +36,11 @@ router.get(
       sortOrder = "asc",
     } = req.query as any;
 
-    let nodeTypes = await getNodeService().getNodeTypes();
+    // Extract workspace from middleware
+    const workspaceId = req.workspace?.workspaceId;
+
+    // Get nodes filtered by workspace (core + workspace-specific)
+    let nodeTypes = await getNodeService().getNodeTypes({ workspaceId });
 
     // Filter by category
     if (category) {
@@ -48,7 +54,7 @@ router.get(
         (node) =>
           node.displayName.toLowerCase().includes(searchLower) ||
           node.description.toLowerCase().includes(searchLower) ||
-          node.identifier.toLowerCase().includes(searchLower)
+          node.name.toLowerCase().includes(searchLower)
       );
     }
 
@@ -87,8 +93,13 @@ router.get(
 router.get(
   "/categories",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const nodeTypes = await getNodeService().getNodeTypes();
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const workspaceId = req.workspace?.workspaceId;
+    
+    // Get nodes filtered by workspace
+    const nodeTypes = await getNodeService().getNodeTypes({ workspaceId });
+    
     const categories = Array.from(
       new Set(nodeTypes.flatMap((node) => node.group))
     ).sort();
@@ -134,17 +145,17 @@ router.get(
       // Extract filename from icon reference
       const iconFileName = nodeSchema.icon.replace("file:", "");
 
-      // Find the node's directory in custom-nodes
-      // __dirname is /app/backend/dist/routes, so ../../custom-nodes = /app/backend/custom-nodes
-      const customNodesDir = path.join(__dirname, "../../custom-nodes");
+      // Find the node's directory in official-nodes
+      // __dirname is /app/backend/dist/routes, so ../../official-nodes = /app/backend/official-nodes
+      const customNodesDir = path.join(__dirname, "../../official-nodes");
 
       // Extract base folder name from node type (e.g., "slack-message" -> "slack")
       // This handles cases where node names have suffixes like -tool, -message, -trigger
       const baseFolder = type.split('-')[0];
 
       // Look for the icon file in the node's directory
-      // The structure is: custom-nodes/{node-package}/nodes/{icon-file}
-      // Also check credentials folder: custom-nodes/{node-package}/credentials/{icon-file}
+      // The structure is: official-nodes/{node-package}/nodes/{icon-file}
+      // Also check credentials folder: official-nodes/{node-package}/credentials/{icon-file}
       const possiblePaths = [
         // Try the base folder name first (e.g., "slack" for "slack-message")
         path.join(customNodesDir, baseFolder, "nodes", iconFileName),
@@ -169,7 +180,7 @@ router.get(
         }
       }
 
-      // If not found, search all custom-nodes packages
+      // If not found, search all official-nodes packages
       if (!iconPath && fs.existsSync(customNodesDir)) {
         const packages = fs.readdirSync(customNodesDir, { withFileTypes: true });
         for (const pkg of packages) {
@@ -213,8 +224,26 @@ router.get(
 router.get(
   "/:type",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const nodeSchema = await getNodeService().getNodeSchema(req.params.type);
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const { type } = req.params;
+    const workspaceId = req.workspace?.workspaceId;
+
+    // Check if node is accessible to this workspace
+    const hasAccess = await getNodeService().canAccessNode(type, workspaceId);
+    
+    if (!hasAccess) {
+      const response: ApiResponse = {
+        success: false,
+        error: {
+          code: "NODE_ACCESS_DENIED",
+          message: "Access denied to this node type",
+        },
+      };
+      return res.status(403).json(response);
+    }
+
+    const nodeSchema = await getNodeService().getNodeSchema(type, workspaceId);
 
     if (!nodeSchema) {
       const response: ApiResponse = {
@@ -240,7 +269,25 @@ router.get(
 router.post(
   "/:type/execute",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const { type } = req.params;
+    const workspaceId = req.workspace?.workspaceId;
+    
+    // Check if node is accessible to this workspace
+    const hasAccess = await getNodeService().canAccessNode(type, workspaceId);
+    
+    if (!hasAccess) {
+      const response: ApiResponse = {
+        success: false,
+        error: {
+          code: "NODE_ACCESS_DENIED",
+          message: "Access denied to this node type",
+        },
+      };
+      return res.status(403).json(response);
+    }
+
     const {
       parameters = {},
       inputData = { main: [[]] },
@@ -248,10 +295,11 @@ router.post(
     } = req.body;
 
     const result = await getNodeService().executeNode(
-      req.params.type,
+      type,
       parameters,
       inputData,
-      credentials
+      credentials,
+      undefined, req.user!.id, { workspaceId }
     );
 
     const response: ApiResponse = {
@@ -277,7 +325,26 @@ router.post(
 router.post(
   "/:type/load-options",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const { type } = req.params;
+    const workspaceId = req.workspace?.workspaceId;
+    
+    // Check if node is accessible to this workspace
+    const hasAccess = await getNodeService().canAccessNode(type, workspaceId);
+    
+    if (!hasAccess) {
+      const response: ApiResponse = {
+        success: false,
+        error: {
+          code: "NODE_ACCESS_DENIED",
+          message: "Access denied to this node type",
+        },
+      };
+      return res.status(403).json(response);
+    }
+
     const { method, parameters = {}, credentials = {} } = req.body;
 
     if (!method) {
@@ -295,7 +362,8 @@ router.post(
       req.params.type,
       method,
       parameters,
-      credentials
+      credentials,
+      { userId: req.user!.id, workspaceId: req.workspace!.workspaceId }
     );
 
     const response: ApiResponse = {

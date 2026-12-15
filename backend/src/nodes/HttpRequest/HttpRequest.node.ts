@@ -1,8 +1,7 @@
 import {
-  BuiltInNodeTypes,
   NodeDefinition,
   NodeInputData,
-  NodeOutputData,
+  NodeOutputData
 } from "../../types/node.types";
 import { HttpExecutionErrorFactory } from "../../utils/errors/HttpExecutionError";
 import { RetryHandler } from "../../utils/retry/RetryStrategy";
@@ -10,12 +9,28 @@ import { ResourceLimitsEnforcer } from "../../utils/security/ResourceLimitsEnfor
 import { UrlSecurityValidator } from "../../utils/security/UrlSecurityValidator";
 
 export const HttpRequestNode: NodeDefinition = {
-  identifier: BuiltInNodeTypes.HTTP_REQUEST,
   displayName: "HTTP Request",
-  name: "httpRequest",
+  name: "http-request",
   group: ["transform"],
-  version: 1,
-  description: "Make HTTP requests to any URL",
+  version: 2,
+  description: "Make HTTP requests to any URL with support for authentication, headers, and body data.",
+  ai: {
+    description: "Use this node to interact with external systems, APIs, or webhooks. It is the primary node for data fetching/sending outside the workflow environment. Supports JSON payloads and custom headers.",
+    useCases: [
+      "Fetch data from a third-party API (REST/GraphQL)",
+      "Send a webhook or notification to another service",
+      "Scrape simple HTML pages content",
+      "Download binary files or images"
+    ],
+    tags: ["api", "http", "fetch", "rest", "webhook", "integration", "post", "get"],
+    rules: [
+      "Always check the 'method' matches the API requirement (GET vs POST)",
+      "For POST/PUT, ensure the 'body' format matches the 'Content-Type' header (usually JSON)",
+      "Use 'Full Response' format if you need to check status codes (e.g. 201 vs 200)"
+    ],
+    complexityScore: 5
+  },
+  keywords: ["http", "api", "rest", "fetch", "request", "webhook", "curl", "api call", "api integration", "data fetch", "http client", "rest api", "graphql", "post", "get", "put", "delete", "patch"],
   icon: "fa:globe",
   color: "#2196F3",
   defaults: {
@@ -36,7 +51,7 @@ export const HttpRequestNode: NodeDefinition = {
       type: "credential",
       required: false,
       default: "",
-      description: "Select authentication method for HTTP requests",
+      description: "Select authentication method for HTTP requests (Basic Auth, Bearer Token, API Key, or custom headers). Common for secured APIs and services.",
       placeholder: "Select authentication...",
       allowedTypes: [
         "httpBasicAuth",
@@ -44,6 +59,8 @@ export const HttpRequestNode: NodeDefinition = {
         "httpBearerAuth",
         "apiKey",
       ],
+      keywords: ["auth", "login", "token", "api key", "bearer", "basic auth", "security", "credential"],
+      exampleValue: "",
     },
     {
       displayName: "Method",
@@ -51,13 +68,16 @@ export const HttpRequestNode: NodeDefinition = {
       type: "options",
       required: true,
       default: "GET",
+      description: "HTTP method to use: GET (retrieve data), POST (create/send data), PUT (update/replace), DELETE (remove data), PATCH (partial update)",
       options: [
-        { name: "GET", value: "GET" },
-        { name: "POST", value: "POST" },
-        { name: "PUT", value: "PUT" },
-        { name: "DELETE", value: "DELETE" },
-        { name: "PATCH", value: "PATCH" },
+        { name: "GET", value: "GET", description: "Retrieve data from the server" },
+        { name: "POST", value: "POST", description: "Create or send data to the server" },
+        { name: "PUT", value: "PUT", description: "Update or replace data on the server" },
+        { name: "DELETE", value: "DELETE", description: "Delete data from the server" },
+        { name: "PATCH", value: "PATCH", description: "Partially update data on the server" },
       ],
+      keywords: ["http method", "verb", "operation"],
+      exampleValue: "GET",
     },
     {
       displayName: "URL",
@@ -65,7 +85,10 @@ export const HttpRequestNode: NodeDefinition = {
       type: "expression",
       required: true,
       default: "",
-      description: "The URL to make the request to",
+      description: "The full URL to make the HTTP request to. Supports template expressions like {{json.apiUrl}} or https://api.example.com/endpoint. Can include query parameters.",
+      placeholder: "https://api.example.com/data",
+      keywords: ["endpoint", "api url", "address", "link", "target"],
+      exampleValue: "https://api.example.com/users",
     },
     {
       displayName: "Headers",
@@ -73,7 +96,10 @@ export const HttpRequestNode: NodeDefinition = {
       type: "json",
       required: false,
       default: "{}",
-      description: "Headers to send with the request",
+      description: "Custom HTTP headers to send with the request. Use JSON object format like {\"Content-Type\": \"application/json\", \"Authorization\": \"Bearer token\"}. Can include API tokens, content types, or custom metadata.",
+      placeholder: "{\"Content-Type\": \"application/json\"}",
+      keywords: ["http headers", "metadata", "request headers", "custom headers", "content-type"],
+      exampleValue: "{\"Content-Type\": \"application/json\"}",
     },
     {
       displayName: "Body",
@@ -81,12 +107,15 @@ export const HttpRequestNode: NodeDefinition = {
       type: "json",
       required: false,
       default: "",
-      description: "Body data to send with the request",
+      description: "Request body data to send (for POST, PUT, PATCH). Can be JSON object, string, or any data type. Use template expressions {{json.field}} to include data from previous nodes.",
+      placeholder: "{\"key\": \"value\"}",
       displayOptions: {
         show: {
           method: ["POST", "PUT", "PATCH"],
         },
       },
+      keywords: ["request body", "payload", "data", "post data", "content"],
+      exampleValue: "{\"name\": \"John\", \"email\": \"john@example.com\"}",
     },
     {
       displayName: "Timeout (ms)",
@@ -94,7 +123,10 @@ export const HttpRequestNode: NodeDefinition = {
       type: "number",
       required: false,
       default: 30000,
-      description: "Request timeout in milliseconds",
+      description: "Maximum time to wait for the HTTP request to complete in milliseconds. Default is 30000 (30 seconds). Increase for slow APIs or large data transfers.",
+      placeholder: "30000",
+      keywords: ["timeout", "wait time", "request duration", "max wait"],
+      exampleValue: 30000,
     },
     {
       displayName: "Follow Redirects",
@@ -102,7 +134,9 @@ export const HttpRequestNode: NodeDefinition = {
       type: "boolean",
       required: false,
       default: true,
-      description: "Whether to follow HTTP redirects",
+      description: "Automatically follow HTTP redirects (301, 302, 307, 308). Disable if you need to handle redirects manually or capture the redirect URL.",
+      keywords: ["redirect", "auto-follow", "http redirect"],
+      exampleValue: true,
     },
     {
       displayName: "Max Redirects",
@@ -110,12 +144,15 @@ export const HttpRequestNode: NodeDefinition = {
       type: "number",
       required: false,
       default: 5,
-      description: "Maximum number of redirects to follow",
+      description: "Maximum number of redirects to follow before stopping. Prevents infinite redirect loops. Default is 5.",
+      placeholder: "5",
       displayOptions: {
         show: {
           followRedirects: [true],
         },
       },
+      keywords: ["redirect limit", "max redirects", "redirect loop"],
+      exampleValue: 5,
     },
     {
       displayName: "Response Format",
@@ -124,10 +161,12 @@ export const HttpRequestNode: NodeDefinition = {
       required: false,
       default: "dataOnly",
       options: [
-        { name: "Data Only", value: "dataOnly" },
-        { name: "Full Response", value: "fullResponse" },
+        { name: "Data Only", value: "dataOnly", description: "Return only the response data (JSON or text)" },
+        { name: "Full Response", value: "fullResponse", description: "Return complete response with status, headers, and response time" },
       ],
-      description: "Choose whether to return only the response data or the complete response including status, headers, etc.",
+      description: "Choose output format. Data Only returns just the response body. Full Response includes status code, headers, response time, and response data.",
+      keywords: ["response format", "output format", "full response"],
+      exampleValue: "dataOnly",
     },
   ],
   execute: async function (

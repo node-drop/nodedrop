@@ -36,8 +36,33 @@ export function getAffectedNodes(
   const queue: string[] = [triggerNodeId];
   const affectedNodes: string[] = [triggerNodeId];
 
-  // Build adjacency map for faster lookups
+  // Build adjacency map for faster lookups (downstream connections)
   const adjacencyMap = buildAdjacencyMap(workflow.connections);
+  
+  // Build reverse adjacency map to find service nodes (nodes that connect TO a node)
+  // This is needed because service nodes (model, memory, tools) connect TO the consuming node
+  const reverseAdjacencyMap = buildReverseAdjacencyMap(workflow.connections);
+
+  // Helper function to recursively collect service nodes
+  const collectServiceNodes = (nodeId: string) => {
+    const incomingNodes = reverseAdjacencyMap.get(nodeId) || [];
+    for (const { sourceNodeId, targetInput } of incomingNodes) {
+      // Only include if it's a service input (not 'main')
+      const isServiceInput = targetInput && targetInput !== 'main' && 
+        (targetInput.toLowerCase().includes('service') || 
+         targetInput === 'tools' || 
+         targetInput === 'model' || 
+         targetInput === 'memory' ||
+         targetInput === 'agent');
+      
+      if (isServiceInput && !visited.has(sourceNodeId)) {
+        visited.add(sourceNodeId);
+        affectedNodes.push(sourceNodeId);
+        // Recursively collect nested service nodes (e.g., Worker Agent's Model)
+        collectServiceNodes(sourceNodeId);
+      }
+    }
+  };
 
   while (queue.length > 0) {
     const currentNodeId = queue.shift()!;
@@ -46,7 +71,7 @@ export function getAffectedNodes(
     if (visited.has(currentNodeId)) continue;
     visited.add(currentNodeId);
 
-    // Get all nodes connected from this node
+    // Get all nodes connected from this node (downstream)
     const outgoingNodes = adjacencyMap.get(currentNodeId) || [];
 
     for (const targetNodeId of outgoingNodes) {
@@ -55,6 +80,12 @@ export function getAffectedNodes(
         affectedNodes.push(targetNodeId);
       }
     }
+    
+    // CRITICAL FIX: Also include service nodes that connect TO this node
+    // Service nodes (model, memory, tools) connect to service inputs (modelService, memoryService, etc.)
+    // These nodes need to be included in affectedNodes for visual indicators to work
+    // This is recursive to handle nested services (e.g., Worker Agent with its own Model)
+    collectServiceNodes(currentNodeId);
   }
 
   return affectedNodes;
@@ -98,6 +129,32 @@ function buildAdjacencyMap(
   }
 
   return adjacencyMap;
+}
+
+/**
+ * Build reverse adjacency map from connections
+ * Map<targetNodeId, Array<{sourceNodeId, targetInput}>>
+ * This is used to find service nodes that connect TO a node
+ */
+function buildReverseAdjacencyMap(
+  connections: WorkflowConnection[]
+): Map<string, Array<{ sourceNodeId: string; targetInput: string }>> {
+  const reverseMap = new Map<string, Array<{ sourceNodeId: string; targetInput: string }>>();
+
+  for (const connection of connections) {
+    const { sourceNodeId, targetNodeId, targetInput } = connection;
+
+    if (!reverseMap.has(targetNodeId)) {
+      reverseMap.set(targetNodeId, []);
+    }
+
+    reverseMap.get(targetNodeId)!.push({
+      sourceNodeId,
+      targetInput: targetInput || 'main',
+    });
+  }
+
+  return reverseMap;
 }
 
 /**

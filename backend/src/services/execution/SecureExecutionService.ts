@@ -22,6 +22,9 @@ import { variableServiceDrizzle } from "../VariableService.factory";
 import { getBunVMService } from "./BunVMService";
 
 export interface SecureExecutionOptions {
+  signal?: AbortSignal;
+  isCancelled?: () => boolean | Promise<boolean>;
+  workspaceId?: string;
   timeout?: number;
   memoryLimit?: number;
   allowedModules?: string[];
@@ -386,6 +389,10 @@ export class SecureExecutionService {
 
     return {
       settings: settings || {}, // Node settings from Settings tab
+      // Execution context identifiers for nodes that need them (e.g., Wait node)
+      executionId,
+      workflowId,
+      nodeId,
       getNodeParameter: (parameterName: string, itemIndex?: number) => {
         // Validate parameter access
         if (typeof parameterName !== "string") {
@@ -692,7 +699,7 @@ export class SecureExecutionService {
       }
 
       // Get OAuth provider from registry
-      const { oauthProviderRegistry } = require('../oauth');
+      const { oauthProviderRegistry } = require('../../oauth');
       const oauthProvider = oauthProviderRegistry.get(credentialType.oauthProvider);
       
       if (!oauthProvider) {

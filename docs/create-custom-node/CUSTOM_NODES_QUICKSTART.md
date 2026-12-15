@@ -1,5 +1,7 @@
 # Custom Nodes Quick Start Guide
 
+> For the current catalog, transform format and workspace API, see [External nodes](EXTERNAL_NODES.md). This page describes the legacy developer tools.
+
 ## 🚀 Get Started in 5 Minutes
 
 This guide will help you create your first custom node in just a few minutes.

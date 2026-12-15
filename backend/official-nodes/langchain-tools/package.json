@@ -1,0 +1,55 @@
+{
+  "name": "langchain-tools",
+  "version": "1.0.0",
+  "description": "LangChain tools integration for NodeDrop - Access 100+ pre-built tools from the LangChain ecosystem",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "nodeDrop",
+    "nd-node",
+    "workflow",
+    "automation",
+    "langchain",
+    "tools",
+    "search",
+    "api",
+    "integration"
+  ],
+  "scripts": {},
+  "dependencies": {
+    "@langchain/community": "^0.2.33",
+    "@langchain/core": "^0.2.36",
+    "@notionhq/client": "^2.2.15",
+    "@octokit/rest": "^20.0.2",
+    "duck-duck-scrape": "^2.2.7",
+    "googleapis": "^128.0.0",
+    "langchain": "^0.2.19",
+    "node-fetch": "^2.7.0",
+    "pdf-parse": "^1.1.1",
+    "python-shell": "^5.0.0",
+    "typeorm": "^0.3.20"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/LangChainToolWrapper.node.js"
+    ],
+    "credentials": [
+      "credentials/BraveSearch.credentials.js",
+      "credentials/GitHubApi.credentials.js",
+      "credentials/GoogleSearch.credentials.js",
+      "credentials/GoogleSheets.credentials.js",
+      "credentials/NewsApi.credentials.js",
+      "credentials/NotionApi.credentials.js",
+      "credentials/OpenWeatherMap.credentials.js",
+      "credentials/SerpApi.credentials.js",
+      "credentials/SlackWebhook.credentials.js",
+      "credentials/SqlDatabase.credentials.js",
+      "credentials/TavilySearch.credentials.js",
+      "credentials/WolframAlpha.credentials.js"
+    ],
+    "oauthProviders": []
+  }
+}

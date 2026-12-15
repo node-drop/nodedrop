@@ -1,0 +1,30 @@
+{
+  "name": "@node-drop/airtable",
+  "version": "1.0.0",
+  "description": "Airtable integration for Node-Drop",
+  "main": "index.js",
+  "keywords": [
+    "airtable",
+    "database",
+    "records",
+    "automation"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.6.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/airtable-trigger.node.js",
+      "nodes/airtable.node.js"
+    ],
+    "credentials": [
+      "credentials/airtable.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

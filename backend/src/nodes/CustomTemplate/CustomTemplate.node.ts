@@ -1,7 +1,7 @@
 import {
-  NodeDefinition,
-  NodeInputData,
-  NodeOutputData,
+    NodeDefinition,
+    NodeInputData,
+    NodeOutputData,
 } from "../../types/node.types";
 
 /**
@@ -16,13 +16,23 @@ import {
  * component/componentProps. The frontend then needs to implement the custom component.
  */
 export const CustomTemplateNode: NodeDefinition = {
-  identifier: "custom-template-example",
   displayName: "Custom Template Example",
-  name: "customTemplateExample",
+  name: "custom-template-example",
   group: ["transform"],
-  version: 1,
-  description:
-    "Example node showing how to use custom templates in form configuration",
+
+  description: "Example node showing how to use custom templates in form configuration",
+  version: 2,
+  ai: {
+    description: "An example node demonstrating complex form fields and custom UI components. Use this as a reference or for testing dynamic forms.",
+    useCases: [
+      "Test custom UI components",
+      "Verify form field rendering",
+      "Example of collection and json types"
+    ],
+    tags: ["example", "demo", "template", "form", "ui"],
+    rules: [],
+    complexityScore: 2
+  },
   icon: "fa:code",
   color: "#FF6B6B",
   defaults: {
@@ -284,7 +294,6 @@ export const CustomTemplateNode: NodeDefinition = {
       component: "JsonSchemaEditor", // Frontend component identifier
       componentProps: {
         schema: {
-          identifier: "object",
           properties: {
             name: { type: "string" },
             age: { type: "number" },

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import path from 'path';
 import fs from 'fs';
@@ -46,7 +47,22 @@ export async function applyMigrations(): Promise<MigrationResult> {
       };
     }
 
-    // Run migrations using Drizzle's migrate function
+    // Both fresh installs and databases created before embeddings need these
+    // prerequisites. Preserve an existing installation's ID generator.
+    await db.execute(sql`
+      DO $setup$
+      BEGIN
+        IF to_regprocedure('public.cuid()') IS NULL THEN
+          CREATE FUNCTION public.cuid() RETURNS text LANGUAGE sql VOLATILE
+            AS 'SELECT ''c'' || replace(gen_random_uuid()::text, ''-'', '''')';
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+          CREATE EXTENSION vector;
+        END IF;
+      EXCEPTION WHEN insufficient_privilege OR undefined_file OR feature_not_supported THEN
+        RAISE EXCEPTION 'Provision pgvector, enable vector and grant schema creation permissions before migrating. %', SQLERRM;
+      END $setup$
+    `);
     const result = await migrate(db, {
       migrationsFolder: migrationsPath,
     });

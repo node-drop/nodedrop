@@ -19,7 +19,7 @@ import type { NodeSetting, NodeSettingsConfig, TriggerType } from "./workflow";
 // Import schemas from the schemas module
 import {
   // Category and capability schemas
-  NodeCategorySchema,
+  CategorySchema,
   ExecutionCapabilitySchema,
   // Property schemas
   NodePropertyTypeSchema,
@@ -53,7 +53,7 @@ import {
 // =============================================================================
 
 export {
-  NodeCategorySchema,
+  CategorySchema,
   ExecutionCapabilitySchema,
   NodePropertyTypeSchema,
   NodePropertyOptionSchema,
@@ -80,7 +80,7 @@ export {
 /**
  * High-level category for node organization and execution control
  */
-export type NodeCategory = z.infer<typeof NodeCategorySchema>;
+export type Category = z.infer<typeof CategorySchema>;
 
 /**
  * Execution capability of a node
@@ -185,15 +185,15 @@ export interface NodeHooks {
  * Note: This interface contains functions and cannot be fully represented as a Zod schema
  */
 export interface NodeDefinition {
-  /** Unique identifier for the node type */
-  identifier: string;
   /** High-level category for organization and execution control */
-  nodeCategory?: NodeCategory;
+  category?: Category;
   displayName: string;
   name: string;
   group: string[];
   version: number;
   description: string;
+  /** Keywords for AI semantic search and understanding */
+  keywords?: string[];
   defaults: Record<string, any>;
   inputs: string[];
   outputs: string[];

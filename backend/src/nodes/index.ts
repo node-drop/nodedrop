@@ -14,17 +14,19 @@ export * from "./Json";
 export * from "./Loop";
 export * from "./Merge";
 export * from "./Split";
+export * from "./Aggregate";
 export * from "./ManualTrigger";
 export * from "./ScheduleTrigger";
 export * from "./Set";
 export * from "./Switch";
 export * from "./IfElse";
+export * from "./Wait";
 export * from "./WebhookTrigger";
 export * from "./WorkflowCalled";
 export * from "./WorkflowTrigger";
 
 // AI Nodes
-export * from "./Anthropic";
+// Note: Anthropic node moved to custom-nodes/anthropic
 export * from "./OpenAI";
 
 // Preview Nodes

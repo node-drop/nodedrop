@@ -56,11 +56,11 @@ export const NodeHeader = memo(function NodeHeader({
           <NodeIcon
             config={{
               icon: nodeType.icon,
-              nodeType: nodeType.identifier,
+              nodeType: nodeType.name,
               nodeGroup: nodeType.group,
               displayName: nodeType.displayName,
               color: nodeType.color,
-              isTrigger: (nodeType as any).nodeCategory === 'trigger',
+              isTrigger: (nodeType as any).category === 'trigger',
             }}
             size={iconSize}
             className={isSmall ? 'rounded' : 'rounded-lg'}

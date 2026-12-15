@@ -1,0 +1,88 @@
+module.exports = {
+  properties: [
+    {
+      displayName: 'Agent Name',
+      name: 'name',
+      type: 'string',
+      required: true,
+      default: 'Worker Agent',
+      description: 'Name of this agent (shown in Supervisor logs)',
+      placeholder: 'Research Agent',
+    },
+    {
+      displayName: 'Specialty',
+      name: 'specialty',
+      type: 'string',
+      required: true,
+      default: 'General Assistant',
+      description: 'Brief description of what this agent specializes in',
+      placeholder: 'Research and data gathering',
+    },
+    {
+      displayName: 'System Prompt',
+      name: 'systemPrompt',
+      type: 'expression',
+      required: false,
+      default: 'You are a helpful AI assistant.',
+      description: 'Instructions that define the agent\'s behavior and expertise',
+      placeholder: 'You are a research specialist who excels at...',
+      typeOptions: {
+        rows: 4,
+      },
+    },
+    {
+      displayName: 'Max Iterations',
+      name: 'maxIterations',
+      type: 'number',
+      required: false,
+      default: 10,
+      description: 'Maximum number of agent loop iterations',
+      placeholder: '10',
+      typeOptions: {
+        minValue: 1,
+        maxValue: 30,
+      },
+    },
+    {
+      displayName: 'Options',
+      name: 'options',
+      type: 'collection',
+      placeholder: 'Add Option',
+      default: {},
+      description: 'Additional agent configuration options',
+      options: [
+        {
+          name: 'toolChoice',
+          displayName: 'Tool Choice',
+          type: 'options',
+          default: 'auto',
+          description: 'Control when the agent can use tools',
+          options: [
+            { name: 'Auto (Model Decides)', value: 'auto' },
+            { name: 'Required (Must Use Tool)', value: 'required' },
+            { name: 'None (Disable Tools)', value: 'none' },
+          ],
+        },
+        {
+          name: 'includeSharedContext',
+          displayName: 'Include Shared Context',
+          type: 'boolean',
+          default: true,
+          description: 'Include context from other agents in the team',
+        },
+        {
+          name: 'timeout',
+          displayName: 'Timeout (ms)',
+          type: 'number',
+          default: 120000,
+          description: 'Maximum execution time in milliseconds',
+          placeholder: '120000',
+          typeOptions: {
+            minValue: 5000,
+            maxValue: 300000,
+          },
+        },
+      ],
+    },
+  ],
+};

@@ -15,12 +15,33 @@ import {
  * Uses the conditionRow field type for intuitive condition configuration.
  */
 export const IfElseNode: NodeDefinition = {
-    identifier: "ifElse",
     displayName: "IF",
-    name: "ifElse",
+    name: "if-else",
     group: ["transform"],
-    version: 1,
+    version: 2,
     description: "Route data based on conditions. Simple, Combine, or Grouped modes.",
+    ai: {
+        description: "A binary logic gate. Routes data to 'true' or 'false' output based on conditions. Use this for simple Yes/No decisions.",
+        useCases: [
+            "Filter items that don't match criteria",
+            "Branch workflow based on data value",
+            "Check if an execution was successful"
+        ],
+        tags: ["logic", "if", "branch", "condition", "filter"],
+        rules: [
+            "Use 'Combine' mode if you need multiple conditions (AND/OR)",
+            "Use 'Grouped' mode for complex nested logic like ((A or B) and C)",
+            "CRITICAL for 'simple' mode: condition parameter is {key:'fieldName',expression:'operator',value:'compareValue'}",
+            "CRITICAL for 'combine' mode: conditions is array of {condition:{key:'fieldName',expression:'operator',value:'compareValue'}}",
+            "DO NOT wrap in extra 'values' objects - use flat structure",
+            "Expression must be one of: equal, notEqual, larger, largerEqual, smaller, smallerEqual, contains, notContains, startsWith, endsWith, isEmpty, isNotEmpty, regex"
+        ],
+        complexityScore: 2,
+        jsonExample: `{
+  "mode": "simple",
+  "condition": {"key": "status", "expression": "equal", "value": "active"}
+}`
+    },
     icon: "lucide:milestone",
     color: "#FF6B6B",
     defaults: {

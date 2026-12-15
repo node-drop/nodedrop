@@ -1,0 +1,14 @@
+{
+  "name": "@node-drop/nodedrop",
+  "version": "1.0.0",
+  "description": "NodeDrop API integration node",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/nodedrop.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "dependencies": {}
+}

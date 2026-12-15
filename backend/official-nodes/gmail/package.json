@@ -1,0 +1,18 @@
+{
+  "name": "nodedrop-gmail-node",
+  "version": "1.0.0",
+  "description": "Gmail integration for NodeDrop",
+  "main": "index.js",
+  "dependencies": {
+    "googleapis": "^140.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/gmail.node.js",
+      "nodes/GmailTrigger.node.js",
+      "nodes/GmailTool.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  }
+}

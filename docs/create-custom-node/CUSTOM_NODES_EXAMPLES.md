@@ -1,5 +1,7 @@
 # Custom Nodes Examples
 
+> For the current catalog, transform format and workspace API, see [External nodes](EXTERNAL_NODES.md). This page describes the legacy developer tools.
+
 This document provides practical examples of custom nodes for different use cases.
 
 ## Table of Contents

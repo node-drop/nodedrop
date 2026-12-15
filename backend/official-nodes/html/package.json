@@ -1,0 +1,17 @@
+{
+  "name": "html",
+  "version": "1.0.0",
+  "description": "Parse and extract data from HTML content using CSS selectors",
+  "author": "node-drop",
+  "dependencies": {
+    "cheerio": "^1.1.2"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/html.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "main": "index.js"
+}

@@ -8,60 +8,43 @@ import { NodeSettingsConfig } from "./settings.types";
 // =============================================================================
 export {
   // Built-in node types enum
-  BuiltInNodeTypes,
+  BuiltInNodeTypes
 } from "@nodedrop/types";
 
 // Re-export type-only exports
 export type {
-  // Node category and capability types
-  NodeCategory,
-  ExecutionCapability,
-  
-  // Node property types
-  NodePropertyType,
-  NodeDisplayOptions,
-  NodeTypeOptions,
-  NodePropertyOption,
-  NodeProperty,
-  
-  // Credential types
-  CredentialSelectorConfig,
   CredentialAuthentication,
   CredentialDefinition,
-  
-  // Node input/output configuration types
-  NodeInputConfig,
-  ServiceInput,
-  
+  // Credential types
+  CredentialSelectorConfig, ExecutionCapability,
+  // Node category and capability types
+  Category, NodeDisplayOptions,
   // Node definition types (excluding execute function - backend adds that)
   NodeHooks,
-  NodeSettings,
-  NodeSchema,
-  NodeTypeInfo,
-  
+  // Node input/output configuration types
+  NodeInputConfig, NodeProperty, NodePropertyOption,
+  // Node property types
+  NodePropertyType,
+  // Node registration types
+  NodeRegistrationResult, NodeSchema, NodeSettings, NodeTypeInfo, NodeTypeOptions,
   // Node validation types
   NodeValidationError,
-  NodeValidationResult,
-  
-  // Node registration types
-  NodeRegistrationResult,
-  
+  NodeValidationResult, ServiceInput,
   // Re-export TriggerType from workflow types
-  TriggerType,
+  TriggerType
 } from "@nodedrop/types";
 
 // Import types we need to extend
 import type {
-  NodeProperty,
-  NodeHooks,
-  NodeSettings,
   CredentialDefinition,
   CredentialSelectorConfig,
-  NodeInputConfig,
-  ServiceInput,
-  NodeCategory,
   ExecutionCapability,
-  TriggerType,
+  Category,
+  NodeHooks,
+  NodeInputConfig,
+  NodeProperty,
+  ServiceInput,
+  TriggerType
 } from "@nodedrop/types";
 
 // =============================================================================
@@ -101,6 +84,12 @@ export interface StandardizedNodeOutput {
  * Execution context provided to nodes during execution
  */
 export interface NodeExecutionContext {
+  signal?: AbortSignal;
+  isCancelled?: () => boolean | Promise<boolean>;
+  // Execution identifiers (for nodes that need to persist state, like Wait)
+  executionId?: string;
+  workflowId?: string;
+  nodeId?: string;
   getNodeParameter(parameterName: string, itemIndex?: number): any;
   getCredentials(type: string): Promise<any>;
   getInputData(inputName?: string): NodeInputData;
@@ -187,10 +176,9 @@ export interface NodeExecutionResult {
  * This extends the shared NodeDefinition with the execute function
  */
 export interface NodeDefinition {
-  /** Unique identifier for the node type */
-  identifier: string;
+
   /** High-level category for organization and execution control */
-  nodeCategory?: NodeCategory;
+  category?: Category;
   displayName: string;
   name: string;
   group: string[];
@@ -217,6 +205,8 @@ export interface NodeDefinition {
   hooks?: NodeHooks;
   icon?: string;
   color?: string;
+  /** Optional presentation metadata persisted with a node package. */
+  style?: Record<string, unknown>;
   /** Optional custom output component identifier */
   outputComponent?: string;
   /** Trigger-specific metadata (only for trigger nodes) */
@@ -233,5 +223,80 @@ export interface NodeDefinition {
     ) => Promise<Array<{ name: string; value: any; description?: string }>>
   >;
   /** Custom settings specific to this node type */
-  settings?: NodeSettings;
+  /** Keywords for search and classification */
+  keywords?: string[];
+  /**
+   * AI-specific metadata to help the agent understand and utilize this node
+   */
+  ai?: NodeAIMetadata;
 }
+
+/**
+ * Metadata to help AI agents understand and utilize this node effectively
+ */
+export interface NodeAIMetadata {
+  /**
+   * Detailed description of the node's functionality, specifically optimized for AI understanding.
+   * Should explain *when* and *why* to use this node over others.
+   */
+  description?: string;
+
+  /**
+   * List of specific scenarios or use cases where this node is the best choice.
+   * e.g., "Summarizing long articles", "Extracting sentiment from text"
+   */
+  useCases?: string[];
+
+  /**
+   * Constraints or limitations the AI should be aware of.
+   * e.g., "Max file size 5MB", "Only supports JSON input"
+   */
+  limitations?: string[];
+
+  /**
+   * Keywords that an AI might associate with this node but aren't part of the name.
+   */
+  tags?: string[];
+
+  /**
+   * strict rules or requirements that the AI must follow when using this node.
+   * e.g. "Input must be a valid JSON string", "Always enable memory for chat workflows"
+   */
+  rules?: string[];
+
+  /**
+   * Score (1-10) indicating how complex this node is to configure.
+   * 1 = Trivial, 10 = Very Complex (e.g. requires raw code or complex auth)
+   * Helps AI prefer simpler nodes when possible.
+   */
+  complexityScore?: number;
+
+  /**
+   * Recommended connections or configurations for this node.
+   * Helps the AI proactively suggest next steps.
+   */
+  recommendations?: {
+    /** Suggested nodes to connect to specific inputs */
+    inputs?: Record<string, string[]>;
+    /** Suggested nodes to connect to specific outputs */
+    outputs?: Record<string, string[]>;
+  };
+
+  /**
+ * Example parameter values for complex parameters.
+ * Helps the AI understand the exact structure needed for nested/collection parameters.
+ * Key is the parameter name, value is an array of examples with description and value.
+ */
+parameterExamples?: Record<string, Array<{
+  description: string;
+  value: any;
+}>>;
+
+/**
+ * JSON example(s) showing the complete node parameters structure.
+ * This is the most direct way to show the AI exactly how to configure this node.
+ * Can be a single string or array of examples for different use cases.
+ */
+jsonExample?: string | string[];
+}
+

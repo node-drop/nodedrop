@@ -41,6 +41,9 @@ export interface BaseNodeWrapperProps {
     inputNames?: string[]
     outputNames?: string[]
     executionCapability?: 'trigger' | 'action' | 'transform' | 'condition'
+    // Mock data properties for pin indicator
+    mockData?: any
+    mockDataPinned?: boolean
   }
 
   /** Whether the node is read-only */
@@ -226,7 +229,7 @@ export function BaseNodeWrapper({
   // Get node type definition for context menu
   const { nodeTypes } = useNodeTypes()
   const nodeTypeDefinition = useMemo(() => 
-    nodeTypes.find(nt => nt.identifier === data.nodeType),
+    nodeTypes.find(nt => nt.name === data.nodeType),
     [nodeTypes, data.nodeType]
   )
 
@@ -306,7 +309,8 @@ export function BaseNodeWrapper({
         nodeVisualState.status === NodeExecutionStatus.FAILED ? 'error' :
           nodeVisualState.status === NodeExecutionStatus.SKIPPED ? 'skipped' :
             nodeVisualState.status === NodeExecutionStatus.QUEUED ? 'running' :
-              'idle') // Use 'idle' instead of data.status fallback to ensure borders reset
+              nodeVisualState.status === NodeExecutionStatus.PAUSED ? 'paused' :
+                'idle') // Use 'idle' instead of data.status fallback to ensure borders reset
     : data.status
 
   // Handle double-click to open properties dialog
