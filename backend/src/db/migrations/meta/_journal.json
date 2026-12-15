@@ -36,6 +36,13 @@
       "when": 1766759615641,
       "tag": "0004_workspace_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797292800000,
+      "tag": "0005_workspace_billing",
+      "breakpoints": true
     }
   ]
 }

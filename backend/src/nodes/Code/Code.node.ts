@@ -142,6 +142,7 @@ print(json.dumps(results))`,
   execute: async function (
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
+    if (process.env.CLOUD_BASE_DOMAIN) throw new Error("Code execution requires an isolated cloud runner");
     const language = (await this.getNodeParameter("language")) as string;
     const code = (await this.getNodeParameter("code")) as string;
     const timeout = (await this.getNodeParameter("timeout")) as number;

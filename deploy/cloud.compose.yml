@@ -1,0 +1,84 @@
+# A separate Compose project for NodeDrop Cloud on the existing Coolify proxy.
+# A certificate covering *.nodedrop.app must already be loaded in Traefik.
+name: nodedrop-cloud
+x-runtime: &runtime
+  NODE_ENV: production
+  NODEDROP_EDITION: cloud
+  CLOUD_BASE_DOMAIN: nodedrop.app
+  FRONTEND_URL: https://cloud.nodedrop.app
+  BETTER_AUTH_URL: https://cloud.nodedrop.app
+  CORS_ORIGIN: https://cloud.nodedrop.app
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set a unique secret}
+  JWT_SECRET: ${JWT_SECRET:?Set a unique secret}
+  CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a persistent encryption key}
+  GENERATE_NODE_EMBEDDINGS: "false"
+  DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set a random hex password}@postgres:5432/node_drop
+  REDIS_HOST: redis
+  REDIS_URL: redis://redis:6379
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: node_drop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex password}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "node_drop"]
+      interval: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [queue:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+  api:
+    image: ${NODEDROP_IMAGE:?Set the tested image}
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      WORKER_MODE: api-only
+      TRUSTED_PROXY_HOST: coolify-proxy
+      STRIPE_MODE: ${STRIPE_MODE:-off}
+      STRIPE_ACCOUNT_ID: ${STRIPE_ACCOUNT_ID:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PORTAL_CONFIGURATION_ID: ${STRIPE_PORTAL_CONFIGURATION_ID:-}
+    networks: [default, coolify]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.ndcloud.entrypoints: https
+      traefik.http.routers.ndcloud.tls: "true"
+      # Exact routes for existing services take priority over the shared wildcard.
+      traefik.http.routers.ndcloud.priority: "1"
+      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`)'
+      traefik.http.routers.ndcloud.service: ndcloud
+      traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
+  worker:
+    image: ${NODEDROP_IMAGE:?Set the tested image}
+    restart: unless-stopped
+    command: ["bun", "src/worker.ts"]
+    environment:
+      <<: *runtime
+      WORKER_MODE: worker-only
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'Worker started successfully' logs/combined.log"]
+      interval: 10s
+      retries: 12
+volumes:
+  database:
+  queue:
+networks:
+  coolify:
+    external: true

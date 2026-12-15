@@ -1,3 +1,4 @@
+import { onCloudLogin } from "@/config/edition"
 import { createContext, useContext, useEffect, ReactNode } from 'react'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAuthStore } from '@/stores/auth'
@@ -37,14 +38,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
   // Load workspaces when user is authenticated
   useEffect(() => {
-    if (isAuthenticated) {
+    if (!onCloudLogin() && isAuthenticated) {
       fetchWorkspaces()
     }
   }, [isAuthenticated, fetchWorkspaces])
 
   // Load usage when current workspace changes
   useEffect(() => {
-    if (currentWorkspaceId) {
+    if (!onCloudLogin() && currentWorkspaceId) {
       fetchUsage(currentWorkspaceId)
     }
   }, [currentWorkspaceId, fetchUsage])

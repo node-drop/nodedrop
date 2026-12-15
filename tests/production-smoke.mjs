@@ -23,9 +23,11 @@ async function availablePort() {
   return port;
 }
 const localPort = await availablePort();
-const origin = "http://localhost:" + (localPort || 5678);
+const cloud = process.argv.includes("--cloud");
+const origin = cloud ? "https://cloud.nodedrop.test" : "http://localhost:" + (localPort || 5678);
 const password = secret();
 const environment = {
+  ...(cloud ? { NODEDROP_EDITION: 'cloud', CLOUD_BASE_DOMAIN: 'nodedrop.test' } : {}),
   NODE_ENV: 'production', DATABASE_URL: 'postgresql://postgres:' + password + '@postgres:5432/node_drop',
   REDIS_HOST: 'redis', REDIS_URL: 'redis://redis:6379', FRONTEND_URL: origin,
   BETTER_AUTH_URL: origin, CORS_ORIGIN: origin, BETTER_AUTH_SECRET: secret(),
@@ -100,6 +102,15 @@ function enqueue(account, flow) {
 async function run() {
   compose(['up', '--wait', '--wait-timeout', '110', '--no-build', '-d']);
   base = 'http://127.0.0.1:' + localPort;
+  if (cloud) {
+    const { verifyCloud } = await import('./cloud-routing.mjs');
+    await verifyCloud(localPort);
+    const test = readFileSync(new URL('./cloud-billing.mjs', import.meta.url), 'utf8');
+    const output = compose(['exec', '-T', 'nodedrop', 'bun', '-'], test);
+    assert.ok(output.includes('PASS billing'), 'Billing lifecycle test did not complete');
+    console.log('PASS billing ownership, checkout, portal, signed events, renewals, failures and cancellation');
+    return;
+  }
   const a = await account();
   const b = await account();
   if (process.argv.includes("--marketplace")) {
@@ -140,7 +151,7 @@ async function run() {
     console.log("PASS workspace package isolation, version rejection, dedicated execution and independent uninstall");
     return;
   }
-  throw Error('Choose --catalog or --marketplace');
+  throw Error('Choose --cloud, --catalog or --marketplace');
 }
 
 writeFileSync(override, JSON.stringify({ services }), { mode: 0o600 });

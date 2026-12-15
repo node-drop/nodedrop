@@ -1,3 +1,4 @@
+import { cloud } from "../../cloud/domains";
 /**
  * RealtimeExecutionEngine - WebSocket-first execution engine
  * 
@@ -202,6 +203,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
                 return executionId;
             } catch (error) {
+                if (cloud) throw error;
                 logger.error("[RealtimeExecution] Queue execution failed, falling back to direct execution", { error });
                 // Fall through to direct execution
             }
@@ -232,6 +234,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         connections: WorkflowConnection[],
         options?: { saveToDatabase?: boolean; workspaceId?: string | null; singleNodeMode?: boolean }
     ): Promise<string> {
+        if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(options?.workspaceId, userId);
         // Check limit before creating new execution to prevent memory leaks
         if (this.activeExecutions.size >= this.MAX_ACTIVE_EXECUTIONS) {
             // Clean up oldest completed/failed executions

@@ -25,6 +25,20 @@ export { EDITION_FEATURES };
 let currentEdition: Edition = parseEdition(import.meta.env.VITE_NODEDROP_EDITION);
 let currentFeatures: EditionFeatures = getEditionFeatures(currentEdition);
 let initialized = false;
+let cloudAddress: { login: string; slug: string | null } | undefined;
+
+export const cloudRouting = () => cloudAddress;
+export const onCloudLogin = () => cloudAddress?.slug === null;
+
+let openingWorkspace = false;
+export function openWorkspace(slug?: string) {
+  if (!cloudAddress || openingWorkspace) return;
+  openingWorkspace = true;
+  window.addEventListener('pageshow', () => { openingWorkspace = false }, { once: true });
+  const destination = new URL('/cloud/open', cloudAddress.login);
+  if (slug) destination.searchParams.set('workspace', slug);
+  window.location.assign(destination.href);
+}
 
 /**
  * Initialize edition from API (call once at app startup)
@@ -39,6 +53,7 @@ export async function initializeEdition(): Promise<void> {
       if (data.success && data.data) {
         currentEdition = parseEdition(data.data.edition);
         currentFeatures = data.data.features || getEditionFeatures(currentEdition);
+        if (currentEdition === 'cloud' && data.data.cloud) cloudAddress = data.data.cloud;
       }
     }
   } catch (error) {

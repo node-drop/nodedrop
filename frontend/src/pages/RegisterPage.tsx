@@ -1,3 +1,4 @@
+import { cloudRouting, openWorkspace } from '@/config/edition'
 /**
  * RegisterPage Component
  * 
@@ -69,7 +70,11 @@ export const RegisterPage: React.FC = () => {
   React.useEffect(() => {
     apiClient.get('/auth/setup-status')
       .then((response: any) => {
-        setIsFirstUser(response.data?.needsSetup || false)
+        if (response.data?.registrationEnabled === false) {
+          navigate("/login", { replace: true })
+          return
+        }
+        setIsFirstUser(!cloudRouting() && (response.data?.needsSetup || false))
       })
       .catch(() => {
         // Ignore errors, assume not first user
@@ -103,7 +108,8 @@ export const RegisterPage: React.FC = () => {
       await handleSignUp(data.email, data.password, fullName)
 
       // After successful registration, redirect to home page (user is now logged in)
-      navigate('/')
+      if (cloudRouting()) openWorkspace()
+      else navigate('/')
     } catch (err: any) {
       // Map error to user-friendly message (Requirements 11.3)
       const errorMessage = mapAuthError(err)
@@ -139,6 +145,11 @@ export const RegisterPage: React.FC = () => {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {cloudRouting() && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              We'll create a private workspace for you at a unique address under {new URL(cloudRouting()!.login).hostname.slice(6)}.
+            </p>
+          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>

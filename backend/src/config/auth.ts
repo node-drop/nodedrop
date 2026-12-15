@@ -12,73 +12,8 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
 import { db } from "../db/client";
 import * as schema from "../db/schema/auth";
-import { workspaces, workspaceMembers } from "../db/schema/workspace";
-import { eq } from "drizzle-orm";
-import { isCommunity } from "./edition";
-import { COMMUNITY_EDITION_LIMITS, WORKSPACE_PLANS } from "@nodedrop/types";
-
-/**
- * Generate a URL-friendly slug from a string
- */
-function generateSlug(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .substring(0, 50);
-}
-
-/**
- * Create a default workspace for a new user
- */
-async function createDefaultWorkspace(userId: string, userName: string | null, userEmail: string): Promise<void> {
-  try {
-    const workspaceName = userName ? `${userName}'s Workspace` : "My Workspace";
-    let slug = generateSlug(workspaceName);
-    
-    // Ensure slug is unique by appending random suffix if needed
-    const existingWorkspace = await db.query.workspaces.findFirst({
-      where: eq(workspaces.slug, slug)
-    });
-    if (existingWorkspace) {
-      slug = `${slug}-${Math.random().toString(36).substring(2, 8)}`;
-    }
-
-    // Use community edition limits (unlimited) or cloud free plan limits
-    const planLimits = isCommunity() ? COMMUNITY_EDITION_LIMITS : WORKSPACE_PLANS.free;
-
-    // Create workspace
-    const workspaceResult = await db.insert(workspaces).values({
-      name: workspaceName,
-      slug,
-      ownerId: userId,
-      plan: "free",
-      maxMembers: planLimits.maxMembers,
-      maxWorkflows: planLimits.maxWorkflows,
-      maxExecutionsPerMonth: planLimits.maxExecutionsPerMonth,
-      maxCredentials: planLimits.maxCredentials,
-    }).returning();
-
-    const workspace = workspaceResult[0];
-
-    // Add user as workspace member with OWNER role
-    await db.insert(workspaceMembers).values({
-      workspaceId: workspace.id,
-      userId: userId,
-      role: "owner",
-    });
-
-    // Set as user's default workspace
-    await db.update(schema.users)
-      .set({ defaultWorkspaceId: workspace.id })
-      .where(eq(schema.users.id, userId));
-
-    console.log(`[Auth] Created default workspace "${workspaceName}" for user ${userEmail}`);
-  } catch (error) {
-    console.error(`[Auth] Failed to create default workspace for user ${userEmail}:`, error);
-    // Don't throw - user creation should still succeed even if workspace creation fails
-  }
-}
+import { cloud } from "../cloud/domains";
+import { ensurePersonalWorkspace } from "../cloud/personal-workspace";
 
 /**
  * Session expiration time in seconds (7 days)
@@ -116,7 +51,7 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Custom role plugin for ADMIN/USER assignment
  */
 export const auth = betterAuth({
-  secret: process.env.BETTER_AUTH_SECRET || "default-secret-change-in-production",
+  secret: process.env.BETTER_AUTH_SECRET,
   
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -133,10 +68,12 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        defaultValue: "USER"
+        input: false,
+        defaultValue: "user"
       },
       active: {
         type: "boolean",
+        input: false,
         defaultValue: true
       }
     }
@@ -144,6 +81,7 @@ export const auth = betterAuth({
   
   // Email and password authentication configuration
   emailAndPassword: {
+    disableSignUp: process.env.DISABLE_REGISTRATION === "true",
     enabled: true,
     requireEmailVerification: false, // Can enable later
     minPasswordLength: 8,
@@ -164,8 +102,13 @@ export const auth = betterAuth({
   
   // Advanced cookie and security settings
   advanced: {
-    cookiePrefix: "nd_auth",
-    useSecureCookies: process.env.NODE_ENV === "production"
+    // Supply the __Host- prefix ourselves. Better Auth otherwise prepends
+    // __Secure- and prevents the browser enforcing the host-only prefix.
+    ...(cloud ? {
+      cookiePrefix: "__Host-nd_cloud",
+      useSecureCookies: false,
+      defaultCookieAttributes: { secure: true, httpOnly: true, path: "/", sameSite: "lax" as const }
+    } : { cookiePrefix: "nd_auth", useSecureCookies: process.env.NODE_ENV === "production" })
   },
   
   // Rate limiting configuration per Requirements 14.1
@@ -202,7 +145,7 @@ export const auth = betterAuth({
   ],
   
   // Trust host header for proxy setups
-  trustedOrigins: process.env.CORS_ORIGIN ? [process.env.CORS_ORIGIN] : ["http://localhost:3000"],
+  trustedOrigins: cloud ? [cloud.login, "https://*." + cloud.root] : (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
   
   // Database hooks for user lifecycle events
   databaseHooks: {
@@ -210,7 +153,7 @@ export const auth = betterAuth({
       create: {
         after: async (user) => {
           // Create a default workspace for new users
-          await createDefaultWorkspace(user.id, user.name, user.email);
+          await ensurePersonalWorkspace(user.id);
         },
       },
     },

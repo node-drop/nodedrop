@@ -145,3 +145,16 @@ export const workspaceInvitationsRelations = relations(
     }),
   })
 );
+
+// Separate from public workspace settings. Only the billing service writes these values.
+export const workspaceBilling = pgTable('workspace_billing', {
+  workspaceId: text('workspace_id').primaryKey().references(() => workspaces.id, { onDelete: 'restrict' }),
+  customerId: text('customer_id').unique().notNull(),
+  subscriptionId: text('subscription_id').unique(),
+  status: text('status'),
+  interval: text('interval'),
+  periodEnd: timestamp('period_end'),
+  cancelAt: timestamp('cancel_at'),
+  checkoutId: text('checkout_id'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});

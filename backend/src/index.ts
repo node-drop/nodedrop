@@ -7,6 +7,9 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { createHttpApp } from "./startup/http-app";
+import { cloud } from "./cloud/domains";
+import { cloudRouting } from "./cloud/routing";
 import helmet from "helmet";
 import path from "path";
 import { createServer } from "http";
@@ -49,7 +52,7 @@ import { logger } from "./utils/logger";
 // Server Setup
 // ============================================================================
 
-const app = express();
+const app = await createHttpApp(process.env.TRUSTED_PROXY_HOST);
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5678;
 
@@ -144,6 +147,12 @@ global.db = db;
 // ============================================================================
 
 app.use(helmet());
+if (cloud) {
+  app.use(cookieParser());
+  app.post("/api/billing/webhook", express.raw({ type: "application/json", limit: "512kb" }));
+  app.post("/cloud/accept", express.urlencoded({ extended: false, limit: "1kb" }));
+  app.use((req, res, next) => { cloudRouting(req, res, next).catch(next); });
+}
 
 // CORS configuration
 const corsOrigins = process.env.CORS_ORIGIN
@@ -170,7 +179,7 @@ const corsOriginFunction = (
 };
 
 app.use((req, res, next) => {
-  if (req.path.startsWith("/webhook")) return next();
+  if (cloud || req.path.startsWith("/webhook")) return next();
   cors({
     origin: corsOriginFunction,
     credentials: true,
@@ -183,7 +192,7 @@ app.use((req, res, next) => {
 });
 
 app.use(compression());
-app.use(cookieParser());
+if (!cloud) app.use(cookieParser());
 app.use("/webhook", webhookBodyParser);
 app.use(
   express.json({

@@ -1,3 +1,4 @@
+import { cloud } from "../../cloud/domains";
 /**
  * ExecutionQueueService - BullMQ-based job queue for workflow executions
  *
@@ -265,6 +266,7 @@ export class ExecutionQueueService {
       singleNodeMode = false,
     } = options;
 
+    if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(workspaceId, userId);
     // Generate execution ID
     const executionId = uuidv4();
 
@@ -514,6 +516,7 @@ export class ExecutionQueueService {
         );
       }
 
+      if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(originalState.workspaceId, originalState.userId);
       // Generate new execution ID for the retry
       const newExecutionId = uuidv4();
 

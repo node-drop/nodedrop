@@ -1,0 +1,127 @@
+// Run against the disposable stack created by tests/production-smoke.mjs --cloud.
+import { randomBytes } from "node:crypto";
+import { io } from "socket.io-client";
+import { request } from "node:http";
+import assert from "node:assert/strict";
+
+export async function verifyCloud(port) {
+  const root = "nodedrop.test";
+  const central = "cloud." + root;
+  const secret = () => randomBytes(15).toString("hex");
+  const call = (host, path, options = {}) => new Promise((resolve, reject) => {
+    const { cookie, form, json, origin, workspace } = options;
+    const body = form ? new URLSearchParams(form).toString() : json ? JSON.stringify(json) : null;
+    const req = request({
+      hostname: "127.0.0.1", port, path, method: body ? "POST" : "GET",
+      headers: { host, ...(cookie ? { cookie } : {}), ...(workspace ? { "x-workspace-id": workspace } : {}),
+        ...(body ? { origin: "https://" + (origin || host),
+          "content-type": form ? "application/x-www-form-urlencoded" : "application/json",
+          "content-length": Buffer.byteLength(body) } : {}) },
+    }, res => {
+      let text = "";
+      res.on("data", chunk => text += chunk);
+      res.on("end", () => {
+        const cookies = res.headers["set-cookie"] ?? [];
+        const session = cookies.find(c => c.startsWith("__Host-nd_cloud.session_token="));
+        if (session) {
+          assert.ok(!/;\s*domain=/i.test(session));
+          assert.ok(/;\s*secure/i.test(session) && /;\s*httponly/i.test(session) && /;\s*path=\/;/i.test(session));
+        }
+        resolve({ status: res.statusCode, location: res.headers.location,
+          cookie: session?.split(";")[0], text, cache: res.headers["cache-control"] });
+      });
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+  async function signup(name) {
+    const reply = await call(central, "/api/auth/sign-up/email", { json: {
+      email: secret() + "@example.test", password: secret() + "A!2", name,
+    }});
+    assert.equal(reply.status, 200, "signup");
+    assert.ok(reply.cookie, "host-only session expected");
+    return reply.cookie;
+  }
+  async function open(cookie, target = "") {
+    const reply = await call(central, "/cloud/open" + target, { cookie });
+    assert.equal(reply.status, 200, "open");
+    assert.match(reply.cache, /no-store/);
+    const host = reply.text.match(/action="https:\/\/([a-z0-9.-]+)\/cloud\/accept"/)?.[1];
+    const ticket = reply.text.match(/name="ticket" value="([\w-]+)"/)?.[1];
+    assert.ok(host && ticket && !reply.text.includes(cookie.split("=")[1]));
+    return { host, ticket };
+  }
+  const accept = (grant, origin = central) => call(grant.host, "/cloud/accept", { origin, form: { ticket: grant.ticket } });
+  const a = await signup("Nauman Example");
+  const b = await signup("Nauman Two");
+  const x = await open(a), y = await open(b);
+  assert.match(x.host, /^nauman(-[a-f0-9]{10})?\.nodedrop\.test$/);
+  assert.notEqual(x.host, y.host);
+  assert.equal((await accept(x, y.host)).status, 403);
+  assert.equal((await accept({ ...x, host: y.host })).status, 410);
+  const first = await accept(x);
+  assert.equal(first.status, 303, "handoff");
+  assert.equal(first.location, "/workflows");
+  assert.ok(first.cookie);
+  assert.equal((await accept(x)).status, 410);
+  console.log("PASS automatic naming, duplicate signup names, origin, destination and single-use handoff");
+
+  const workspaces = await call(x.host, "/api/workspaces", first);
+  assert.equal(workspaces.status, 200);
+  const list = JSON.parse(workspaces.text).data;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].userRole, "OWNER");
+  assert.equal(list[0].slug + "." + root, x.host);
+  assert.equal((await call(x.host, "/api/workflows", first)).status, 200);
+  assert.equal((await call(x.host, "/api/workflows", { ...first, workspace: "mismatch" })).status, 403);
+  assert.equal((await call(y.host, "/api/workflows", first)).status, 403);
+  assert.equal((await call(central, "/cloud/open?workspace=" + y.host.split(".")[0], { cookie: a })).status, 403);
+  assert.equal((await call("demo." + root, "/login")).status, 404);
+  assert.equal((await call("other.test", "/login")).status, 404);
+  assert.equal((await call(x.host, "/api/auth/sign-up/email", { json: {} })).status, 404);
+  const identity = await call(x.host, "/api/auth/get-session", first);
+  const token = JSON.parse(identity.text).session.token;
+  async function connect(host, origin) {
+    const client = io("http://127.0.0.1:" + port, {
+      auth: { token }, transports: ["websocket"], forceNew: true, reconnection: false, timeout: 5000,
+      extraHeaders: { Host: host, Origin: "https://" + origin, Cookie: first.cookie },
+    });
+    try {
+      return await new Promise(resolve => {
+        client.once("connect", () => resolve(true));
+        client.once("connect_error", () => resolve(false));
+      });
+    } finally { client.close(); }
+  }
+  assert.equal(await connect(x.host, x.host), true, "member socket");
+  assert.equal(await connect(x.host, y.host), false, "cross-origin socket");
+  assert.equal(await connect(y.host, y.host), false, "non-member socket");
+  const extra = await call(x.host, "/api/workspaces", { ...first, json: { name: "One too many" } });
+  assert.equal(extra.status, 403, "Free workspace limit");
+  console.log("PASS socket workspace and origin checks, Free plan limit");
+  const inactive = await call(x.host, "/api/billing", first);
+  assert.equal(inactive.status, 200);
+  assert.equal(JSON.parse(inactive.text).enabled, false);
+  assert.equal((await call(x.host, "/api/billing/checkout/month", { ...first, json: {} })).status, 503);
+  assert.equal((await call(x.host, "/api/billing/checkout/month", { ...first, json: {}, origin: y.host })).status, 403);
+  assert.equal((await call(central, "/api/billing", { cookie: a })).status, 404);
+  assert.equal((await call(central, "/api/billing/webhook", { json: {} })).status, 503);
+  const denied = await call(x.host, "/workflows/abc?x=1");
+  assert.equal(denied.status, 303);
+  const target = new URL(denied.location);
+  assert.equal(target.host, central);
+  const deep = await accept(await open(a, target.search));
+  assert.equal(deep.location, "/workflows/abc?x=1");
+  assert.equal((await accept(await open(a, "?path=%2F%2Fexample.com"))).location, "/workflows");
+  console.log("PASS workspace ownership, isolation, reserved names, direct links and redirect validation");
+
+  const reserved = await open(await signup("Demo Customer"));
+  assert.match(reserved.host, /^demo-[a-f0-9]{10}\.nodedrop\.test$/);
+  const outstanding = await open(a);
+  const signout = await call(x.host, "/api/auth/sign-out", { cookie: first.cookie, json: {} });
+  assert.equal(signout.status, 200, "logout");
+  assert.equal((await accept(outstanding)).status, 403);
+  assert.equal((await call(central, "/cloud/open", { cookie: a })).location, "/login");
+  assert.equal((await call(x.host, "/api/workflows", first)).status, 401);
+  console.log("PASS reserved slug allocation, revoked tickets, central and workspace logout");
+}

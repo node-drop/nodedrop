@@ -7,6 +7,9 @@ import {
 } from "../types/execution.types";
 import { logger } from "../utils/logger";
 import { db } from "../db/client";
+import { cloud } from "../cloud/domains";
+import { membership } from "../cloud/personal-workspace";
+import { executions } from "../db/schema/executions";
 import { sessions } from "../db/schema/auth";
 import { workflows } from "../db/schema/workflows";
 import { eq } from "drizzle-orm";
@@ -15,6 +18,8 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import { createClient } from "redis";
 
 export interface AuthenticatedSocket extends Socket {
+  workspaceId?: string;
+  workspaceSlug?: string;
   userId: string;
   user: {
     id: string;
@@ -88,7 +93,7 @@ export class SocketService {
 
     this.io = new SocketIOServer(httpServer, {
       cors: {
-        origin: process.env.FRONTEND_URL || "http://localhost:3000",
+        origin: cloud ? false : process.env.FRONTEND_URL || "http://localhost:3000",
         credentials: true,
       },
       transports: ["websocket", "polling"],
@@ -242,6 +247,19 @@ export class SocketService {
           return next(new Error("User account is deactivated"));
         }
 
+        if (cloud) {
+          const headers = socket.handshake.headers;
+          const host = cloud.host(headers.host);
+          if (host?.kind !== "workspace" || headers.origin !== cloud.origin(host.slug)) {
+            return next(new Error("Workspace origin required"));
+          }
+          const { sessionFor } = await import("../cloud/handoff");
+          const signed = await sessionFor(socket.request);
+          const workspace = await membership(session.user.id, host.slug);
+          if (!workspace || signed?.session.id !== session.id) return next(new Error("Workspace access denied"));
+          socket.workspaceId = workspace.id;
+          socket.workspaceSlug = host.slug;
+        }
         socket.userId = session.user.id;
         socket.user = {
           id: session.user.id,
@@ -266,7 +284,8 @@ export class SocketService {
       // User connected silently
 
       // Join user-specific room for targeted broadcasts
-      socket.join(`user:${authSocket.userId}`);
+      // Legacy user-wide events can include data from another workspace.
+      if (!cloud) socket.join(`user:${authSocket.userId}`);
 
       // Handle execution subscription
       socket.on(
@@ -286,7 +305,7 @@ export class SocketService {
 
       // Handle workflow subscription (for all executions of a workflow)
       socket.on("subscribe-workflow", (workflowId: string) => {
-        this.handleWorkflowSubscription(authSocket, workflowId);
+        this.handleWorkflowSubscription(authSocket, workflowId).catch(() => socket.disconnect());
       });
 
       // Handle workflow unsubscription
@@ -330,6 +349,15 @@ export class SocketService {
     );
 
     try {
+      if (cloud) {
+        const execution = typeof executionId === "string" && await db.query.executions.findFirst({
+          where: eq(executions.id, executionId), columns: { workspaceId: true },
+        });
+        if (!execution || !await this.canAccess(socket, execution.workspaceId)) {
+          callback?.({ success: false, error: "Execution unavailable" });
+          return;
+        }
+      }
       // Join execution-specific room
       socket.join(`execution:${executionId}`);
 
@@ -414,13 +442,22 @@ export class SocketService {
     }
   }
 
-  /**
-   * Handle workflow subscription
-   */
-  private handleWorkflowSubscription(
+  private async canAccess(socket: AuthenticatedSocket, id: string | null, write = false) {
+    if (!socket.workspaceSlug || !id || socket.workspaceId !== id) return false;
+    const member = await membership(socket.userId, socket.workspaceSlug);
+    return member?.id === id && (!write || ["OWNER", "ADMIN", "MEMBER"].includes(member.role.toUpperCase()));
+  }
+
+  private async handleWorkflowSubscription(
     socket: AuthenticatedSocket,
     workflowId: string
-  ): void {
+  ): Promise<void> {
+    if (cloud) {
+      const flow = typeof workflowId === "string" && await db.query.workflows.findFirst({
+        where: eq(workflows.id, workflowId), columns: { workspaceId: true },
+      });
+      if (!flow || !await this.canAccess(socket, flow.workspaceId)) return;
+    }
     // Join workflow-specific room
     socket.join(`workflow:${workflowId}`);
 
@@ -866,7 +903,7 @@ export class SocketService {
       }
 
       // Get workspaceId from workflow if it exists (for saved workflows)
-      let workspaceId: string | null = null;
+      let workspaceId: string | null = socket.workspaceId ?? null;
       if (data.workflowId && data.workflowId !== "new") {
         const workflow = await db.query.workflows.findFirst({
           where: eq(workflows.id, data.workflowId),
@@ -875,6 +912,7 @@ export class SocketService {
         workspaceId = workflow?.workspaceId || null;
       }
 
+      if (cloud && !await this.canAccess(socket, workspaceId, true)) throw new Error("Workspace access denied");
       // Start execution (returns immediately with execution ID)
       const executionId = await globalAny.realtimeExecutionEngine.startExecution(
         data.workflowId,

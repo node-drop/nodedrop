@@ -1,3 +1,4 @@
+import { cloud } from "../../cloud/domains";
 import { eq, and, desc, gte, lte, count, or } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../../db/client';
@@ -651,6 +652,7 @@ export class ExecutionServiceDrizzle {
         };
       }
 
+      if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(workspaceId, userId);
       // Direct execution (legacy mode)
       // Get node type info
       const nodeTypeInfo = await this.nodeService.getNodeSchema(node.type);
@@ -860,7 +862,7 @@ export class ExecutionServiceDrizzle {
         triggerData || {},
         nodes,
         connections,
-        { saveToDatabase: true }
+        { saveToDatabase: true, workspaceId: (workflow as any).workspaceId }
       );
 
       return {
