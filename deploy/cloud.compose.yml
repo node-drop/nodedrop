@@ -13,11 +13,12 @@ x-runtime: &runtime
   CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a persistent encryption key}
   GENERATE_NODE_EMBEDDINGS: "false"
   DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
-  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set a random hex password}@postgres:5432/node_drop
-  REDIS_HOST: redis
-  REDIS_URL: redis://redis:6379
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set a random hex password}@ndcloud-postgres:5432/node_drop
+  REDIS_HOST: ndcloud-redis
+  REDIS_URL: redis://ndcloud-redis:6379
 services:
-  postgres:
+  # The API also joins Coolify, where generic service names can resolve to unrelated containers.
+  ndcloud-postgres:
     mem_limit: 512m
     image: pgvector/pgvector:pg15
     restart: unless-stopped
@@ -29,7 +30,7 @@ services:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "node_drop"]
       interval: 5s
       retries: 20
-  redis:
+  ndcloud-redis:
     mem_limit: 192m
     image: redis:7-alpine
     restart: unless-stopped
@@ -39,7 +40,7 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 20
-  api:
+  ndcloud-api:
     mem_limit: 768m
     cpus: 0.75
     image: ${NODEDROP_IMAGE:?Set the tested image}
@@ -55,8 +56,8 @@ services:
       STRIPE_PORTAL_CONFIGURATION_ID: ${STRIPE_PORTAL_CONFIGURATION_ID:-}
     networks: [default, coolify]
     depends_on:
-      postgres: {condition: service_healthy}
-      redis: {condition: service_healthy}
+      ndcloud-postgres: {condition: service_healthy}
+      ndcloud-redis: {condition: service_healthy}
     labels:
       traefik.enable: "true"
       traefik.docker.network: coolify
@@ -67,7 +68,7 @@ services:
       traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`)'
       traefik.http.routers.ndcloud.service: ndcloud
       traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
-  worker:
+  ndcloud-worker:
     mem_limit: 768m
     cpus: 0.75
     image: ${NODEDROP_IMAGE:?Set the tested image}
@@ -77,7 +78,7 @@ services:
       <<: *runtime
       WORKER_MODE: worker-only
     depends_on:
-      api: {condition: service_healthy}
+      ndcloud-api: {condition: service_healthy}
     healthcheck:
       test: ["CMD-SHELL", "grep -q 'Worker started successfully' logs/combined.log"]
       interval: 10s
