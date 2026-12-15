@@ -18,6 +18,7 @@ x-runtime: &runtime
   REDIS_URL: redis://redis:6379
 services:
   postgres:
+    mem_limit: 512m
     image: pgvector/pgvector:pg15
     restart: unless-stopped
     environment:
@@ -29,15 +30,18 @@ services:
       interval: 5s
       retries: 20
   redis:
+    mem_limit: 192m
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     volumes: [queue:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 20
   api:
+    mem_limit: 768m
+    cpus: 0.75
     image: ${NODEDROP_IMAGE:?Set the tested image}
     restart: unless-stopped
     environment:
@@ -64,6 +68,8 @@ services:
       traefik.http.routers.ndcloud.service: ndcloud
       traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
   worker:
+    mem_limit: 768m
+    cpus: 0.75
     image: ${NODEDROP_IMAGE:?Set the tested image}
     restart: unless-stopped
     command: ["bun", "src/worker.ts"]

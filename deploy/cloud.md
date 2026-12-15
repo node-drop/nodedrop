@@ -30,14 +30,16 @@ The Cloud test creates an isolated API, worker, Postgres and Redis. It uses Stri
 
 ## Subscription setup
 
-Use the dedicated NodeDrop UK account under XVELOPERS LTD. Start with a sandbox and separate test database. Set `STRIPE_MODE=test`, `STRIPE_ACCOUNT_ID` and a temporary account-scoped `STRIPE_SETUP_KEY` in a private environment. The provisioning script checks the account ID, dashboard name and country. Run the preview first. For writes, set `STRIPE_SETUP_OUTPUT` to a new absolute file in a private directory outside the repository.
+Use the dedicated NodeDrop UK account under XVELOPERS LTD. Use its dedicated **NodeDrop sandbox** with a separate test database and the sandbox account ID. The setup command expects the display name **NodeDrop sandbox** for test and **NodeDrop** for live. Set `STRIPE_MODE=test`, `STRIPE_ACCOUNT_ID` and a temporary account-scoped `STRIPE_SETUP_KEY` in a private environment. The provisioning script checks the account ID, dashboard name and country. Run the preview first. For writes, set `STRIPE_SETUP_OUTPUT` to a new absolute file in a private directory outside the repository.
 
 ```sh
 bun backend/src/scripts/setup-cloud-billing.ts
 bun backend/src/scripts/setup-cloud-billing.ts --apply
 ```
 
-Provisioning reuses matching resources and rejects conflicting prices. It creates NodeDrop Cloud Pro with USD 19 monthly and USD 190 yearly recurring prices, a portal configuration and a webhook at `https://cloud.nodedrop.app/api/billing/webhook`. The portal supports invoices, payment methods, price changes with immediate prorated invoicing and end-of-period cancellation. No customer subscription is created by provisioning.
+Provisioning reuses the active NodeDrop Cloud Pro product tagged `app=nodedrop-cloud`, including Stripe-generated product IDs. It verifies both recurring prices (`nodedrop_cloud_pro_usd_month_19` at USD 19 and `nodedrop_cloud_pro_usd_year_190` at USD 190) and the portal’s allowed prices. It stops on conflicts and leaves an existing matching portal unchanged. The portal supports invoices, payment methods, price changes with immediate prorated invoicing and end-of-period cancellation. No customer subscription is created by provisioning.
+
+By default, setup leaves event delivery unchanged. For local testing, use the Stripe CLI with sandbox credentials to forward events to the isolated test API and use its temporary signing secret. For a hosted sandbox use `CLOUD_BASE_DOMAIN=staging.nodedrop.app` on a separate stack with its own TLS and routing. The production Compose file only routes production hosts. After verifying the target is served by the correct API over HTTPS, add `--webhook` to the apply command. This registers `https://cloud.staging.nodedrop.app/api/billing/webhook` for the sandbox or `https://cloud.nodedrop.app/api/billing/webhook` for live.
 
 Store the returned `STRIPE_PORTAL_CONFIGURATION_ID` and `STRIPE_WEBHOOK_SECRET` with the API's secrets. An existing webhook keeps its current signing secret. Use `STRIPE_SECRET_KEY` for the runtime, with current-account read, customer creation, price and subscription read, Checkout session read/write and portal session creation permissions. Keep the setup key out of the running application and the worker. Never put Stripe secrets in frontend variables.
 

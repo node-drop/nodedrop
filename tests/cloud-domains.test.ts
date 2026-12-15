@@ -34,12 +34,12 @@ describe("Stripe provisioning", () => {
     expect(isProPrice({ currency: "eur" } as Stripe.Price, "year")).toBe(false);
   });
 
-  test("requires a matching NodeDrop UK account, previews safely, creates once and reuses resources", async () => {
+  for (const live of [false, true]) test("validates and reuses the " + (live ? "live" : "sandbox") + " catalog and portal", async () => {
     const products: any[] = [], catalog: any[] = [], portals: any[] = [], hooks: any[] = [];
     const resource = (data: any[], prefix: string) => ({
       list: async () => ({ data }),
       create: async (args: any) => {
-        const item = { id: prefix + data.length, active: true, livemode: false, status: "enabled", type: "recurring", ...args };
+        const item = { id: prefix + data.length, active: true, livemode: live, status: "enabled", type: "recurring", ...args };
         if (item.recurring) item.recurring = { interval_count: 1, usage_type: "licensed", ...item.recurring };
         data.push(item);
         return item;
@@ -48,22 +48,48 @@ describe("Stripe provisioning", () => {
     });
     const stripe = {
       accounts: { retrieveCurrent: async () => ({
-        id: "acct_test", country: "GB", settings: { dashboard: { display_name: "NodeDrop" } },
+        id: "acct_test", country: "GB", charges_enabled: true,
+        settings: { dashboard: { display_name: live ? "NodeDrop" : "NodeDrop sandbox" } },
       }) },
       products: resource(products, "prod_"), prices: resource(catalog, "price_"),
       webhookEndpoints: resource(hooks, "we_"), billingPortal: { configurations: resource(portals, "bpc_") },
     } as unknown as Stripe;
-    await expect(provision(stripe, "acct_wrong", false, true)).rejects.toThrow();
-    expect(await provision(stripe, "acct_test", false, false)).toBeNull();
+    await expect(provision(stripe, "acct_wrong", live, true)).rejects.toThrow();
+    await expect(provision(stripe, "acct_test", !live, true)).rejects.toThrow("dedicated NodeDrop");
+    expect(await provision(stripe, "acct_test", live, false)).toBeNull();
     expect(products).toHaveLength(0);
-    for (let i = 0; i < 2; i++) await provision(stripe, "acct_test", false, true);
+    for (let i = 0; i < 2; i++) await provision(stripe, "acct_test", live, true);
     expect(products).toHaveLength(1);
     expect(catalog.map(p => p.unit_amount)).toEqual([1900, 19000]);
     expect(portals).toHaveLength(1);
     expect(portals[0].features.subscription_cancel.mode).toBe("at_period_end");
+    expect(hooks).toHaveLength(0);
+    // Simulate the dashboard's generated product ID and untagged default portal.
+    products[0].id = "prod_dashboard";
+    for (const p of catalog) p.product = products[0].id;
+    const update = portals[0].features.subscription_update;
+    update.products[0].product = products[0].id;
+    delete portals[0].metadata;
+    for (let i = 0; i < 2; i++) {
+      const result = await provision(stripe, "acct_test", live, true, true);
+      expect(result?.portal).toBe(portals[0].id);
+    }
+    expect(products).toHaveLength(1);
+    expect(portals).toHaveLength(1);
+    expect(catalog).toHaveLength(2);
     expect(hooks).toHaveLength(1);
-    expect(hooks[0].url).toBe("https://cloud.nodedrop.app/api/billing/webhook");
+    expect(hooks[0].url).toBe(live ? "https://cloud.nodedrop.app/api/billing/webhook"
+      : "https://cloud.staging.nodedrop.app/api/billing/webhook");
+    hooks[0].livemode = !live;
+    await expect(provision(stripe, "acct_test", live, true)).rejects.toThrow("Conflicting webhook");
+    hooks[0].livemode = live;
+    update.default_allowed_updates.push("quantity");
+    await expect(provision(stripe, "acct_test", live, true)).rejects.toThrow("Conflicting portal");
+    update.default_allowed_updates.pop();
+    products.push({ ...products[0], id: "prod_duplicate" });
+    await expect(provision(stripe, "acct_test", live, true)).rejects.toThrow("Conflicting product");
+    products.pop();
     catalog[0].currency = "gbp";
-    await expect(provision(stripe, "acct_test", false, true)).rejects.toThrow("Conflicting price");
+    await expect(provision(stripe, "acct_test", live, true)).rejects.toThrow("Conflicting price");
   });
 });
