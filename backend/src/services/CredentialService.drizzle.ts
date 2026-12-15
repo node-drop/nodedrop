@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { workspaceMembers } from "../db/schema/workspace";
 import { eq, and, or, desc, lt } from 'drizzle-orm';
 import { db } from '../db/client';
 import { credentials, credentialShares } from '../db/schema/credentials';
@@ -186,12 +187,12 @@ export class CredentialServiceDrizzle {
     };
   }
 
-  async getCredential(id: string, userId: string): Promise<CredentialWithData | null> {
+  async getCredential(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<CredentialWithData | null> {
     let credential = await db.query.credentials.findFirst({
       where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
     });
 
-    let isOwner = !!credential;
+    const isOwner = !!credential;
     let permission = 'EDIT';
 
     if (!credential) {
@@ -211,8 +212,13 @@ export class CredentialServiceDrizzle {
       }
     }
 
-    if (!credential) {
-      return null;
+    if (!credential || (options?.workspaceId && credential.workspaceId !== options.workspaceId)) return null;
+    if (credential.workspaceId) {
+      const member = await db.query.workspaceMembers.findFirst({
+        columns: { id: true },
+        where: and(eq(workspaceMembers.workspaceId, credential.workspaceId), eq(workspaceMembers.userId, userId)),
+      });
+      if (!member) return null;
     }
 
     if (credential.expiresAt && credential.expiresAt < new Date()) {
@@ -281,6 +287,7 @@ export class CredentialServiceDrizzle {
             name: true,
             type: true,
             userId: true,
+            workspaceId: true,
             expiresAt: true,
             createdAt: true,
             updatedAt: true,
@@ -308,6 +315,7 @@ export class CredentialServiceDrizzle {
 
     userShares.forEach((share) => {
       const cred = share.credential;
+      if (!cred || (options?.workspaceId && cred.workspaceId !== options.workspaceId)) return;
       if (type && cred.type !== type) return;
 
       if (!credentialMap.has(cred.id)) {
@@ -453,13 +461,14 @@ export class CredentialServiceDrizzle {
     return { success: true, message: 'Credential format is valid' };
   }
 
-  async getExpiringCredentials(userId: string, warningDays: number = 7) {
+  async getExpiringCredentials(userId: string, warningDays: number = 7, options?: WorkspaceQueryOptions) {
     const warningDate = new Date();
     warningDate.setDate(warningDate.getDate() + warningDays);
 
     return await db.query.credentials.findMany({
       where: and(
         eq(credentials.userId, userId),
+        options?.workspaceId ? eq(credentials.workspaceId, options.workspaceId) : undefined,
         lt(credentials.expiresAt, warningDate)
       ),
       columns: {

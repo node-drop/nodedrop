@@ -1,0 +1,14 @@
+{
+  "name": "transform",
+  "version": "1.0.0",
+  "description": "Transform data by adding, modifying, renaming, or removing fields",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/Transform.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "dependencies": {}
+}

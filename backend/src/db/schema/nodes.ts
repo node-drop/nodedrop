@@ -68,7 +68,7 @@ export const nodeTypes = pgTable(
     
     // Package version tracking for custom nodes (semantic version string)
     packageVersion: text('package_version').default('1.0.0'),
-    packageId: text('package_id'), // References node_packages.id
+    packageId: text('package_id').references(() => nodePackages.id), // References node_packages.id
     
     // AI Embedding for semantic search (pgvector)
     // Using 384 dimensions for gte-small model (local, free, fast)
@@ -84,6 +84,7 @@ export const nodeTypes = pgTable(
       table.name,
       table.workspaceId
     ),
+    globalNameUnique: uniqueIndex('nodes_global_name_unique').on(table.name).where(sql`${table.workspaceId} IS NULL`),
     workspaceIdIdx: index('nodes_workspace_id_idx').on(table.workspaceId),
     isCoreIdx: index('nodes_is_core_idx').on(table.isCore),
     packageIdIdx: index('nodes_package_id_idx').on(table.packageId),

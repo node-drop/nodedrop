@@ -74,7 +74,18 @@
     "socket.io": "^4.7.4",
     "uuid": "^8.3.2",
     "winston": "^3.11.0",
-    "zod": "^3.22.4"
+    "zod": "^3.22.4",
+    "nodemailer": "10.6.7",
+    "@nodedrop/node-sdk": "*",
+    "quickjs-emscripten": "0.31.0",
+    "@slack/web-api": "^7.8.0",
+    "cheerio": "^1.1.2",
+    "expr-eval": "^2.0.2",
+    "@anthropic-ai/sdk": "^0.27.0",
+    "googleapis": "^140.0.0",
+    "imap": "^0.8.19",
+    "mailparser": "^3.6.5",
+    "mysql2": "^3.14.0"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.7",
@@ -91,7 +102,7 @@
     "@types/pg": "^8.16.0",
     "@types/supertest": "^2.0.16",
     "@types/uuid": "^10.0.0",
-    "bun-types": "latest",
+    "bun-types": "1.3.14",
     "drizzle-kit": "^0.31.8",
     "fast-check": "^4.4.0",
     "supertest": "^6.3.4"

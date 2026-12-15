@@ -1,5 +1,7 @@
 # Custom Nodes API Documentation
 
+> For the current catalog, transform format and workspace API, see [External nodes](EXTERNAL_NODES.md). This page describes the legacy developer tools.
+
 ## Overview
 
 The Custom Nodes API provides endpoints for managing, creating, and deploying custom nodes in the node drop platform. All endpoints require authentication unless otherwise specified.

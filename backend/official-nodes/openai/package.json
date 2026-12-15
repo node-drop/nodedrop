@@ -1,0 +1,30 @@
+{
+  "name": "@node-drop/openai",
+  "version": "1.0.0",
+  "description": "OpenAI integration for Node-Drop - embeddings and AI features",
+  "main": "index.js",
+  "keywords": [
+    "openai",
+    "embeddings",
+    "ai",
+    "vector",
+    "node-drop"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "node-fetch": "^2.6.7"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/openai-embeddings-service.node.js",
+      "nodes/openai-embeddings-tool.node.js",
+      "nodes/openai-embeddings.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

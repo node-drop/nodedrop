@@ -31,13 +31,14 @@ interface ExtendedNodeType extends NodeType {
   id?: string;
   active?: boolean;
   isCore?: boolean;
+  packageId?: string;
   createdAt?: string;
   updatedAt?: string;
 }
 
 interface NodeTypesListProps { }
 
-export function NodeTypesList({ }: NodeTypesListProps) {
+export function NodeTypesList(_props: NodeTypesListProps) {
   const {
     nodeTypesData: nodeTypesFromContext,
     setNodeTypesData,
@@ -92,6 +93,7 @@ export function NodeTypesList({ }: NodeTypesListProps) {
     try {
       // Ensure we wait for the refetch to complete
       await refetchNodeTypes()
+      setSearchTerm('')
       setActiveTab('available')
 
       // Show a success message to confirm the refresh
@@ -200,7 +202,7 @@ export function NodeTypesList({ }: NodeTypesListProps) {
   // Check if a node is a core system node that cannot be deleted
   const isCoreNode = (nodeType: NodeType): boolean => {
     const extendedNode = nodeType as ExtendedNodeType;
-    return extendedNode.isCore === true;
+    return extendedNode.isCore === true || !extendedNode.packageId;
   };
 
   // Delete/uninstall a custom node
@@ -525,7 +527,7 @@ export function NodeTypesList({ }: NodeTypesListProps) {
         }}
         onConfirm={handleDeleteNode}
         title="Uninstall Node"
-        message={`Are you sure you want to uninstall "${nodeToDelete?.displayName}"? This action cannot be undone and will remove the node from your workflow editor.`}
+        message={`Are you sure you want to uninstall "${nodeToDelete?.displayName}"? All nodes in this package will be removed from this workspace. Workflows using them will stop working until you reinstall.`}
         confirmText={processingNode === nodeToDelete?.name ? 'Uninstalling...' : 'Uninstall Node'}
         cancelText="Cancel"
         severity="danger"

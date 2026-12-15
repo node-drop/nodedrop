@@ -2,7 +2,7 @@ import { Response, Router } from "express";
 import fs from "fs";
 import path from "path";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
-import { WorkspaceRequest, requireWorkspace } from "../middleware/workspace";
+import { WorkspaceRequest, requireWorkspace, requireWorkspaceRole } from "../middleware/workspace";
 import { asyncHandler } from "../middleware/errorHandler";
 import { validateQuery } from "../middleware/validation";
 import { ApiResponse, NodeQuerySchema } from "../types/api";
@@ -145,17 +145,17 @@ router.get(
       // Extract filename from icon reference
       const iconFileName = nodeSchema.icon.replace("file:", "");
 
-      // Find the node's directory in custom-nodes
-      // __dirname is /app/backend/dist/routes, so ../../custom-nodes = /app/backend/custom-nodes
-      const customNodesDir = path.join(__dirname, "../../custom-nodes");
+      // Find the node's directory in official-nodes
+      // __dirname is /app/backend/dist/routes, so ../../official-nodes = /app/backend/official-nodes
+      const customNodesDir = path.join(__dirname, "../../official-nodes");
 
       // Extract base folder name from node type (e.g., "slack-message" -> "slack")
       // This handles cases where node names have suffixes like -tool, -message, -trigger
       const baseFolder = type.split('-')[0];
 
       // Look for the icon file in the node's directory
-      // The structure is: custom-nodes/{node-package}/nodes/{icon-file}
-      // Also check credentials folder: custom-nodes/{node-package}/credentials/{icon-file}
+      // The structure is: official-nodes/{node-package}/nodes/{icon-file}
+      // Also check credentials folder: official-nodes/{node-package}/credentials/{icon-file}
       const possiblePaths = [
         // Try the base folder name first (e.g., "slack" for "slack-message")
         path.join(customNodesDir, baseFolder, "nodes", iconFileName),
@@ -180,7 +180,7 @@ router.get(
         }
       }
 
-      // If not found, search all custom-nodes packages
+      // If not found, search all official-nodes packages
       if (!iconPath && fs.existsSync(customNodesDir)) {
         const packages = fs.readdirSync(customNodesDir, { withFileTypes: true });
         for (const pkg of packages) {
@@ -243,7 +243,7 @@ router.get(
       return res.status(403).json(response);
     }
 
-    const nodeSchema = await getNodeService().getNodeSchema(type);
+    const nodeSchema = await getNodeService().getNodeSchema(type, workspaceId);
 
     if (!nodeSchema) {
       const response: ApiResponse = {
@@ -298,7 +298,8 @@ router.post(
       type,
       parameters,
       inputData,
-      credentials
+      credentials,
+      undefined, req.user!.id, { workspaceId }
     );
 
     const response: ApiResponse = {
@@ -325,6 +326,7 @@ router.post(
   "/:type/load-options",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { type } = req.params;
     const workspaceId = req.workspace?.workspaceId;
@@ -360,7 +362,8 @@ router.post(
       req.params.type,
       method,
       parameters,
-      credentials
+      credentials,
+      { userId: req.user!.id, workspaceId: req.workspace!.workspaceId }
     );
 
     const response: ApiResponse = {

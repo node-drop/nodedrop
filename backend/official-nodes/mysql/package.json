@@ -1,0 +1,32 @@
+{
+  "name": "mysql",
+  "version": "1.0.0",
+  "description": "MySQL Node for workflow automation - Execute queries, insert, update, and delete data",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "n8n",
+    "n8n-node",
+    "workflow",
+    "automation",
+    "mysql",
+    "database",
+    "sql"
+  ],
+  "scripts": {},
+  "dependencies": {
+    "mysql2": "^3.6.5"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/mysql.node.js"
+    ],
+    "credentials": [
+      "credentials/mysqlDb.credentials.js"
+    ],
+    "oauthProviders": []
+  }
+}

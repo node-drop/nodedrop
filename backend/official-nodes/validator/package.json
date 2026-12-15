@@ -1,0 +1,18 @@
+{
+  "name": "validator",
+  "version": "1.0.0",
+  "description": "Validate data with comprehensive rules - required fields, data types, email, URL, min/max, regex patterns",
+  "author": "node-drop",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/Validator.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "main": "index.js",
+  "dependencies": {},
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

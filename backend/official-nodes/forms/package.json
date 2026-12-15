@@ -1,0 +1,28 @@
+{
+  "name": "forms",
+  "version": "1.0.0",
+  "description": "Form Generator Node - Build custom forms visually and trigger workflows on submission",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "workflow",
+    "automation",
+    "form",
+    "form-builder",
+    "form-generator",
+    "input",
+    "trigger"
+  ],
+  "scripts": {},
+  "dependencies": {},
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/forms.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  }
+}

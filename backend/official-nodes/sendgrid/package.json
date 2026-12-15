@@ -1,0 +1,27 @@
+{
+  "name": "@node-drop/sendgrid-nodes",
+  "version": "1.0.0",
+  "description": "SendGrid integration nodes for Node-Drop",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/sendgrid.node.js"
+    ],
+    "credentials": [
+      "credentials/sendgrid.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "keywords": [
+    "node-drop",
+    "sendgrid",
+    "email",
+    "messaging"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "@sendgrid/mail": "^7.7.0",
+    "axios": "^1.6.0"
+  }
+}

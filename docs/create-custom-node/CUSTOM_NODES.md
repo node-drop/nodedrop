@@ -1,5 +1,7 @@
 # Custom Node Development System
 
+> For the current catalog, transform format and workspace API, see [External nodes](EXTERNAL_NODES.md). This page describes the legacy developer tools.
+
 ## Overview
 
 The Custom Node Development System provides a complete toolkit for creating, managing, and distributing custom nodes for the node drop platform. This system includes both backend services and a frontend interface for seamless node development and deployment.

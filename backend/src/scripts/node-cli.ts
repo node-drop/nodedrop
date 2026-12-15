@@ -9,8 +9,8 @@ import * as path from "path";
 import { db } from "../config/database";
 import { NodeService } from "../services";
 import { NodeDiscovery } from "../utils/NodeDiscovery";
-import { eq } from "drizzle-orm";
-import * as schema from "../db/schema";
+
+
 
 const NODES_DIR = path.join(__dirname, "..", "nodes");
 
@@ -69,7 +69,7 @@ class NodeCLI {
         // Group custom nodes by package
         const customNodesByPackage: Record<string, typeof customNodeInfos> = {};
         customNodeInfos.forEach((nodeInfo) => {
-          const packageName = nodeInfo.name.split('/')[0];
+          const packageName = path.basename(nodeInfo.path);
           if (!customNodesByPackage[packageName]) {
             customNodesByPackage[packageName] = [];
           }

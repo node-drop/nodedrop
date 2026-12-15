@@ -1,0 +1,27 @@
+{
+  "name": "@node-drop/anthropic",
+  "version": "1.0.0",
+  "description": "Anthropic Claude integration for Node-Drop",
+  "main": "index.js",
+  "keywords": [
+    "anthropic",
+    "claude",
+    "ai",
+    "llm",
+    "node-drop"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "node-fetch": "^2.6.7"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/Anthropic.node.js"
+    ],
+    "credentials": [
+      "credentials/anthropic.credentials.js"
+    ],
+    "oauthProviders": []
+  }
+}

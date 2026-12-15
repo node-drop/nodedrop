@@ -1,155 +1,48 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { BrowserRouter } from 'react-router';
-import { CustomNodesPage } from '../../pages/CustomNodesPage';
-import { useCustomNodeStore } from '../../stores/customNode';
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { CustomNodesPage } from '@/pages/CustomNodesPage'
 
-// Mock the store
-vi.mock('../../stores/customNode');
-
-const mockUseCustomNodeStore = useCustomNodeStore as any;
-
-// Mock the child components
-vi.mock('../../components/customNode/CustomNodeList', () => ({
-  CustomNodeList: () => <div data-testid="custom-node-list">Custom Node List</div>
-}));
-
-vi.mock('../../components/customNode/NodeTemplateGenerator', () => ({
-  NodeTemplateGenerator: () => <div data-testid="node-template-generator">Node Template Generator</div>
-}));
-
-vi.mock('../../components/customNode/NodeMarketplace', () => ({
-  NodeMarketplace: () => <div data-testid="node-marketplace">Node Marketplace</div>
-}));
-
-vi.mock('../../components/customNode/PackageValidator', () => ({
-  PackageValidator: () => <div data-testid="package-validator">Package Validator</div>
-}));
-
-const renderWithRouter = (component: React.ReactElement) => {
-  return render(
-    <BrowserRouter
-      future={{
-        v7_startTransition: true,
-        v7_relativeSplatPath: true,
-      }}
-    >
-      {component}
-    </BrowserRouter>
-  );
-};
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+vi.mock('@/services/api', () => ({ apiClient: api }))
+vi.mock('@/stores/workspace', () => ({ useWorkspaceStore: () => 'workspace-test' }))
 
 describe('CustomNodesPage', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: [],
-      loading: false,
-      error: null,
-      searchResults: null,
-      searchLoading: false,
-      selectedPackage: null,
-      loadPackages: vi.fn(),
-      validatePackage: vi.fn(),
-      loadPackage: vi.fn(),
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn(),
-      generatePackage: vi.fn(),
-      compilePackage: vi.fn(),
-      searchMarketplace: vi.fn(),
-      getPackageInfo: vi.fn(),
-      installPackage: vi.fn(),
-      updatePackage: vi.fn(),
-      publishPackage: vi.fn(),
-      clearError: vi.fn(),
-      setSelectedPackage: vi.fn()
-    });
-  });
+  beforeEach(() => { vi.resetAllMocks(); api.get.mockResolvedValue({ data: [] }) })
 
-  it('renders the page title and description', () => {
-    renderWithRouter(<CustomNodesPage />);
+  it('renders the workspace page and installed nodes by default', async () => {
+    render(<CustomNodesPage />)
+    expect(screen.getByRole('heading', { name: 'Custom Nodes' })).toBeVisible()
+    expect(screen.getByText('Manage, create, and discover custom nodes for your workflows')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Installed Nodes' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('No custom nodes installed')).toBeVisible()
+  })
 
-    expect(screen.getByText('Custom Nodes')).toBeInTheDocument();
-    expect(screen.getByText('Manage, create, and discover custom nodes for your workflows')).toBeInTheDocument();
-  });
+  it('exposes marketplace, creation and upload tabs', async () => {
+    render(<CustomNodesPage />)
+    for (const name of ['Marketplace', 'Create Node', 'Upload']) expect(screen.getByRole('tab', { name })).toBeVisible()
+    await screen.findByText('No custom nodes installed')
+  })
 
-  it('renders all navigation tabs', () => {
-    renderWithRouter(<CustomNodesPage />);
+  it('displays a failed request and allows retry', async () => {
+    api.get.mockRejectedValueOnce(Error('Connection lost'))
+    render(<CustomNodesPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('No custom nodes installed')).toBeVisible()
+  })
 
-    expect(screen.getByText('📦')).toBeInTheDocument();
-    expect(screen.getByText('Installed Nodes')).toBeInTheDocument();
-    expect(screen.getByText('🏪')).toBeInTheDocument();
-    expect(screen.getByText('Marketplace')).toBeInTheDocument();
-    expect(screen.getByText('⚡')).toBeInTheDocument();
-    expect(screen.getByText('Create Node')).toBeInTheDocument();
-    expect(screen.getByText('✅')).toBeInTheDocument();
-    expect(screen.getByText('Validate Package')).toBeInTheDocument();
-  });
+  it('shows loading while the list request is pending', () => {
+    api.get.mockReturnValue(new Promise(() => {}))
+    render(<CustomNodesPage />)
+    expect(screen.getByRole('status')).toHaveTextContent('Loading packages...')
+  })
 
-  it('renders the installed nodes tab by default', () => {
-    renderWithRouter(<CustomNodesPage />);
-
-    expect(screen.getByTestId('custom-node-list')).toBeInTheDocument();
-  });
-
-  it('displays error message when there is an error', () => {
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: [],
-      loading: false,
-      error: 'Test error message',
-      searchResults: null,
-      searchLoading: false,
-      selectedPackage: null,
-      loadPackages: vi.fn(),
-      validatePackage: vi.fn(),
-      loadPackage: vi.fn(),
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn(),
-      generatePackage: vi.fn(),
-      compilePackage: vi.fn(),
-      searchMarketplace: vi.fn(),
-      getPackageInfo: vi.fn(),
-      installPackage: vi.fn(),
-      updatePackage: vi.fn(),
-      publishPackage: vi.fn(),
-      clearError: vi.fn(),
-      setSelectedPackage: vi.fn()
-    });
-
-    renderWithRouter(<CustomNodesPage />);
-
-    expect(screen.getByText('Error')).toBeInTheDocument();
-    expect(screen.getByText('Test error message')).toBeInTheDocument();
-    expect(screen.getByText('Dismiss')).toBeInTheDocument();
-  });
-
-  it('displays loading state when loading', () => {
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: [],
-      loading: true,
-      error: null,
-      searchResults: null,
-      searchLoading: false,
-      selectedPackage: null,
-      loadPackages: vi.fn(),
-      validatePackage: vi.fn(),
-      loadPackage: vi.fn(),
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn(),
-      generatePackage: vi.fn(),
-      compilePackage: vi.fn(),
-      searchMarketplace: vi.fn(),
-      getPackageInfo: vi.fn(),
-      installPackage: vi.fn(),
-      updatePackage: vi.fn(),
-      publishPackage: vi.fn(),
-      clearError: vi.fn(),
-      setSelectedPackage: vi.fn()
-    });
-
-    renderWithRouter(<CustomNodesPage />);
-
-    expect(screen.getByText('Loading packages...')).toBeInTheDocument();
-  });
-});
+  it('keeps installation disabled when validation fails', async () => {
+    api.post.mockRejectedValueOnce(Error('Invalid transform'))
+    render(<CustomNodesPage />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Create Node' }), { button: 0 })
+    fireEvent.click(screen.getByRole('button', { name: 'Validate Package' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid transform')
+    expect(screen.getByText('Install in workspace')).toBeDisabled()
+  })
+})

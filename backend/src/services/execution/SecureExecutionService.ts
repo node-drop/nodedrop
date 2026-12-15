@@ -22,6 +22,9 @@ import { variableServiceDrizzle } from "../VariableService.factory";
 import { getBunVMService } from "./BunVMService";
 
 export interface SecureExecutionOptions {
+  signal?: AbortSignal;
+  isCancelled?: () => boolean | Promise<boolean>;
+  workspaceId?: string;
   timeout?: number;
   memoryLimit?: number;
   allowedModules?: string[];

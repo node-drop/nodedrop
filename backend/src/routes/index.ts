@@ -12,6 +12,7 @@ import { aiRoutes } from "../modules/ai/routes/aiRoutes";
 import { authRoutes } from "./auth";
 import { backupRoutes } from "./backup";
 import credentialRoutes from "./credentials";
+import { catalogRoutes } from "./package-catalog";
 import { customNodeRoutes } from "./custom-nodes";
 import debugCredentialsRoutes from "./debug-credentials";
 import editionRoutes from "./edition";
@@ -41,7 +42,7 @@ import workspaceRoutes from "./workspaces";
 
 export function setupRoutes(app: Express): void {
   // Debug routes (remove in production)
-  app.use("/api", debugCredentialsRoutes);
+  if (process.env.NODE_ENV !== "production") app.use("/api", debugCredentialsRoutes);
 
   // Auth & Users
   app.use("/api/auth", authRoutes);
@@ -63,7 +64,8 @@ export function setupRoutes(app: Express): void {
   app.use("/api/teams", teamRoutes);
   app.use("/api/workspaces", workspaceRoutes);
   app.use("/api/triggers", triggerRoutes);
-  app.use("/api/custom-nodes", customNodeRoutes);
+  app.use("/api/custom-nodes", catalogRoutes);
+  if (process.env.NODE_ENV !== "production") app.use("/api/custom-nodes", customNodeRoutes);
 
   // Execution
   app.use("/api/flow-execution", flowExecutionRoutes);

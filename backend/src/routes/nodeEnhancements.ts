@@ -1,6 +1,7 @@
 import express from "express";
 import fs from "fs/promises";
 import path from "path";
+import { officialRoot, packageDirectories } from "../services/nodes/OfficialCatalog";
 import { logger } from "../utils/logger";
 
 const router = express.Router();
@@ -8,25 +9,14 @@ const router = express.Router();
 /**
  * Get list of custom nodes with frontend enhancements
  * 
- * Scans custom-nodes directory for .enhancement.js files
+ * Scans the official catalog for .enhancement.js files
  */
 router.get("/enhancements", async (req, res) => {
   try {
-    const customNodesDir = path.join(process.cwd(), "custom-nodes");
     const enhancements: Array<{ nodeType: string; enhancementUrl: string }> = [];
 
-    // Check if custom-nodes directory exists
-    try {
-      await fs.access(customNodesDir);
-    } catch {
-      return res.json({ enhancements: [] });
-    }
-
-    // Scan all custom node packages
-    const packages = await fs.readdir(customNodesDir);
-
-    for (const packageName of packages) {
-      const packagePath = path.join(customNodesDir, packageName);
+    for (const packagePath of await packageDirectories(officialRoot)) {
+      const packageName = path.basename(packagePath);
       const nodesPath = path.join(packagePath, "nodes");
 
       try {
@@ -55,7 +45,7 @@ router.get("/enhancements", async (req, res) => {
             file: enhancementFile,
           });
         }
-      } catch (error) {
+      } catch {
         // Skip packages without nodes directory
         continue;
       }
@@ -80,16 +70,14 @@ router.get("/enhancements/:package/:file", async (req, res) => {
 
     // Security: Validate filename to prevent directory traversal
     if (
-      !file.endsWith(".enhancement.js") ||
-      file.includes("..") ||
-      packageName.includes("..")
+      !/^[a-zA-Z0-9_-]+\.enhancement\.js$/.test(file) ||
+      !(await packageDirectories(officialRoot)).some(dir => path.basename(dir) === packageName)
     ) {
       return res.status(400).json({ error: "Invalid file name" });
     }
 
     const filePath = path.join(
-      process.cwd(),
-      "custom-nodes",
+      officialRoot,
       packageName,
       "nodes",
       file

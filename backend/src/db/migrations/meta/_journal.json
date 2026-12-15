@@ -19,15 +19,22 @@
     {
       "idx": 2,
       "version": "5",
-      "when": 1735600000000,
+      "when": 1766759615639,
       "tag": "0002_scheduled_waits",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "5",
-      "when": 1735700000000,
+      "when": 1766759615640,
       "tag": "0003_remove_identifier_column",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1766759615641,
+      "tag": "0004_workspace_nodes",
       "breakpoints": true
     }
   ]

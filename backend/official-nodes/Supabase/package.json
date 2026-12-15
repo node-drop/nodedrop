@@ -1,0 +1,39 @@
+{
+  "name": "supabase",
+  "version": "1.0.0",
+  "description": "Supabase Node for workflow automation - Database operations, RPC functions, and more",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "nodeDrop",
+    "nd-node",
+    "workflow",
+    "automation",
+    "supabase",
+    "database",
+    "postgres",
+    "backend",
+    "api"
+  ],
+  "scripts": {},
+  "dependencies": {
+    "node-fetch": "^2.6.7"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/supabase.node.js",
+      "nodes/supabaseVectorStore.node.js"
+    ],
+    "credentials": [
+      "credentials/supabase.credentials.js",
+      "credentials/supabaseApi.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

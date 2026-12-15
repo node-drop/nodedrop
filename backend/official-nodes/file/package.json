@@ -1,0 +1,33 @@
+{
+  "name": "file",
+  "version": "1.0.0",
+  "description": "File Node for workflow automation - Read, write, and manage files",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "nodeDrop",
+    "nd-node",
+    "workflow",
+    "automation",
+    "file",
+    "filesystem",
+    "read",
+    "write",
+    "storage"
+  ],
+  "scripts": {},
+  "dependencies": {},
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/file.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

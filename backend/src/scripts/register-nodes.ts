@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * Script to automatically register all discovered nodes
- * Run this to register all nodes in the nodes directory without manual configuration
+ * Register core nodes and report the available official catalog
  */
 
 import { NodeService } from "../services";
@@ -50,29 +49,11 @@ async function registerAllDiscoveredNodes() {
       }
     }
 
-    // Register custom nodes as NON-CORE
-    logger.info("\n📦 Registering custom nodes (non-core)...\n");
-    for (const node of customNodes) {
-      try {
-        const result = await nodeService.registerNode(node, false); // isCore = false
-
-        if (result.success) {
-          logger.info(`✅ Custom: ${node.displayName} (${node.name})`);
-          registered++;
-        } else {
-          logger.error(`❌ Failed: ${node.displayName} (${node.name})`);
-          result.errors?.forEach((error) => logger.error(`   ${error}`));
-          failed++;
-        }
-      } catch (error) {
-        logger.error(`❌ Error registering ${node.displayName}`, { error });
-        failed++;
-      }
-    }
+    // The marketplace manages installation per workspace. Only core nodes are global.
 
     logger.info(`\n📊 Summary:`);
     logger.info(`   Core nodes: ${builtInNodes.length}`);
-    logger.info(`   Custom nodes: ${customNodes.length}`);
+    logger.info(`   Available in catalog: ${customNodes.length}`);
     logger.info(`   Registered: ${registered}`);
     logger.info(`   Failed: ${failed}`);
     logger.info(`   Total: ${builtInNodes.length + customNodes.length}`);
@@ -110,11 +91,12 @@ registerAllDiscoveredNodes()
       
       if (response.ok) {
         const result = await response.json();
+        if (!result || typeof result !== "object" || !("message" in result)) throw new Error("Missing registry reload result");
         logger.info(`✅ Server registry reloaded: ${result.message}`);
       } else {
         logger.warn(`⚠️  Could not reload server registry (server may not be running): ${response.status} ${response.statusText}`);
       }
-    } catch (reloadError) {
+    } catch {
       logger.warn("⚠️  Could not reload server registry (server may not be running)");
     }
     

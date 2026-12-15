@@ -1,46 +1,40 @@
-import { Request, Response, Router } from "express";
-import { promises as fs } from "fs";
-import multer from "multer";
-import path from "path";
+import { Response, Router } from "express";
 import { db } from "../db/client";
 import { nodeTypes } from "../db/schema/nodes";
-import { CustomNodeUploadHandler } from "../services/CustomNodeUploadHandler";
+import { PackageError, uninstallPackage } from "../services/nodes/PackageInstallations";
 import { logger } from "../utils/logger";
-import { desc, asc, eq, and } from "drizzle-orm";
+import { requireAuth } from "../middleware/auth";
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from "../middleware/workspace";
+import { desc, asc, eq, and, or, isNull } from "drizzle-orm";
 
 const router = Router();
 
-// Configure multer for file uploads
-const upload = multer({
-  dest: path.join(process.cwd(), "temp/uploads"),
-  limits: {
-    fileSize: 50 * 1024 * 1024, // 50MB limit
-  },
-  fileFilter: (req, file, cb) => {
-    if (
-      file.mimetype === "application/zip" ||
-      file.originalname.endsWith(".zip")
-    ) {
-      cb(null, true);
-    } else {
-      cb(new Error("Only ZIP files are allowed"));
-    }
-  },
+router.use(requireAuth, requireWorkspace);
+router.use((req, res, next) => {
+  const write = !["GET", "HEAD"].includes(req.method);
+  if (process.env.NODE_ENV === "production" && (req.path.startsWith("/debug") ||
+      (write && req.method !== "PATCH" && req.method !== "DELETE" && !/^\/templates(?:\/|$)/.test(req.path)))) {
+    res.sendStatus(404);
+    return;
+  }
+  if (write) return requireWorkspaceRole(["OWNER", "ADMIN"])(req, res, next);
+  next();
 });
 
-// Apply authentication middleware to all routes
-// router.use(requireAuth); // Temporarily disabled for testing
+const own = (req: WorkspaceRequest) => eq(nodeTypes.workspaceId, req.workspace!.workspaceId);
+const visible = (req: WorkspaceRequest) => or(isNull(nodeTypes.workspaceId), own(req));
 
 /**
  * GET /api/node-types
  * Get all node types from the database
  */
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { group } = req.query;
 
     // Fetch node types using Drizzle
     const nodeTypesList = await db.query.nodeTypes.findMany({
+      where: visible(req),
       orderBy: [desc(nodeTypes.active), asc(nodeTypes.displayName)],
     });
 
@@ -71,12 +65,12 @@ router.get("/", async (req: Request, res: Response) => {
  * GET /api/node-types/:type
  * Get a specific node type by type identifier
  */
-router.get("/:type", async (req: Request, res: Response) => {
+router.get("/:type", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { type } = req.params;
 
     const nodeType = await db.query.nodeTypes.findFirst({
-      where: eq(nodeTypes.name, type),
+      where: and(eq(nodeTypes.name, type), visible(req)),
     });
 
     if (!nodeType) {
@@ -100,85 +94,17 @@ router.get("/:type", async (req: Request, res: Response) => {
 });
 
 /**
- * POST /api/node-types/upload
- * Upload a ZIP file containing custom nodes
- */
-router.post(
-  "/upload",
-  upload.single("nodes"),
-  async (req: Request, res: Response) => {
-    try {
-      if (!req.file) {
-        return res.status(400).json({
-          success: false,
-          error: "No file uploaded",
-        });
-      }
-
-      logger.info("Processing node upload", {
-        filename: req.file.originalname,
-        size: req.file.size,
-        path: req.file.path
-      });
-
-      const uploadHandler = new CustomNodeUploadHandler();
-      const result = await uploadHandler.processUpload(
-        req.file.path,
-        req.file.originalname
-      );
-
-      if (result.success) {
-        logger.info("Upload successful", {
-          filename: req.file.originalname,
-          nodesCount: result.nodes?.length || 0
-        });
-        
-        res.json({
-          success: true,
-          message: result.message,
-          data: {
-            nodes: result.nodes,
-            extractedPath: result.extractedPath,
-          },
-        });
-      } else {
-        logger.error("Upload processing failed", {
-          filename: req.file.originalname,
-          errors: result.errors,
-          message: result.message
-        });
-        
-        res.status(400).json({
-          success: false,
-          error: result.message || "Upload processing failed",
-          errors: result.errors,
-        });
-      }
-    } catch (error) {
-      logger.error("Failed to process upload", { 
-        error: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
-        filename: req.file?.originalname
-      });
-      
-      const errorMessage = error instanceof Error ? error.message : "Failed to process upload";
-      res.status(500).json({
-        success: false,
-        error: errorMessage,
-        details: error instanceof Error ? error.stack : undefined
-      });
-    }
-  }
-);
-
-/**
  * PATCH /api/node-types/:type
  * Update a node type's properties (e.g., active status)
  */
-router.patch("/:type", async (req: Request, res: Response) => {
+router.patch("/:type", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { type } = req.params;
-    const updateData = req.body;
+    if (typeof req.body?.active !== 'boolean') {
+      res.status(400).json({ success: false, error: 'Expected active status' })
+      return
+    }
+    const updateData = { active: req.body.active };
 
     // Log the update request for debugging
     logger.info("Updating node type", { type, updateData });
@@ -189,7 +115,7 @@ router.patch("/:type", async (req: Request, res: Response) => {
         ...updateData,
         updatedAt: new Date(),
       })
-      .where(eq(nodeTypes.name, type))
+      .where(and(own(req), eq(nodeTypes.name, type)))
       .returning();
 
     const nodeType = result[0];
@@ -230,301 +156,19 @@ router.patch("/:type", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * DELETE /api/node-types/packages/:packageName
- * Uninstall a complete node package (database + files)
- */
-router.delete("/packages/:packageName", async (req: Request, res: Response) => {
+router.delete("/packages/:packageName", async (req: WorkspaceRequest, res: Response) => {
   try {
-    const { packageName } = req.params;
-
-    // Check if this is a core node that cannot be deleted
-    const coreNodeCheck = await db.query.nodeTypes.findFirst({
-      where: and(eq(nodeTypes.name, packageName), eq(nodeTypes.isCore, true)),
-    });
-
-    if (coreNodeCheck) {
-      logger.warn("Attempted to delete core node", { packageName });
-      return res.status(403).json({
-        success: false,
-        error: `Cannot delete core system node: ${packageName}. Core nodes are essential to the system and cannot be uninstalled.`,
-      });
-    }
-
-    logger.info("Starting node package uninstall", { packageName });
-
-    // Step 1: Check if package directory exists (but allow deletion even if it doesn't)
-    const customNodesPath = path.join(process.cwd(), "custom-nodes", packageName);
-
-    let packageExists = false;
-    try {
-      await fs.access(customNodesPath);
-      packageExists = true;
-      logger.info("Package directory found", { packageName, path: customNodesPath });
-    } catch (error) {
-      packageExists = false;
-      logger.info("Package directory not found, but will check database for orphaned entries", { packageName, path: customNodesPath });
-    }
-
-    // Step 2: Find node types using multiple strategies
-    const allNodeTypes = await db.query.nodeTypes.findMany();
-    const packageNodeTypes = [];
-    const errors = [];
-
-    // Strategy 1: Use heuristic matching (most reliable for our case)
-    logger.info("Using heuristic matching to find package nodes", { packageName });
-
-    for (const nodeType of allNodeTypes) {
-      const typeMatch = nodeType.name.toLowerCase() === packageName.toLowerCase();
-      const nameMatch = nodeType.name.toLowerCase().includes(packageName.toLowerCase());
-      const displayNameMatch = nodeType.displayName.toLowerCase().includes(packageName.toLowerCase());
-
-      if (typeMatch || nameMatch || displayNameMatch) {
-        packageNodeTypes.push(nodeType);
-        logger.info("Found matching node type", {
-          type: nodeType.name,
-          displayName: nodeType.displayName,
-          matchReason: typeMatch ? 'type' : nameMatch ? 'name' : 'displayName'
-        });
-      }
-    }
-
-    // Strategy 2: Parse package.json to get node information (only if package directory exists)
-    if (packageExists) {
-      try {
-        const packageJsonPath = path.join(customNodesPath, 'package.json');
-        const packageJsonExists = await fs.access(packageJsonPath).then(() => true).catch(() => false);
-
-        if (packageJsonExists) {
-        const packageJsonContent = await fs.readFile(packageJsonPath, 'utf-8');
-        const packageInfo = JSON.parse(packageJsonContent);
-
-        logger.info("Found package.json", {
-          name: packageInfo.name,
-          version: packageInfo.version,
-          description: packageInfo.description
-        });
-
-        // Look for nodes mentioned in package.json
-        if (packageInfo.nodeDrop && packageInfo.nodeDrop.nodes) {
-          for (const nodePath of packageInfo.nodeDrop.nodes) {
-            // Extract potential node type from path
-            const nodeFileName = path.basename(nodePath, path.extname(nodePath));
-            const potentialType = nodeFileName.replace('.node', '');
-
-            const matchingNode = allNodeTypes.find(nt => nt.name === potentialType);
-            if (matchingNode && !packageNodeTypes.find(pnt => pnt.name === matchingNode.name)) {
-              packageNodeTypes.push(matchingNode);
-              logger.info("Found node type from package.json", { type: matchingNode.name });
-            }
-          }
-        }
-        }
-      } catch (error) {
-        logger.warn("Failed to parse package.json", { packageName, error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-
-    // Strategy 3: Scan for .node.js files and extract type from filename (only if package directory exists)
-    if (packageExists) {
-      try {
-      const scanForNodeFiles = async (dirPath: string): Promise<string[]> => {
-        const nodeFiles: string[] = [];
-        try {
-          const entries = await fs.readdir(dirPath, { withFileTypes: true });
-
-          for (const entry of entries) {
-            const fullPath = path.join(dirPath, entry.name);
-            if (entry.isDirectory() && !['node_modules', '.git', 'dist', 'coverage'].includes(entry.name)) {
-              nodeFiles.push(...await scanForNodeFiles(fullPath));
-            } else if (entry.isFile() && (entry.name.endsWith('.node.js') || entry.name.endsWith('.node.ts'))) {
-              nodeFiles.push(fullPath);
-            }
-          }
-        } catch (error) {
-          logger.warn("Failed to scan directory", { dirPath, error: error instanceof Error ? error.message : String(error) });
-        }
-        return nodeFiles;
-      };
-
-      const nodeFiles = await scanForNodeFiles(customNodesPath);
-      logger.info("Found node files", { count: nodeFiles.length, files: nodeFiles.map(f => path.basename(f)) });
-
-      for (const nodeFile of nodeFiles) {
-        // Extract potential node type from filename
-        const fileName = path.basename(nodeFile);
-        const potentialType = fileName.replace(/\.(node\.)?(js|ts)$/, '');
-
-        const matchingNode = allNodeTypes.find(nt => nt.name === potentialType);
-        if (matchingNode && !packageNodeTypes.find(pnt => pnt.name === matchingNode.name)) {
-          packageNodeTypes.push(matchingNode);
-          logger.info("Found node type from file scan", { type: matchingNode.name, file: fileName });
-        }
-      }
-      } catch (error) {
-        logger.warn("Failed to scan for node files", { packageName, error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-
-    logger.info("Node identification complete", {
-      packageName,
-      foundNodes: packageNodeTypes.length,
-      nodeTypes: packageNodeTypes.map(nt => nt.name)
-    });
-
-    // Check if we found any nodes to delete
-    if (packageNodeTypes.length === 0 && !packageExists) {
-      return res.status(404).json({
-        success: false,
-        error: `No nodes found for package: ${packageName}. Package directory and database entries not found.`,
-      });
-    }
-
-    // If no nodes found but package directory exists, it might be an empty package
-    if (packageNodeTypes.length === 0 && packageExists) {
-      logger.info("No node types found in database, but package directory exists. Will remove directory only.", { packageName });
-    }
-
-    // Step 3: Unload from memory using NodeService (BEFORE database deletion)
-    try {
-      // Import NodeService to unload nodes from memory
-      const { NodeService } = await import("../services/nodes/NodeService");
-      const nodeService = new NodeService();
-
-      for (const nodeType of packageNodeTypes) {
-        try {
-          await nodeService.unloadNodeFromMemory(nodeType.name);
-          logger.info("Unloaded node from memory", { type: nodeType.name });
-        } catch (error) {
-          logger.warn("Failed to unload node from memory", { type: nodeType.name, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-    } catch (error) {
-      logger.warn("Failed to unload nodes from memory", { packageName, error: error instanceof Error ? error.message : String(error) });
-    }
-
-    // Step 4: Remove node types from database (AFTER memory unregistration)
-    const deletedNodeTypes = [];
-    for (const nodeType of packageNodeTypes) {
-      try {
-        // Double-check that this is not a core node
-        if (nodeType.isCore) {
-          const errorMsg = `Skipped deletion of core node: ${nodeType.name}`;
-          logger.warn(errorMsg);
-          errors.push(errorMsg);
-          continue;
-        }
-
-        await db.delete(nodeTypes).where(eq(nodeTypes.name, nodeType.name));
-        deletedNodeTypes.push(nodeType.name);
-        logger.info("Deleted node type from database", { type: nodeType.name });
-      } catch (error) {
-        const errorMsg = `Failed to delete node type ${nodeType.name}: ${error instanceof Error ? error.message : String(error)}`;
-        logger.warn(errorMsg);
-        errors.push(errorMsg);
-      }
-    }
-
-    // Step 5: Remove package directory and all files (only if directory exists)
-    let filesRemoved = false;
-    let removalError = null;
-
-    if (packageExists) {
-      try {
-        logger.info("🗑️ Starting package directory removal process", {
-          packageName,
-          path: customNodesPath
-        });
-
-        // Check current permissions and ownership
-        try {
-          const stats = await fs.stat(customNodesPath);
-          const permissions = (stats.mode & parseInt('777', 8)).toString(8);
-          logger.info("📊 Directory permissions before removal", {
-            path: customNodesPath,
-            permissions: permissions,
-            uid: stats.uid,
-            gid: stats.gid,
-            processUid: process.getuid ? process.getuid() : 'unknown',
-            processGid: process.getgid ? process.getgid() : 'unknown',
-            isDirectory: stats.isDirectory(),
-            size: stats.size,
-            lastModified: stats.mtime
-          });
-        } catch (statError) {
-          logger.info("⚠️ Could not check directory permissions", {
-            path: customNodesPath,
-            error: statError instanceof Error ? statError.message : String(statError)
-          });
-        }
-
-        // Try removal with force
-        logger.info("🔧 Attempting package directory removal");
-        await fs.rm(customNodesPath, { recursive: true, force: true });
-        filesRemoved = true;
-        logger.info("✅ Package directory removed successfully");
-
-      } catch (error) {
-        removalError = error;
-        logger.error("❌ Failed to remove package directory", {
-          error: error instanceof Error ? error.message : String(error),
-          errorCode: error instanceof Error && 'code' in error ? error.code : 'unknown'
-        });
-      }
-    } else {
-      // Package directory doesn't exist, so no files to remove
-      filesRemoved = true; // Consider it "removed" since it doesn't exist
-      logger.info("Package directory doesn't exist, skipping file removal", { packageName, path: customNodesPath });
-    }
-
-    // Step 6: Return success response
-    logger.debug("🎉 Package uninstall completed successfully", {
-      packageName,
-      filesRemoved,
-      nodeTypesFound: packageNodeTypes.length,
-      nodeTypesDeleted: deletedNodeTypes.length,
-      deletedTypes: deletedNodeTypes,
-      hasErrors: errors.length > 0,
-      errorCount: errors.length
-    });
-
-    const response = {
-      success: true,
-      message: `Package ${packageName} uninstalled successfully`,
-      details: {
-        packageName,
-        deletedNodeTypes,
-        removedPath: customNodesPath,
-        filesRemoved,
-        nodeTypesFound: packageNodeTypes.length,
-        nodeTypesDeleted: deletedNodeTypes.length,
-        errors: errors.length > 0 ? errors : undefined
-      },
-    };
-
-    logger.info("Package uninstall completed", response.details);
-    res.json(response);
-
+    res.json(await uninstallPackage(req.workspace!.workspaceId, req.params.packageName))
   } catch (error) {
-    const errorMsg = `Failed to uninstall node package: ${error instanceof Error ? error.message : String(error)}`;
-    logger.error(errorMsg, {
-      error,
-      packageName: req.params.packageName,
-      stack: error instanceof Error ? error.stack : undefined
-    });
-
-    res.status(500).json({
-      success: false,
-      error: errorMsg,
-    });
+    res.status(error instanceof PackageError ? 400 : 500).json({ success: false, error: 'Could not remove workspace package' })
   }
-});
+})
 
 /**
  * POST /api/node-types/refresh-custom
  * Refresh and register custom nodes from the custom-nodes directory
  */
-router.post("/refresh-custom", async (req: Request, res: Response) => {
+router.post("/refresh-custom", async (req: WorkspaceRequest, res: Response) => {
   try {
     // Get the global NodeService instance
     const nodeService = global.nodeService;
@@ -558,7 +202,7 @@ router.post("/refresh-custom", async (req: Request, res: Response) => {
  * Reload all nodes (built-in and custom) from filesystem into the in-memory registry
  * This is useful after running registration scripts to sync the registry with the database
  */
-router.post("/reload", async (req: Request, res: Response) => {
+router.post("/reload", async (req: WorkspaceRequest, res: Response) => {
   try {
     // Get the global NodeService instance
     const nodeService = global.nodeService;
@@ -592,7 +236,7 @@ router.post("/reload", async (req: Request, res: Response) => {
  * GET /api/node-types/debug/registry
  * Debug endpoint to see what's in the in-memory node registry
  */
-router.get("/debug/registry", async (req: Request, res: Response) => {
+router.get("/debug/registry", async (req: WorkspaceRequest, res: Response) => {
   try {
     // Get the global NodeService instance
     const nodeService = global.nodeService;
@@ -635,9 +279,10 @@ router.get("/debug/registry", async (req: Request, res: Response) => {
  * GET /api/node-types/groups/list
  * Get all unique groups from node types
  */
-router.get("/groups/list", async (req: Request, res: Response) => {
+router.get("/groups/list", async (req: WorkspaceRequest, res: Response) => {
   try {
     const nodeTypesList = await db.query.nodeTypes.findMany({
+      where: visible(req),
       columns: { group: true },
     });
 
@@ -663,12 +308,12 @@ router.get("/groups/list", async (req: Request, res: Response) => {
  * Create a new custom node type from selected workflow nodes
  * Note: "templates" endpoint name kept for backward compatibility
  */
-router.post("/templates", async (req: Request, res: Response) => {
+router.post("/templates", async (req: WorkspaceRequest, res: Response) => {
   try {
     const {
       type,
       displayName,
-      name,
+      name: _name,
       description,
       icon,
       color,
@@ -692,7 +337,7 @@ router.post("/templates", async (req: Request, res: Response) => {
 
     // Check if custom node with this type already exists
     const existing = await db.query.nodeTypes.findFirst({
-      where: eq(nodeTypes.name, type),
+      where: and(eq(nodeTypes.name, type), own(req)),
     });
 
     if (existing) {
@@ -707,6 +352,7 @@ router.post("/templates", async (req: Request, res: Response) => {
       .insert(nodeTypes)
       .values({
         name: type,
+        workspaceId: req.workspace!.workspaceId,
         displayName,
         description: description || "",
         icon: icon || "📦",
@@ -751,10 +397,10 @@ router.post("/templates", async (req: Request, res: Response) => {
  * Get all custom node types (templates)
  * Note: "templates" endpoint name kept for backward compatibility
  */
-router.get("/templates", async (req: Request, res: Response) => {
+router.get("/templates", async (req: WorkspaceRequest, res: Response) => {
   try {
     const customNodes = await db.query.nodeTypes.findMany({
-      where: eq(nodeTypes.isTemplate, true),
+      where: and(own(req), eq(nodeTypes.isTemplate, true)),
       orderBy: asc(nodeTypes.displayName),
     });
 
@@ -776,12 +422,12 @@ router.get("/templates", async (req: Request, res: Response) => {
  * GET /api/node-types/templates/:type
  * Get a specific template by type
  */
-router.get("/templates/:type", async (req: Request, res: Response) => {
+router.get("/templates/:type", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { type } = req.params;
 
     const template = await db.query.nodeTypes.findFirst({
-      where: and(eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)),
+      where: and(own(req), eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)),
     });
 
     if (!template) {
@@ -808,7 +454,7 @@ router.get("/templates/:type", async (req: Request, res: Response) => {
  * PATCH /api/node-types/templates/:type
  * Update a template
  */
-router.patch("/templates/:type", async (req: Request, res: Response) => {
+router.patch("/templates/:type", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { type } = req.params;
     const updateData = req.body;
@@ -819,7 +465,7 @@ router.patch("/templates/:type", async (req: Request, res: Response) => {
         ...updateData,
         updatedAt: new Date(),
       })
-      .where(and(eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)))
+      .where(and(own(req), eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)))
       .returning();
 
     if (result.length === 0) {
@@ -854,13 +500,13 @@ router.patch("/templates/:type", async (req: Request, res: Response) => {
  * DELETE /api/node-types/templates/:type
  * Delete a template
  */
-router.delete("/templates/:type", async (req: Request, res: Response) => {
+router.delete("/templates/:type", async (req: WorkspaceRequest, res: Response) => {
   try {
     const { type } = req.params;
 
     // Check if this is a core node that cannot be deleted
     const coreNodeCheck = await db.query.nodeTypes.findFirst({
-      where: and(eq(nodeTypes.name, type), eq(nodeTypes.isCore, true)),
+      where: and(own(req), eq(nodeTypes.name, type), eq(nodeTypes.isCore, true)),
     });
 
     if (coreNodeCheck) {
@@ -873,7 +519,7 @@ router.delete("/templates/:type", async (req: Request, res: Response) => {
 
     const result = await db
       .delete(nodeTypes)
-      .where(and(eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)))
+      .where(and(own(req), eq(nodeTypes.name, type), eq(nodeTypes.isTemplate, true)))
       .returning();
 
     if (result.length === 0) {

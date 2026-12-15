@@ -1,79 +1,42 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { CustomNodeList } from '../../../components/customNode/CustomNodeList';
-import { useCustomNodeStore } from '../../../stores/customNode';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { CustomNodeList } from '@/components/customNode/CustomNodeList'
 
-// Mock the store
-vi.mock('../../../stores/customNode');
-
-const mockUseCustomNodeStore = useCustomNodeStore as any;
+const api = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn() }))
+vi.mock('@/services/api', () => ({ apiClient: api }))
+const pkg = { id: 'example', name: 'Example', installedVersion: '1.2.3', nodeTypes: ['first', 'second'] }
 
 describe('CustomNodeList', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
+  beforeEach(() => { vi.resetAllMocks() })
+  afterEach(() => { vi.restoreAllMocks() })
 
-  it('renders empty state when no packages are loaded', () => {
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: [],
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn()
-    });
+  it('distinguishes an empty workspace from loading', async () => {
+    api.get.mockResolvedValue({ data: [] })
+    render(<CustomNodeList />)
+    expect(screen.getByRole('status')).toHaveTextContent('Loading packages')
+    expect(await screen.findByText('No custom nodes installed')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/custom-nodes/packages')
+  })
 
-    render(<CustomNodeList />);
+  it('lists every node and version and protects server-managed packages', async () => {
+    api.get.mockResolvedValue({ data: [{ ...pkg, managed: true }] })
+    render(<CustomNodeList />)
+    expect(await screen.findByText('Example')).toBeInTheDocument()
+    expect(screen.getByText('v1.2.3')).toBeInTheDocument()
+    expect(screen.getByText('first, second')).toBeInTheDocument()
+    expect(screen.queryByText('Uninstall')).not.toBeInTheDocument()
+  })
 
-    expect(screen.getByText('No custom nodes installed')).toBeInTheDocument();
-    expect(screen.getByText('Get started by creating a new node or installing one from the marketplace.')).toBeInTheDocument();
-  });
-
-  it('renders package list when packages are loaded', () => {
-    const mockPackages = [
-      {
-        name: 'test-package',
-        version: '1.0.0',
-        description: 'A test package',
-        main: 'index.js',
-        nodes: ['nodes/TestNode.js'],
-        author: 'Test Author'
-      }
-    ];
-
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: mockPackages,
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn()
-    });
-
-    render(<CustomNodeList />);
-
-    expect(screen.getByText('test-package')).toBeInTheDocument();
-    expect(screen.getByText('A test package')).toBeInTheDocument();
-    expect(screen.getByText('v1.0.0')).toBeInTheDocument();
-    expect(screen.getByText('Test Author')).toBeInTheDocument();
-    expect(screen.getByText('1 node')).toBeInTheDocument();
-  });
-
-  it('renders reload and unload buttons', () => {
-    const mockPackages = [
-      {
-        name: 'test-package',
-        version: '1.0.0',
-        description: 'A test package',
-        main: 'index.js',
-        nodes: ['nodes/TestNode.js'],
-        author: 'Test Author'
-      }
-    ];
-
-    mockUseCustomNodeStore.mockReturnValue({
-      packages: mockPackages,
-      unloadPackage: vi.fn(),
-      reloadPackage: vi.fn()
-    });
-
-    render(<CustomNodeList />);
-
-    expect(screen.getByText('Reload')).toBeInTheDocument();
-    expect(screen.getByText('Unload')).toBeInTheDocument();
-  });
-});
+  it('confirms package uninstall and refreshes the installed list', async () => {
+    api.get.mockResolvedValueOnce({ data: [pkg] }).mockResolvedValue({ data: [] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    render(<CustomNodeList />)
+    const button = await screen.findByRole('button', { name: 'Uninstall' })
+    fireEvent.click(button)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('first, second'))
+    expect(api.delete).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/custom-nodes/packages/first'))
+    expect(await screen.findByText('No custom nodes installed')).toBeInTheDocument()
+  })
+})

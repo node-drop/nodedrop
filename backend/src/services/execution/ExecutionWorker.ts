@@ -743,7 +743,7 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { timeout: 30000, nodeId },
+        { timeout: 30000, nodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         node.settings,
         nodeOutputs,
@@ -1175,12 +1175,13 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { timeout: 30000, nodeId: triggerNodeId },
+        { timeout: 30000, nodeId: triggerNodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         targetNode.settings,
         new Map(),
         nodeIdToNameMap
       );
+      if (await this.stateStore.getStatus(executionId) === "cancelled") return;
 
       const duration = Date.now() - startTime;
 

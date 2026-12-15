@@ -18,7 +18,7 @@ let executionPauseManager: any = null;
 function getExecutionPauseManager() {
   if (!executionPauseManager) {
     try {
-      executionPauseManager = require('../../custom-nodes/ai-agent/utils/executionPauseManager');
+      executionPauseManager = require('../../official-nodes/ai-agent/utils/executionPauseManager');
     } catch (error) {
       console.error('[Execution Resume] Failed to load executionPauseManager:', error);
       throw new Error('Execution pause manager not available');
