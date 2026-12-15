@@ -53,12 +53,23 @@ async function account() {
   let cookie = "", ws = "", requestId;
   const email = randomUUID() + "@example.com", password = secret();
   async function call(path, body, expected = [200, 201, 202], workspace = ws, method = body ? "POST" : "GET") {
-    const response = await fetch(base + "/api/" + path, {
+    const send = () => fetch(base + "/api/" + path, {
       method, signal: AbortSignal.timeout(15000),
       headers: { origin, cookie, "content-type": "application/json",
         ...(workspace ? { "x-workspace-id": workspace } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
+    let response = await send();
+    // Several synthetic accounts share the same loopback IP. On fast runners
+    // the recovery drill can hit Better Auth's three sign-ins per ten seconds.
+    if (path === "auth/sign-in/email" && response.status === 429 && !expected.includes(429)) {
+      const seconds = Number(response.headers.get("x-retry-after"));
+      assert.ok(Number.isInteger(seconds) && seconds >= 1 && seconds <= 10,
+        "Expected a bounded Better Auth cooldown");
+      await response.body?.cancel();
+      await delay(seconds * 1000 + 100);
+      response = await send();
+    }
     requestId = response.headers.get("x-request-id");
     assert.ok(expected.includes(response.status), path + " returned " + response.status);
     if (!response.ok) return;
