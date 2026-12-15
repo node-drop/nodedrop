@@ -157,7 +157,7 @@ export const FormGenerator = forwardRef<FormGeneratorRef, FormGeneratorProps>(({
   }, [visibleFields, values, externalErrors, validateOnMount, validateOnChange, hasValidated])
 
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delay={200}>
       <div className={cn('space-y-4', className)}>
         {visibleFields.map((field) => (
           <FieldWrapper key={field.name} field={field} values={values} allFields={fields}>
@@ -278,11 +278,9 @@ function FormFieldLabel({ field, showRequiredIndicator, requiredIndicator }: For
     
       {field.tooltip && (
         <Tooltip>
-          <TooltipTrigger asChild>
-            <button type="button" className="inline-flex items-center justify-center">
+          <TooltipTrigger render={<button type="button" className="inline-flex items-center justify-center">
               <HelpCircle className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground cursor-help transition-colors" />
-            </button>
-          </TooltipTrigger>
+            </button>} />
           <TooltipContent side="top" className="max-w-xs">
             <p>{field.tooltip}</p>
           </TooltipContent>

@@ -320,7 +320,7 @@ export class ExecutionWorker {
         } catch {
           logger.warn("Node preview failed", { executionId });
         }
-        await redis.set(key, JSON.stringify(response), "EX", 45);
+        await redis.set(key, JSON.stringify(response), { EX: 45 });
         return { success: response.success };
       }
       if (job.data.resumeWaitId) {

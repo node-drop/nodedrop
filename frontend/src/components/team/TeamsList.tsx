@@ -93,8 +93,7 @@ export function TeamsList({ onTeamSelect, onCreateTeam, onTeamSettings }: TeamsL
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             </Button>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
+              <TooltipTrigger render={<span>
                   <Button
                     variant="outline"
                     size="sm"
@@ -104,8 +103,7 @@ export function TeamsList({ onTeamSelect, onCreateTeam, onTeamSettings }: TeamsL
                     {isFreePlan ? <Lock className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                     <span className="text-xs">New</span>
                   </Button>
-                </span>
-              </TooltipTrigger>
+                </span>} />
               {isFreePlan && (
                 <TooltipContent>
                   <p>Teams require Pro plan</p>
@@ -300,13 +298,11 @@ function TeamCard({ team, onSelect, onSettings, getRoleIcon, getRoleLabel }: Tea
               <div className="flex -space-x-2">
                 {team.members.slice(0, 5).map((member) => (
                   <Tooltip key={member.id}>
-                    <TooltipTrigger asChild>
-                      <Avatar className="h-6 w-6 border-2 border-background ring-1 ring-border">
+                    <TooltipTrigger render={<Avatar className="h-6 w-6 border-2 border-background ring-1 ring-border">
                         <AvatarFallback className="text-[10px] font-medium bg-primary/10 text-primary">
                           {(member.user.name || member.user.email).substring(0, 2).toUpperCase()}
                         </AvatarFallback>
-                      </Avatar>
-                    </TooltipTrigger>
+                      </Avatar>} />
                     <TooltipContent side="bottom">
                       <p className="text-xs">{member.user.name || member.user.email}</p>
                     </TooltipContent>
@@ -331,16 +327,14 @@ function TeamCard({ team, onSelect, onSettings, getRoleIcon, getRoleLabel }: Tea
       {/* Actions - Dropdown menu */}
       <div className="shrink-0 self-start opacity-0 group-hover:opacity-100 transition-opacity">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
+          <DropdownMenuTrigger render={<Button
               size="sm"
               variant="ghost"
               className="h-7 w-7 p-0"
               onClick={(e) => e.stopPropagation()}
             >
               <MoreVertical className="h-3.5 w-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem
               onClick={(e) => {

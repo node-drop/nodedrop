@@ -264,7 +264,7 @@ interface NodeSelectorPopoverProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSelectNode: (nodeType: NodeType, position: { x: number; y: number }) => void
-  trigger: React.ReactNode
+  trigger: React.ReactElement
   /** Position to place the new node (viewport center) */
   getPosition: () => { x: number; y: number }
 }
@@ -294,7 +294,7 @@ export function NodeSelectorPopover({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverTrigger render={trigger} />
       <PopoverContent 
         className="w-[360px] p-0" 
         align="center" 

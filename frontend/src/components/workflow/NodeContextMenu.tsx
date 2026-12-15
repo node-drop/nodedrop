@@ -31,9 +31,7 @@ export function NodeContextMenu({
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div>{children}</div>
-      </ContextMenuTrigger>
+      <ContextMenuTrigger render={<div>{children}</div>} />
       <ContextMenuContent className="w-48">
         {/* Properties option */}
         <ContextMenuItem

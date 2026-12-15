@@ -331,8 +331,8 @@ export function EditableEdgeComponent({
               width={rectWidth}
               height={rectHeight}
               rx={5}
-              fill="hsl(var(--background))"
-              stroke="hsl(var(--border))"
+              fill="var(--background)"
+              stroke="var(--border)"
               strokeWidth={0.5}
               opacity={0.95}
             />
@@ -344,7 +344,7 @@ export function EditableEdgeComponent({
               style={{
                 fontSize: '6px',
                 fontWeight: 500,
-                fill: 'hsl(var(--foreground))',
+                fill: 'var(--foreground)',
                 pointerEvents: 'none',
                 userSelect: 'none',
               }}

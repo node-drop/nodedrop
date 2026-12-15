@@ -182,7 +182,7 @@ export function ExecuteToolbarButton({
         variant="ghost"
         size="icon"
         className={cn(
-          'toolbar-button h-6 w-6 relative',
+          'toolbar-button h-6 w-6 relative transition-colors focus-visible:ring-1 focus-visible:ring-ring',
           isExecuting && 'executing',
           showSuccess && 'success',
           !showSuccess && !isExecuting && hasError && (executionError?.isRetryable ? 'error-retryable' : 'error'),

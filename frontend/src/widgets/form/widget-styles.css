@@ -1,3 +1,5 @@
+@import "../../index.css";
+
 /* Widget base styles */
 :host {
   display: block;
@@ -12,11 +14,6 @@
 #widget-root * {
   box-sizing: border-box;
 }
-
-/* Include Tailwind base styles */
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
 
 /* Widget-specific theme variables */
 [data-theme="light"] {

@@ -33,8 +33,8 @@ export const CredentialPropertySchema = z.object({
   })).optional(),
   placeholder: z.string().optional(),
   displayOptions: z.object({
-    show: z.record(z.array(z.any())).optional(),
-    hide: z.record(z.array(z.any())).optional(),
+    show: z.record(z.string(), z.array(z.any())).optional(),
+    hide: z.record(z.string(), z.array(z.any())).optional(),
   }).optional(),
 });
 
@@ -82,7 +82,7 @@ export const CredentialSchema = z.object({
 // Credential Request Schemas
 // =============================================================================
 
-export const CredentialDataSchema = z.record(z.any());
+export const CredentialDataSchema = z.record(z.string(), z.any());
 
 export const CreateCredentialRequestSchema = z.object({
   name: z.string().min(1),
@@ -138,7 +138,7 @@ export const CredentialAuditLogSchema = z.object({
   userId: z.string(),
   userName: z.string(),
   timestamp: z.string(),
-  details: z.record(z.any()).optional(),
+  details: z.record(z.string(), z.any()).optional(),
   ipAddress: z.string().optional(),
 });
 
@@ -182,7 +182,7 @@ export const CredentialBackupSchema = z.object({
 export const BulkCredentialOperationSchema = z.object({
   operation: z.enum(["import", "export", "delete", "rotate"]),
   credentialIds: z.array(z.string()),
-  options: z.record(z.any()).optional(),
+  options: z.record(z.string(), z.any()).optional(),
 });
 
 export const CredentialImportDataSchema = z.object({

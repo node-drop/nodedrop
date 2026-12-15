@@ -123,7 +123,7 @@ export const UpdateWorkspaceRequestSchema = z.object({
   name: z.string().optional(),
   slug: z.string().optional(),
   description: z.string().optional(),
-  settings: z.record(z.any()).optional(),
+  settings: z.record(z.string(), z.any()).optional(),
 });
 
 export const InviteMemberRequestSchema = z.object({

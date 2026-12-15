@@ -1,5 +1,6 @@
 import { trace } from "../../utils/diagnostics";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
+import { getRedisClient } from "../../config/redis";
 import { assertQueueGraph, EXECUTION_QUEUE_NAME, redisConnection } from "../../config/execution";
 import { cloud } from "../../cloud/domains";
 /**
@@ -604,17 +605,17 @@ export class ExecutionQueueService {
   // Expire old heartbeats and report only the count, never host identities.
   async updateWorkerHeartbeat(id: string, running: boolean) {
     const queue = await this.ensureQueue();
-    const client = await queue.client;
+    const client = await getRedisClient();
     const key = queue.toKey("dedicated-heartbeats");
-    if (!running) return client.zrem(key, id);
+    if (!running) return client.zRem(key, id);
     const now = Date.now();
-    await client.multi().zremrangebyscore(key, "-inf", now - 30000)
-      .zadd(key, now, id).expire(key, 60).exec();
+    await client.multi().zRemRangeByScore(key, "-inf", now - 30000)
+      .zAdd(key, { score: now, value: id }).expire(key, 60).exec();
   }
 
   async dedicatedWorkerCount() {
     const queue = await this.ensureQueue();
-    return (await queue.client).zcount(queue.toKey("dedicated-heartbeats"), Date.now() - 30000, "+inf");
+    return (await getRedisClient()).zCount(queue.toKey("dedicated-heartbeats"), Date.now() - 30000, "+inf");
   }
 
   /**

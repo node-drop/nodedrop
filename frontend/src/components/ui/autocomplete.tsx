@@ -259,8 +259,7 @@ export function AutoComplete<T = any>({
       <Popover open={isOpen} onOpenChange={handleOpenChange}>
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <PopoverTrigger asChild>
-              <Button
+            <PopoverTrigger render={<Button
                 variant="outline"
                 role="combobox"
                 aria-expanded={isOpen}
@@ -307,8 +306,7 @@ export function AutoComplete<T = any>({
                     <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
                   )}
                 </div>
-              </Button>
-            </PopoverTrigger>
+              </Button>} />
           </div>
 
           {refreshable && onFetch && !disabled && (
@@ -335,7 +333,7 @@ export function AutoComplete<T = any>({
 
         <PopoverContent 
           className="p-0 w-full" 
-          style={{ width: 'var(--radix-popover-trigger-width)' }}
+          style={{ width: 'var(--anchor-width)' }}
           align="start"
         >
           <Command>

@@ -442,14 +442,11 @@ export function BaseNodeWrapper({
     if (compactMode) {
       return (
         <Tooltip>
-          <TooltipTrigger asChild>
-            <div className="flex flex-col items-center">
+          <TooltipTrigger render={<div className="flex flex-col items-center">
               <ContextMenu>
-                <ContextMenuTrigger asChild>
-                  <div className="relative">
+                <ContextMenuTrigger render={<div className="relative">
                     <CollapsedNodeContent {...collapsedNodeProps} />
-                  </div>
-                </ContextMenuTrigger>
+                  </div>} />
                 {contextMenu}
               </ContextMenu>
               {/* Show label below node in compact mode */}
@@ -459,8 +456,7 @@ export function BaseNodeWrapper({
                 </span>
               </div>
               {customMetadata && <div className="mt-1">{customMetadata}</div>}
-            </div>
-          </TooltipTrigger>
+            </div>} />
           <TooltipContent side="bottom" className={`max-w-xs ${small ? 'text-xs' : ''}`}>
             <p className={small ? 'font-medium text-xs' : 'font-medium'}>{data.label}</p>
             {headerInfo && <p className="text-xs text-muted-foreground">{headerInfo}</p>}
@@ -472,12 +468,10 @@ export function BaseNodeWrapper({
     // No compact mode - return without tooltip
     return (
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div className="relative">
+        <ContextMenuTrigger render={<div className="relative">
             <CollapsedNodeContent {...collapsedNodeProps} />
             {customMetadata && <div className="mt-1">{customMetadata}</div>}
-          </div>
-        </ContextMenuTrigger>
+          </div>} />
         {contextMenu}
       </ContextMenu>
     )
@@ -488,8 +482,7 @@ export function BaseNodeWrapper({
   
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div className="relative">
+      <ContextMenuTrigger render={<div className="relative">
           <LoadingBorder isLoading={isRunning}>
             <div
               onDoubleClick={handleDoubleClick}
@@ -561,8 +554,7 @@ export function BaseNodeWrapper({
             {expandedContent}
             </div>
           </LoadingBorder>
-        </div>
-      </ContextMenuTrigger>
+        </div>} />
 
       <NodeContextMenu
         onOpenProperties={handleOpenProperties}

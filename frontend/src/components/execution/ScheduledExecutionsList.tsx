@@ -197,16 +197,14 @@ export function ScheduledExecutionsList() {
           <span className="truncate block">{job.workflowName}</span>
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
+          <DropdownMenuTrigger render={<Button
               variant="ghost"
               size="sm"
               className="h-6 w-6 p-0"
               onClick={(e) => e.stopPropagation()}
             >
               <MoreVertical className="h-3.5 w-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="end">
             <DropdownMenuItem
               className="text-destructive focus:text-destructive"

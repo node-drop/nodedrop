@@ -64,8 +64,7 @@ export function TeamSelectorBreadcrumb({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
+        <DropdownMenuTrigger render={<button
             disabled={disabled}
             className={`flex items-center gap-2 text-sm hover:text-foreground transition-colors cursor-pointer px-2 -mx-2 py-1 bg-transparent border-0 min-h-[36px] rounded-md hover:bg-accent/50 ${
               disabled ? 'opacity-50 cursor-not-allowed' : ''
@@ -80,8 +79,7 @@ export function TeamSelectorBreadcrumb({
               {isPersonal ? 'Personal' : currentTeam?.name || 'Team'}
             </span>
             {!disabled && <ChevronDown className="w-3 h-3 opacity-50 flex-shrink-0" />}
-          </button>
-        </DropdownMenuTrigger>
+          </button>} />
 
         <DropdownMenuContent align="start" className="w-[280px] bg-popover">
           <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">

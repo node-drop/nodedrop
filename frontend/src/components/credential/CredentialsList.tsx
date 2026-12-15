@@ -380,16 +380,14 @@ export function CredentialsList(_props: CredentialsListProps) {
                 </div>
                 
                 <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
+                  <DropdownMenuTrigger render={<Button
                       variant="ghost"
                       size="sm"
                       className="h-7 w-7 p-0 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
+                    </Button>} />
                   <DropdownMenuContent align="end" className="w-40">
                     {(() => {
                       const isSharedWithMe = !!(credential as any).sharedBy
@@ -516,10 +514,9 @@ export function CredentialsList(_props: CredentialsListProps) {
               {/* Avatar stack at bottom - Show if you shared it with others */}
               {(credential as any).shareCount > 0 && !(credential as any).sharedBy && (
                 <div className="mt-3 ml-6">
-                  <TooltipProvider delayDuration={0}>
+                  <TooltipProvider delay={0}>
                     <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div className="flex items-center gap-2">
+                      <TooltipTrigger render={<div className="flex items-center gap-2">
                           <div className="flex -space-x-3">
                             {(credential as any).sharedWith?.slice(0, 5).map((user: any) => (
                               <Avatar key={user.id} className="h-[35px] w-[35px] border-2 border-background ring-1 ring-border">
@@ -534,8 +531,7 @@ export function CredentialsList(_props: CredentialsListProps) {
                               </div>
                             )}
                           </div>
-                        </div>
-                      </TooltipTrigger>
+                        </div>} />
                       <TooltipContent side="top" className="p-3">
                         <div className="text-sm">
                           <div className="font-medium mb-2">Shared with {(credential as any).shareCount} {(credential as any).shareCount === 1 ? 'user' : 'users'}:</div>

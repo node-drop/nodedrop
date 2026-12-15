@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { CustomNodesPage } from '@/pages/CustomNodesPage'
@@ -12,7 +13,7 @@ describe('Custom node system', () => {
   it('validates, invalidates a changed draft and installs the checked version', async () => {
     render(<CustomNodesPage />)
     await screen.findByText('No custom nodes installed')
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Create Node' }), { button: 0 })
+    await userEvent.click(screen.getByRole('tab', { name: 'Create Node' }))
     const validate = screen.getByRole('button', { name: 'Validate Package' })
     const install = screen.getByRole('button', { name: 'Install in workspace' })
     fireEvent.click(validate)
@@ -34,7 +35,7 @@ describe('Custom node system', () => {
     await screen.findByText('No custom nodes installed')
     api.get.mockResolvedValue({ data: { packages: [{ id: 'community-example', name: 'Example', version: '1.1.0',
       versions: ['1.1.0', '1.0.0'], nodeTypes: ['community-example'] }] } })
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Marketplace' }), { button: 0 })
+    await userEvent.click(screen.getByRole('tab', { name: 'Marketplace' }))
     fireEvent.change(screen.getByLabelText('Search marketplace'), { target: { value: 'Example' } })
     fireEvent.change(await screen.findByLabelText('Example version'), { target: { value: '1.0.0' } })
     expect(api.get).toHaveBeenCalledWith('/custom-nodes/marketplace/search?limit=100&query=Example')

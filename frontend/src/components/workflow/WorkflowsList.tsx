@@ -378,15 +378,13 @@ export function WorkflowsList(_props: WorkflowsListProps) {
             </div>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                 >
                   <MoreHorizontal className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem
                   onClick={(e) => handleWorkflowAction('edit', workflow.id, workflow, e)}

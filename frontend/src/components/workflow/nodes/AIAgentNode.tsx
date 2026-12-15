@@ -71,8 +71,7 @@ export const AIAgentNode = memo(function AIAgentNode({
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div className="relative">
+      <ContextMenuTrigger render={<div className="relative">
           <div
             onDoubleClick={handleDoubleClick}
             className={`relative bg-card rounded-lg border shadow-sm transition-all duration-200 hover:shadow-md ${getNodeStatusClasses(effectiveStatus, selected, nodeData.disabled)}`}
@@ -143,8 +142,7 @@ export const AIAgentNode = memo(function AIAgentNode({
               </div>
             </div>
           </div>
-        </div>
-      </ContextMenuTrigger>
+        </div>} />
 
       <NodeContextMenu
         nodeType={nodeData.nodeType}

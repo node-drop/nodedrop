@@ -192,7 +192,7 @@
 
 /* Show output button on node hover or when toolbar is hovered */
 .node-toolbar-container:hover .output-button-wrapper,
-.output-button-wrapper:has([data-state="open"]) {
+.output-button-wrapper:has([data-popup-open], [aria-expanded="true"]) {
   opacity: 1;
 }
 

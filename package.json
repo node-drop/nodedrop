@@ -71,7 +71,7 @@
     "nodes:sync": "node scripts/sync-official-nodes.mjs"
   },
   "devDependencies": {
-    "@types/pg": "^8.16.0",
+    "@types/pg": "^8.23.1",
     "concurrently": "^8.2.2"
   },
   "engines": {
@@ -80,8 +80,14 @@
     "bun": ">=1.0.0"
   },
   "dependencies": {
-    "dotenv": "^17.2.3",
+    "dotenv": "^17.4.2",
     "node-fetch": "^3.3.2",
-    "pg": "^8.16.3"
+    "pg": "^8.23.1"
+  },
+  "overrides": {
+    "semver": "7.8.6",
+    "uuid": "11.1.1",
+    "css-what": "8.1.0",
+    "esbuild": "0.28.2"
   }
 }
