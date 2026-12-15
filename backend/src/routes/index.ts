@@ -6,6 +6,8 @@
 
 import { Express } from "express";
 
+import { requireAuth } from "../middleware/auth";
+
 // API Routes
 import aiMemoryRoutes from "../modules/ai/routes/aiMemoryRoutes";
 import { aiRoutes } from "../modules/ai/routes/aiRoutes";
@@ -46,6 +48,14 @@ export function setupRoutes(app: Express): void {
 
   // Auth & Users
   app.use("/api/auth", authRoutes);
+  // Closed demo. Only authentication and health are available before sign-in.
+  if (process.env.NODE_ENV === "production") {
+    app.use("/api", requireAuth);
+    app.use("/api/node-types", (req, res, next) => {
+      if (req.method !== "GET" || req.path.startsWith("/debug")) return res.sendStatus(404);
+      next();
+    });
+  }
   app.use("/api/users", userRoutes);
 
   // System
@@ -82,7 +92,7 @@ export function setupRoutes(app: Express): void {
   app.use("/api/ai", aiRoutes);
 
   // Backup & Git
-  app.use("/api/backup", backupRoutes);
+  if (process.env.NODE_ENV !== "production") app.use("/api/backup", backupRoutes);
   app.use("/api", webhookLogsRoutes);
   app.use("/api/git", gitRouter);
 

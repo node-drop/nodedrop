@@ -71,7 +71,7 @@ router.get(
     
     const response: ApiResponse = {
       success: true,
-      data: status
+      data: { ...status, registrationEnabled: process.env.DISABLE_REGISTRATION !== "true" }
     };
     
     res.json(response);

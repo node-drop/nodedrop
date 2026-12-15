@@ -142,6 +142,9 @@ print(json.dumps(results))`,
   execute: async function (
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Code execution is disabled until an isolated runner is configured");
+    }
     const language = (await this.getNodeParameter("language")) as string;
     const code = (await this.getNodeParameter("code")) as string;
     const timeout = (await this.getNodeParameter("timeout")) as number;

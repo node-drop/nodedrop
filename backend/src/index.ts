@@ -164,7 +164,7 @@ const corsOriginFunction = (
 ) => {
   if (!origin) return callback(null, true);
   if (corsOrigins.includes(origin)) return callback(null, true);
-  if (origin.includes("localhost") || origin.includes("127.0.0.1")) return callback(null, true);
+  if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
   logger.warn(`CORS: Rejected origin: ${origin}`);
   return callback(new Error("Not allowed by CORS"), false);
 };
@@ -208,6 +208,8 @@ app.use((req, res, next) => {
 // Routes
 // ============================================================================
 
+let startupComplete = false;
+
 // Health check
 app.get("/health", async (req, res) => {
   try {
@@ -229,20 +231,21 @@ app.get("/health", async (req, res) => {
     const listenerStats = executionListenerManager.getStats();
 
     let overallStatus = "ok";
-    if (queueStatus === "error" || (workerStatus && !workerStatus.isRunning)) overallStatus = "degraded";
+    if (!startupComplete || queueStatus !== "ok" || !workerStatus?.isRunning || !nodes.length) overallStatus = "degraded";
     if (adapterStatus.enabled && !adapterStatus.connected) overallStatus = "degraded";
     if (listenerStats.totalListeners > 500) overallStatus = "degraded";
 
-    res.json({
+    res.status(overallStatus === "ok" ? 200 : 503).json({
       status: overallStatus,
       timestamp: new Date().toISOString(),
       service: "node-drop-backend",
-      version: "1.0.0",
+      version: process.env.APP_VERSION || "unknown",
+      revision: process.env.SOURCE_COMMIT || process.env.GIT_SHA || "unknown",
       websocket: {
         connected_users: socketService.getConnectedUsersCount(),
         adapter: adapterStatus,
       },
-      nodes: { registered_count: nodes.length, status: nodes.length > 0 ? "ok" : "no_nodes_registered" },
+      nodes: { registered_count: nodes.length, core_count: nodeService.getCoreNodeCount(), package_count: nodeLoader.getCatalog().length, status: nodes.length > 0 ? "ok" : "no_nodes_registered" },
       queue: { status: queueStatus, stats: queueStats },
       worker: workerStatus
         ? {
@@ -322,6 +325,7 @@ httpServer.listen(PORT, async () => {
     waitJobManager,
     realtimeExecutionEngine,
   });
+  startupComplete = true;
 });
 
 // ============================================================================
