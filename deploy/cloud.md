@@ -1,6 +1,10 @@
 # NodeDrop Cloud
 
-Registration and login live at `https://cloud.nodedrop.app`. A successful signup creates a Free workspace, owner membership and default selection together. The registration form checks the chosen address at `/api/auth/workspace-availability`. The unique workspace slug is claimed in the same transaction as the account. If another user wins the address, the signup rolls back and the user can retry with the same email. Clients omitting `workspaceSlug` get an automatic address based on their first name, with a suffix if needed. One wildcard DNS record covers all tenants. Reserve any additional service names with `CLOUD_RESERVED_SLUGS` before launch.
+Users start at [Create a workspace](https://cloud.nodedrop.app/register). They enter an email address, verify a six-digit code, set their name and password, and choose a workspace address. Existing users can [sign in](https://cloud.nodedrop.app/login) directly.
+
+Only the central host accepts signup. The browser posts the email to `/api/auth/registration/send-code` and the email and code to `/api/auth/registration/verify-code`. Each code lasts 10 minutes and allows five attempts. A successful check gives this browser a 30-minute, HTTPS-only, HTTP-only cookie bound to the verified address. No account or workspace exists for a new user at this point.
+
+The registration form checks availability at `/api/auth/workspace-availability`. The final `/api/auth/sign-up/email` request must include the verified email, name, password and `workspaceSlug`. The server consumes the verification and creates the user, Free workspace, owner membership and default selection in one transaction. If another user takes the address, the signup rolls back and the user can choose another without repeating verification. One wildcard DNS record covers all tenants. Reserve additional service names with `CLOUD_RESERVED_SLUGS` before launch.
 
 A workspace URL such as `https://nauman.nodedrop.app/billing` sends signed-out visitors through the central login. A single-use POST grants access to the selected host for a validated member. The ticket expires after 30 seconds. Each host has a separate secure, HTTP-only cookie for the same revocable session. Keep the editor and API on the same origin. Never log the handoff form, session cookies, Stripe signatures, or webhook bodies.
 
@@ -18,7 +22,7 @@ node tests/production-smoke.mjs nodedrop-cloud:review --catalog
 node tests/production-smoke.mjs nodedrop-cloud:review --marketplace
 ```
 
-The Cloud test creates an isolated API, worker, Postgres and Redis. It uses Stripe's signature implementation with synthetic credentials and fixtures. It makes no Stripe API calls. Verify real Checkout separately in a Stripe sandbox.
+The Cloud test creates an isolated API, worker, Postgres, Redis and a local Mailroom test server. It sends only to synthetic addresses on that server. It uses Stripe's signature implementation with synthetic credentials and fixtures. It makes no Stripe API calls. Verify real Checkout separately in a Stripe sandbox.
 
 ## Prepare a separate deployment
 
@@ -27,6 +31,8 @@ The Cloud test creates an isolated API, worker, Postgres and Redis. It uses Stri
 3. Validate with `docker compose --env-file /private/cloud.env -f deploy/cloud.compose.yml config --quiet`. Start the stack with the same arguments and `up -d --wait`. The API runs migrations. Verify the API and worker health before changing DNS. The low-priority router leaves exact host routes in place.
 4. Save the existing cloud CNAME and verify the previous Vercel deployment can be retired. After approval, route the proxied `cloud` record and a proxied wildcard `*` to the new origin. Leave the apex, www, demo, demoapi, docs and playground records unchanged. Check TLS, login, cookies, failed-login limits and membership denial using two separate test workspaces. Confirm the closed demo still has registration disabled.
 5. Keep this release in a restricted environment until external workload isolation, outbound network controls, email verification, and recovery are reviewed. Arbitrary Code execution, backup routes and public workflow webhook ingress are disabled on cloud workspace hosts. The Stripe endpoint is separate. Limit registration to the intended audience at the proxy before enabling it in the app. Existing self-hosted deployments omit `CLOUD_BASE_DOMAIN`.
+
+Place a private `mailroom.env` next to the deployed Compose file, outside version control, readable only by the operator. Set `MAILROOM_URL=https://mailroom.xvelopers.com` and `MAILROOM_API_KEY` to the NodeDrop project key. Only the API loads this file. Confirm that Mailroom has a verified `auth.nodedrop.app` sender and an English auth template named `verification-code` with `code` and `minutes` fields. Missing configuration keeps Cloud registration closed.
 
 After verification, set `DISABLE_REGISTRATION=false` to open Free signup and recreate the API and worker. Check `/api/auth/setup-status` and the registration page on the login host. Registration is independent of paid checkout.
 

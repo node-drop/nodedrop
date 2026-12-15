@@ -4,7 +4,7 @@ import { io } from "socket.io-client";
 import { request } from "node:http";
 import assert from "node:assert/strict";
 
-export async function verifyCloud(port) {
+export async function verifyCloud(port, readCode, sql) {
   const root = "nodedrop.test";
   const central = "cloud." + root;
   const secret = () => randomBytes(15).toString("hex");
@@ -27,18 +27,43 @@ export async function verifyCloud(port) {
           assert.ok(!/;\s*domain=/i.test(session));
           assert.ok(/;\s*secure/i.test(session) && /;\s*httponly/i.test(session) && /;\s*path=\/;/i.test(session));
         }
-        resolve({ status: res.statusCode, location: res.headers.location,
+        const grant = cookies.find(c => c.startsWith("__Host-nd_signup="));
+        if (grant) assert.ok(!/;\s*domain=/i.test(grant) && /;\s*secure/i.test(grant) && /;\s*httponly/i.test(grant));
+        resolve({ status: res.statusCode, grant: grant?.split(";")[0], location: res.headers.location,
           cookie: session?.split(";")[0], text, cache: res.headers["cache-control"] });
       });
     });
     req.on("error", reject);
     req.end(body);
   });
-  async function signup(name) {
-    const reply = await call(central, "/api/auth/sign-up/email", { json: {
-      email: secret() + "@example.test", password: secret() + "A!2", name,
-    }});
+  const send = email => call(central, "/api/auth/registration/send-code", { json: { email } });
+  const verify = (email, code) => call(central, "/api/auth/registration/verify-code", { json: { email, code } });
+  const requestCode = async email => {
+    const sent = await send(email);
+    assert.equal(sent.status, 200, "send code");
+    assert.equal(sent.cookie, undefined);
+    const code = await readCode(email);
+    assert.ok(/^\d{6}$/.test(code));
+    assert.ok(!sent.text.includes(code));
+    return code;
+  };
+  const getGrant = async email => {
+    const code = await requestCode(email);
+    const response = await verify(email, code);
+    assert.equal(response.status, 200, "verify code");
+    assert.ok(response.grant && !response.cookie);
+    return response.grant;
+  };
+  const credentials = () => ({ name: "Team Owner", email: secret() + "@example.test", password: secret() + "A!2" });
+  const register = (user, workspaceSlug, cookie) => call(central, "/api/auth/sign-up/email",
+    { cookie, json: { ...user, workspaceSlug } });
+  async function signup(name, slug) {
+    const user = { ...credentials(), name };
+    const grant = await getGrant(user.email);
+    const reply = await register(user, slug, grant);
     assert.equal(reply.status, 200, "signup");
+    assert.equal(JSON.parse(reply.text).user.emailVerified, true);
+    assert.equal((await register(user, slug, grant)).status, 403, "proof cannot be reused");
     assert.equal(JSON.parse(reply.text).user.role, "user", "public signup is never platform admin");
     assert.ok(reply.cookie, "host-only session expected");
     return reply.cookie;
@@ -53,8 +78,33 @@ export async function verifyCloud(port) {
     return { host, ticket };
   }
   const accept = (grant, origin = central) => call(grant.host, "/cloud/accept", { origin, form: { ticket: grant.ticket } });
-  const a = await signup("Nauman Example");
-  const b = await signup("Nauman Two");
+  assert.equal((await send("failed-" + secret() + "@example.test")).status, 503);
+  assert.equal((await send("blocked-" + secret() + "@example.test")).status, 503);
+  const challenge = credentials();
+  assert.equal((await register(challenge, "first")).status, 403);
+  assert.equal((await register(challenge, undefined)).status, 400);
+  assert.equal((await call(central, "/api/auth/registration/send-code", { origin: "other." + root, json: { email: challenge.email } })).status, 403);
+  const code = await requestCode(challenge.email);
+  assert.equal((await send(challenge.email)).status, 429);
+  const wrong = code === "000000" ? "000001" : "000000";
+  for (let i=0; i<5; i++) assert.equal((await verify(challenge.email, wrong)).status, 400);
+  assert.equal((await verify(challenge.email, code)).status, 400, "attempt limit");
+  const expired = credentials();
+  const stale = await requestCode(expired.email);
+  sql("update verifications set expires_at=now()-interval '1 minute' where id like 'nd-code:%'");
+  assert.equal((await verify(expired.email, stale)).status, 400, "expired code");
+  const other = credentials(), single = await requestCode(other.email);
+  const attempts = await Promise.all([verify(other.email, single), verify(other.email, single)]);
+  assert.deepEqual(attempts.map(r => r.status).sort(), [200,400], "code is single use");
+  const proof = attempts.find(r => r.status === 200).grant;
+  assert.equal((await register(challenge, "first", proof)).status, 403, "email binding");
+  sql("update verifications set expires_at=now()-interval '1 minute' where id like 'nd-verified:%'");
+  assert.equal((await register(other, "first", proof)).status, 403, "expired proof");
+  assert.equal(sql("select count(*) from users"), "0");
+  assert.equal(sql("select count(*) from workspaces"), "0");
+  console.log("PASS email verification, delivery failures, cooldown, attempt limit, single use, binding and expiry");
+  const a = await signup("Nauman Example", "nauman");
+  const b = await signup("Nauman Two", "nauman-two");
   const x = await open(a), y = await open(b);
   assert.match(x.host, /^nauman(-[a-f0-9]{10})?\.nodedrop\.test$/);
   assert.notEqual(x.host, y.host);
@@ -65,7 +115,7 @@ export async function verifyCloud(port) {
   assert.equal(first.location, "/workflows");
   assert.ok(first.cookie);
   assert.equal((await accept(x)).status, 410);
-  console.log("PASS automatic naming, duplicate signup names, origin, destination and single-use handoff");
+  console.log("PASS verified account creation, duplicate profile names, origin, destination and single-use handoff");
 
   const workspaces = await call(x.host, "/api/workspaces", first);
   assert.equal(workspaces.status, 200);
@@ -116,8 +166,9 @@ export async function verifyCloud(port) {
   assert.equal((await accept(await open(a, "?path=%2F%2Fexample.com"))).location, "/workflows");
   console.log("PASS workspace ownership, isolation, reserved names, direct links and redirect validation");
 
-  const reserved = await open(await signup("Demo Customer"));
-  assert.match(reserved.host, /^demo-[a-f0-9]{10}\.nodedrop\.test$/);
+  const reserved = await open(await signup("Demo Customer", "demo-customer"));
+  assert.equal(reserved.host, "demo-customer.nodedrop.test");
+  assert.equal((await call(x.host, "/api/auth/registration/send-code", { cookie: first.cookie, json: { email: challenge.email } })).status, 404);
   const lookup = "/api/auth/workspace-availability?slug=";
   const available = async slug => {
     const response = await call(central, lookup + encodeURIComponent(slug));
@@ -126,17 +177,16 @@ export async function verifyCloud(port) {
     return JSON.parse(response.text).available;
   };
   assert.equal((await call(x.host, lookup + "garden", first)).status, 404);
-  for (const slug of ["demo", "docs", "cloud", "name.", "-test", "xn--test", "nauman"]) {
+  for (const slug of ["demo", "docs", "cloud", "auth", "updates", "name.", "-test", "xn--test", "nauman"]) {
     assert.equal(await available(slug), false);
   }
   assert.equal(await available("garden-studio"), true);
-  const credentials = () => ({ name: "Team Owner", email: secret() + "@example.test", password: secret() + "A!2" });
-  const register = (user, workspaceSlug) => call(central, "/api/auth/sign-up/email", { json: { ...user, workspaceSlug } });
   const candidates = [credentials(), credentials()];
-  assert.equal((await register(candidates[0], "cloud")).status, 400);
-  // Three automatic registrations already filled Better Auth’s ten-second burst window.
+  const grants = await Promise.all(candidates.map(user => getGrant(user.email)));
+  assert.equal((await register(candidates[0], "cloud", grants[0])).status, 400);
+  // Three registrations already filled Better Auth’s ten-second burst window.
   await new Promise(resolve => setTimeout(resolve, 10_100));
-  const race = await Promise.all(candidates.map(user => register(user, "garden-studio")));
+  const race = await Promise.all(candidates.map((user, i) => register(user, "garden-studio", grants[i])));
   assert.deepEqual(race.map(r => r.status).sort(), [200, 409], "one winner per address");
   const winner = race.find(r => r.status === 200);
   assert.equal(JSON.parse(winner.text).user.role, "user");
@@ -145,7 +195,7 @@ export async function verifyCloud(port) {
   const retry = race.findIndex(r => r.status === 409);
   assert.equal(race[retry].cookie, undefined);
   assert.equal(JSON.parse(race[retry].text).code, "WORKSPACE_ADDRESS_TAKEN");
-  const alternate = await register(candidates[retry], "garden-studio-2");
+  const alternate = await register(candidates[retry], "garden-studio-2", grants[retry]);
   assert.equal(alternate.status, 200, "address conflict must not consume the email");
   assert.equal((await open(alternate.cookie)).host, "garden-studio-2." + root);
   console.log("PASS chosen workspace, availability, concurrent signups, safe retry and user role");

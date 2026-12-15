@@ -8,6 +8,8 @@
  */
 
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
+import { consumeSignupProof, registrationEnabled, signupCookie } from "../cloud/registration";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
 import { db } from "../db/client";
@@ -50,10 +52,10 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Rate limiting
  * - Custom role plugin for ADMIN/USER assignment
  */
-const createAuth = (tx?: WorkspaceTransaction, requested?: string) => betterAuth({
+const createAuth = (signup?: { tx: WorkspaceTransaction; email: string; slug: string }) => betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
   
-  database: drizzleAdapter(tx ?? db, {
+  database: drizzleAdapter(signup?.tx ?? db, {
     provider: "pg",
     schema: {
       user: schema.users,
@@ -81,9 +83,10 @@ const createAuth = (tx?: WorkspaceTransaction, requested?: string) => betterAuth
   
   // Email and password authentication configuration
   emailAndPassword: {
-    disableSignUp: process.env.DISABLE_REGISTRATION === "true",
+    disableSignUp: !registrationEnabled() || (!!cloud && !signup),
     enabled: true,
-    requireEmailVerification: false, // Can enable later
+    // Cloud verifies before the account exists. Keep existing users able to sign in.
+    requireEmailVerification: false,
     minPasswordLength: 8,
     maxPasswordLength: 128
   },
@@ -151,9 +154,16 @@ const createAuth = (tx?: WorkspaceTransaction, requested?: string) => betterAuth
   databaseHooks: {
     user: {
       create: {
+        before: async (user) => {
+          if (!cloud) return;
+          if (!signup || signup.email !== user.email.toLowerCase()) {
+            throw new APIError("FORBIDDEN", { code: "VERIFY_EMAIL_FIRST", message: "Verify your email first." });
+          }
+          return { data: { ...user, emailVerified: true, role: "user" } };
+        },
         after: async (user) => {
           // Create a default workspace for new users
-          if (tx) await provisionPersonalWorkspace(tx, user.id, requested);
+          if (signup) await provisionPersonalWorkspace(signup.tx, user.id, signup.slug);
           else await ensurePersonalWorkspace(user.id);
         },
       },
@@ -165,11 +175,16 @@ export const auth = createAuth();
 
 // Return the session cookie only after both the account and its chosen address commit.
 // Better Auth converts API errors into responses, so roll those back explicitly.
-export async function cloudSignup(request: Request, requested: string) {
+export async function cloudSignup(request: Request, email: string, slug: string, proof: unknown) {
   try {
     return await db.transaction(async tx => {
-      const response = await createAuth(tx, requested).handler(request);
+      if (!await consumeSignupProof(tx, email, proof)) {
+        return Response.json({ code: "VERIFY_EMAIL_FIRST", message: "Verify your email again to finish signup." }, { status: 403 });
+      }
+      const response = await createAuth({ tx, email, slug }).handler(request);
       if (!response.ok) throw response;
+      response.headers.append("Set-Cookie", signupCookie + "=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict");
+      response.headers.append("Set-Cookie", "__Host-nd_next=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax");
       return response;
     });
   } catch (error) {

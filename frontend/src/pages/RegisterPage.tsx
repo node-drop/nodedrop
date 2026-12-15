@@ -1,4 +1,4 @@
-import { cloudRouting, openWorkspace } from '@/config/edition'
+import { cloudRouting } from '@/config/edition'
 /**
  * RegisterPage Component
  * 
@@ -13,13 +13,13 @@ import { Link, useNavigate } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { Eye, EyeOff, Loader2, Workflow } from 'lucide-react'
 
-import { useWorkspaceAddress } from '@/components/auth/useWorkspaceAddress'
+import { CloudRegistration } from '@/components/auth/CloudRegistration'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiClient } from '@/services'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 
 interface RegisterFormData {
@@ -28,7 +28,6 @@ interface RegisterFormData {
   email: string
   password: string
   confirmPassword: string
-  workspaceSlug: string
 }
 
 /**
@@ -60,12 +59,9 @@ const mapAuthError = (error: any): string => {
 }
 
 export const RegisterPage: React.FC = () => {
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const cloud = cloudRouting()
+  const isCloud = !!cloud
   const [isFirstUser, setIsFirstUser] = useState(false)
-  const { handleSignUp, isLoading } = useAuth()
   const navigate = useNavigate()
 
   // Check if this is the first user
@@ -76,13 +72,24 @@ export const RegisterPage: React.FC = () => {
           navigate("/login", { replace: true })
           return
         }
-        setIsFirstUser(!cloudRouting() && (response.data?.needsSetup || false))
+        setIsFirstUser(!isCloud && !!response.data?.needsSetup)
       })
       .catch(() => {
         // Ignore errors, assume not first user
       })
-  }, [])
+  }, [navigate, isCloud])
 
+  if (cloud) return <CloudRegistration login={cloud.login} />
+  return <SelfHostedRegistration isFirstUser={isFirstUser} />
+}
+
+function SelfHostedRegistration({ isFirstUser }: { isFirstUser: boolean }) {
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const { handleSignUp, isLoading } = useAuth()
+  const navigate = useNavigate()
   const form = useForm<RegisterFormData>({
     defaultValues: {
       firstName: '',
@@ -90,24 +97,10 @@ export const RegisterPage: React.FC = () => {
       email: '',
       password: '',
       confirmPassword: '',
-      workspaceSlug: '',
     },
   })
 
   const password = form.watch('password')
-  const cloud = cloudRouting()
-  const slug = form.watch('workspaceSlug')
-  const availability = useWorkspaceAddress(cloud ? slug : '')
-  const unavailable = availability === 'invalid' || availability === 'taken'
-  const addressHint = {
-    empty: 'Use letters, numbers and hyphens.',
-    invalid: 'Use letters or numbers at both ends. Hyphens are allowed in between.',
-    checking: 'Checking availability…',
-    available: 'This address is available.',
-    taken: 'This address is unavailable. Try another one.',
-    unknown: 'We’ll check this address when you create your workspace.',
-  }[availability]
-
   // Combined loading state
   const showLoading = isLoading || isSubmitting
 
@@ -121,16 +114,11 @@ export const RegisterPage: React.FC = () => {
       const fullName = `${data.firstName} ${data.lastName}`.trim()
 
       // Use handleSignUp from AuthContext which uses better-auth signUp
-      await handleSignUp(data.email, data.password, fullName, cloud ? data.workspaceSlug : undefined)
+      await handleSignUp(data.email, data.password, fullName)
 
       // After successful registration, redirect to home page (user is now logged in)
-      if (cloud) openWorkspace(data.workspaceSlug)
-      else navigate('/')
+      navigate('/')
     } catch (err: any) {
-      if (err?.code === 'WORKSPACE_ADDRESS_TAKEN' || err?.code === 'INVALID_WORKSPACE_ADDRESS') {
-        form.setError('workspaceSlug', { message: err.message }, { shouldFocus: true })
-        return
-      }
       // Map error to user-friendly message (Requirements 11.3)
       const errorMessage = mapAuthError(err)
       setError(errorMessage)
@@ -149,7 +137,7 @@ export const RegisterPage: React.FC = () => {
             </div>
           </div>
           <CardTitle className="text-2xl text-center">
-            {cloud ? 'Create your free workspace' : isFirstUser ? 'Welcome! Create Admin Account' : 'Create your account'}
+            {isFirstUser ? 'Welcome! Create Admin Account' : 'Create your account'}
           </CardTitle>
           <CardDescription className="text-center">
             {isFirstUser ? (
@@ -226,38 +214,6 @@ export const RegisterPage: React.FC = () => {
                   )}
                 />
               </div>
-
-              {cloud && <FormField
-                control={form.control}
-                name="workspaceSlug"
-                rules={{
-                  required: 'Choose a workspace address',
-                  validate: () => !unavailable || addressHint,
-                }}
-                render={({ field, fieldState }) => (
-                  <FormItem>
-                    <FormLabel>Workspace address</FormLabel>
-                    <div className="flex items-center overflow-hidden rounded-md border border-input shadow-sm focus-within:ring-1 focus-within:ring-ring">
-                      <FormControl>
-                        <Input {...field} placeholder="my-team" autoComplete="off" autoCapitalize="none"
-                          spellCheck={false} maxLength={63} readOnly={isSubmitting}
-                          className="min-w-0 flex-1 border-0 shadow-none focus-visible:ring-0"
-                          onChange={event => {
-                            form.clearErrors('workspaceSlug')
-                            field.onChange(event.target.value.toLowerCase().trim())
-                          }} />
-                      </FormControl>
-                      <span className="shrink-0 pr-3 text-sm text-muted-foreground">.{new URL(cloud.login).hostname.slice(6)}</span>
-                    </div>
-                    {!fieldState.error && (
-                      <FormDescription role="status" className={unavailable ? 'text-destructive' : availability === 'available' ? 'text-emerald-700 dark:text-emerald-400' : ''}>
-                        {addressHint}
-                      </FormDescription>
-                    )}
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />}
 
               <FormField
                 control={form.control}
@@ -367,14 +323,14 @@ export const RegisterPage: React.FC = () => {
                 )}
               />
 
-              <Button type="submit" className="w-full" disabled={showLoading || unavailable}>
+              <Button type="submit" className="w-full" disabled={showLoading}>
                 {showLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    {cloud ? 'Creating workspace…' : 'Creating account...'}
+                    Creating account...
                   </>
                 ) : (
-                  cloud ? 'Create workspace' : 'Create account'
+                  'Create account'
                 )}
               </Button>
             </form>
@@ -382,16 +338,14 @@ export const RegisterPage: React.FC = () => {
         </CardContent>
         <CardFooter>
           <p className="text-xs text-muted-foreground text-center w-full">
-            {cloud ? 'Your workspace starts on the Free plan. No credit card required.' : <>
-              By creating an account, you agree to our{' '}
-              <Link to="/terms" className="text-primary hover:underline">
-                Terms of Service
-              </Link>{' '}
-              and{' '}
-              <Link to="/privacy" className="text-primary hover:underline">
-                Privacy Policy
-              </Link>
-            </>}
+            By creating an account, you agree to our{' '}
+            <Link to="/terms" className="text-primary hover:underline">
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy" className="text-primary hover:underline">
+              Privacy Policy
+            </Link>
           </p>
         </CardFooter>
       </Card>

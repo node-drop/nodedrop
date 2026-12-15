@@ -12,6 +12,9 @@ import { Router, Request, Response, NextFunction } from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth, cloudSignup } from "../config/auth";
 import { cloud, workspaceLabel } from "../cloud/domains";
+import {
+  registrationEmail, registrationEnabled, sendSignupCode, signupCookie, verifySignupCode,
+} from "../cloud/registration";
 import { workspaceAddressAvailable } from "../cloud/personal-workspace";
 import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole, AuthenticatedRequest } from "../middleware/auth";
@@ -74,7 +77,7 @@ router.get(
     
     const response: ApiResponse = {
       success: true,
-      data: { ...status, registrationEnabled: process.env.DISABLE_REGISTRATION !== "true" }
+      data: { ...status, registrationEnabled: registrationEnabled() }
     };
     
     res.json(response);
@@ -398,20 +401,35 @@ if (cloud) {
   router.get("/workspace-availability",
     rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false }),
     asyncHandler(async (req: Request, res: Response) => {
-      if (process.env.DISABLE_REGISTRATION === "true") return res.sendStatus(404);
+      if (!registrationEnabled()) return res.sendStatus(404);
       const available = await workspaceAddressAvailable(req.query.slug);
       return res.json({ available });
     }),
   );
 
-  router.post("/sign-up/email", asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
+  const loginOrigin = cloud.login;
+  const requireRegistration = (req: Request, res: Response, next: NextFunction) => {
+    if (!registrationEnabled()) return res.status(403).json({ message: "Registration is currently closed." });
+    if (req.headers.origin !== loginOrigin || !req.is("application/json")) return res.sendStatus(403);
+    next();
+  };
+  const limit = (max: number, windowMs: number) => rateLimit({
+    max, windowMs, standardHeaders: true, legacyHeaders: false,
+    message: { message: "Too many attempts. Please try again later." },
+  });
+  router.post("/registration/send-code", requireRegistration, limit(15, 3_600_000), asyncHandler(sendSignupCode));
+  router.post("/registration/verify-code", requireRegistration, limit(40, 600_000), asyncHandler(verifySignupCode));
+
+  router.post("/sign-up/email", requireRegistration, asyncHandler(async (req: Request, res: Response) => {
     const slug = req.body?.workspaceSlug;
-    // Keep automatic allocation for existing clients that omit the optional field.
-    if (slug === undefined) return next();
+    const email = registrationEmail(req.body?.email);
+    if (!email || typeof req.body?.name !== "string" || !req.body.name.trim() || req.body.name.length > 128) {
+      return res.status(400).json({ message: "Enter a valid email address and name." });
+    }
     if (!workspaceLabel(slug)) {
       return res.status(400).json({ code: "INVALID_WORKSPACE_ADDRESS", message: "Choose a valid workspace address." });
     }
-    await toNodeHandler((request: globalThis.Request) => cloudSignup(request, slug))(req, res);
+    await toNodeHandler((request: globalThis.Request) => cloudSignup(request, email, slug, req.cookies?.[signupCookie]))(req, res);
   }));
 }
 

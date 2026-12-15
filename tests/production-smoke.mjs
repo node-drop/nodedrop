@@ -27,7 +27,7 @@ const cloud = process.argv.includes("--cloud");
 const origin = cloud ? "https://cloud.nodedrop.test" : "http://localhost:" + (localPort || 5678);
 const password = secret();
 const environment = {
-  ...(cloud ? { NODEDROP_EDITION: 'cloud', CLOUD_BASE_DOMAIN: 'nodedrop.test', AUTH_REGISTER_MAX_REQUESTS: '12' } : {}),
+  ...(cloud ? { NODEDROP_EDITION: 'cloud', CLOUD_BASE_DOMAIN: 'nodedrop.test', AUTH_REGISTER_MAX_REQUESTS: '20' } : {}),
   NODE_ENV: 'production', DATABASE_URL: 'postgresql://postgres:' + password + '@postgres:5432/node_drop',
   REDIS_HOST: 'redis', REDIS_URL: 'redis://redis:6379', FRONTEND_URL: origin,
   BETTER_AUTH_URL: origin, CORS_ORIGIN: origin, BETTER_AUTH_SECRET: secret(),
@@ -35,14 +35,41 @@ const environment = {
 };
 const check = command => ({ test: ['CMD-SHELL', command], interval: '3s', timeout: '4s', retries: 30 });
 const ready = { condition: 'service_healthy' };
+const mailKey = secret();
+const mailPort = cloud ? await availablePort() : null;
 const services = {
+  ...(cloud ? {
+    // All messages stay in this ephemeral test container. It has no provider credentials.
+    mailroom: {
+      image, environment: { EXPECTED: mailKey },
+      ports: ['127.0.0.1:' + mailPort + ':3499'],
+      command: ['bun', '-e', `
+        const messages = new Map();
+        Bun.serve({ port: 3499, async fetch(req) {
+          const url = new URL(req.url);
+          if (req.method === "GET") return Response.json(messages.get(url.searchParams.get("to")) ?? null);
+          const m = await req.json();
+          if (url.pathname !== "/v1/send" || req.headers.get("authorization") !== "Bearer " + process.env.EXPECTED ||
+            m.template !== "verification-code" || m.locale !== "en" || m.data.minutes !== 10 || !m.to.endsWith("@example.test"))
+            return new Response(null, {status:400});
+          if (m.to.startsWith("failed-")) return Response.json({status:"failed"});
+          if (m.to.startsWith("blocked-")) return Response.json({status:"suppressed"});
+          messages.set(m.to, m.data.code);
+          return Response.json({status:"sent"});
+        }});
+      `],
+      healthcheck: check('curl -fsS http://127.0.0.1:3499/'),
+    },
+  } : {}),
   postgres: {
     image: 'pgvector/pgvector:pg15', environment: { POSTGRES_PASSWORD: password, POSTGRES_DB: 'node_drop' },
     healthcheck: check('pg_isready -U postgres -d node_drop'),
   },
   redis: { image: 'redis:7-alpine', healthcheck: check('redis-cli ping') },
   nodedrop: {
-    image, environment: { ...environment, WORKER_MODE: 'api-only' },
+    image, environment: { ...environment, WORKER_MODE: 'api-only',
+      ...(cloud ? { MAILROOM_URL: 'http://mailroom:3499', MAILROOM_API_KEY: mailKey, CLOUD_RESERVED_SLUGS: "updates" } : {}),
+    },
     ports: ['127.0.0.1:' + localPort + ':5678'], depends_on: { postgres: ready, redis: ready },
     healthcheck: check('curl -fsS http://127.0.0.1:5678/health'),
   },
@@ -104,7 +131,11 @@ async function run() {
   base = 'http://127.0.0.1:' + localPort;
   if (cloud) {
     const { verifyCloud } = await import('./cloud-routing.mjs');
-    await verifyCloud(localPort);
+    await verifyCloud(localPort, async email => {
+      const url = new URL('http://127.0.0.1:' + mailPort);
+      url.searchParams.set('to', email);
+      return (await fetch(url)).json();
+    }, sql);
     const test = readFileSync(new URL('./cloud-billing.mjs', import.meta.url), 'utf8');
     const output = compose(['exec', '-T', 'nodedrop', 'bun', '-'], test);
     assert.ok(output.includes('PASS billing'), 'Billing lifecycle test did not complete');
