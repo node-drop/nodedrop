@@ -30,6 +30,12 @@ The Cloud test creates an isolated API, worker, Postgres and Redis. It uses Stri
 
 After verification, set `DISABLE_REGISTRATION=false` to open Free signup and recreate the API and worker. Check `/api/auth/setup-status` and the registration page on the login host. Registration is independent of paid checkout.
 
+## Mailroom
+
+The Cloud API reads an optional private `mailroom.env` beside the deployed Compose file. Store only `MAILROOM_URL=https://mailroom.xvelopers.com` and the NodeDrop project’s `MAILROOM_API_KEY` there. Keep the file outside the repository with mode 0600. The execution worker does not need these credentials. After rotating the key recreate only the API and confirm the Mailroom checklist returns product slug `nodedrop` and domain `nodedrop.app` before revoking the old key.
+
+Keep `auth.nodedrop.app` and `updates.nodedrop.app` reserved for the sending domains. The verification code template belongs to the auth stream. Never send real emails from local tests.
+
 ## Subscription setup
 
 Use the dedicated NodeDrop UK account under XVELOPERS LTD. Use its dedicated **NodeDrop sandbox** with a separate test database and the sandbox account ID. The setup command expects the display name **NodeDrop sandbox** for test and **NodeDrop** for live. Set `STRIPE_MODE=test`, `STRIPE_ACCOUNT_ID` and a temporary account-scoped `STRIPE_SETUP_KEY` in a private environment. The provisioning script checks the account ID, dashboard name and country. Run the preview first. For writes, set `STRIPE_SETUP_OUTPUT` to a new absolute file in a private directory outside the repository.

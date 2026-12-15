@@ -7,6 +7,8 @@ x-runtime: &runtime
   CONTAINER_NAME: node-drop
   NODEDROP_EDITION: cloud
   CLOUD_BASE_DOMAIN: nodedrop.app
+  # Mailroom owns the updates subdomain. The app already reserves auth.
+  CLOUD_RESERVED_SLUGS: "updates,${CLOUD_RESERVED_SLUGS:-}"
   FRONTEND_URL: https://cloud.nodedrop.app
   BETTER_AUTH_URL: https://cloud.nodedrop.app
   CORS_ORIGIN: https://cloud.nodedrop.app
@@ -47,6 +49,9 @@ services:
     cpus: 0.75
     image: ${NODEDROP_IMAGE:?Set the tested image}
     restart: unless-stopped
+    env_file:
+      - path: ./mailroom.env
+        required: false
     environment:
       <<: *runtime
       WORKER_MODE: api-only
@@ -68,7 +73,7 @@ services:
       traefik.http.routers.ndcloud.tls: "true"
       # Keep existing service hosts outside the wildcard even if their own router stops.
       traefik.http.routers.ndcloud.priority: "1"
-      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`) && !HostRegexp(`^(demo|demoapi|doc|docs|playground|www|staging)\.nodedrop\.app$$`)'
+      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`) && !HostRegexp(`^(auth|updates|demo|demoapi|doc|docs|playground|www|staging)\.nodedrop\.app$$`)'
       traefik.http.routers.ndcloud.service: ndcloud
       traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
   ndcloud-worker:
