@@ -13,7 +13,7 @@ import { admin } from "better-auth/plugins/admin";
 import { db } from "../db/client";
 import * as schema from "../db/schema/auth";
 import { cloud } from "../cloud/domains";
-import { ensurePersonalWorkspace } from "../cloud/personal-workspace";
+import { ensurePersonalWorkspace, provisionPersonalWorkspace, type WorkspaceTransaction } from "../cloud/personal-workspace";
 
 /**
  * Session expiration time in seconds (7 days)
@@ -50,10 +50,10 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Rate limiting
  * - Custom role plugin for ADMIN/USER assignment
  */
-export const auth = betterAuth({
+const createAuth = (tx?: WorkspaceTransaction, requested?: string) => betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
   
-  database: drizzleAdapter(db, {
+  database: drizzleAdapter(tx ?? db, {
     provider: "pg",
     schema: {
       user: schema.users,
@@ -139,9 +139,9 @@ export const auth = betterAuth({
   },
   
   // Admin plugin for role management
-  // First user automatically becomes admin, subsequent users get "user" role
+  // Public users own their workspace without receiving a platform admin role.
   plugins: [
-    admin()
+    admin({ defaultRole: "user" })
   ],
   
   // Trust host header for proxy setups
@@ -153,12 +153,30 @@ export const auth = betterAuth({
       create: {
         after: async (user) => {
           // Create a default workspace for new users
-          await ensurePersonalWorkspace(user.id);
+          if (tx) await provisionPersonalWorkspace(tx, user.id, requested);
+          else await ensurePersonalWorkspace(user.id);
         },
       },
     },
   },
 });
+
+export const auth = createAuth();
+
+// Return the session cookie only after both the account and its chosen address commit.
+// Better Auth converts API errors into responses, so roll those back explicitly.
+export async function cloudSignup(request: Request, requested: string) {
+  try {
+    return await db.transaction(async tx => {
+      const response = await createAuth(tx, requested).handler(request);
+      if (!response.ok) throw response;
+      return response;
+    });
+  } catch (error) {
+    if (error instanceof Response) return error;
+    throw error;
+  }
+}
 
 /**
  * Type inference for better-auth session

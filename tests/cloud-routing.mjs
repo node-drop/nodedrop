@@ -39,6 +39,7 @@ export async function verifyCloud(port) {
       email: secret() + "@example.test", password: secret() + "A!2", name,
     }});
     assert.equal(reply.status, 200, "signup");
+    assert.equal(JSON.parse(reply.text).user.role, "user", "public signup is never platform admin");
     assert.ok(reply.cookie, "host-only session expected");
     return reply.cookie;
   }
@@ -117,6 +118,37 @@ export async function verifyCloud(port) {
 
   const reserved = await open(await signup("Demo Customer"));
   assert.match(reserved.host, /^demo-[a-f0-9]{10}\.nodedrop\.test$/);
+  const lookup = "/api/auth/workspace-availability?slug=";
+  const available = async slug => {
+    const response = await call(central, lookup + encodeURIComponent(slug));
+    assert.equal(response.status, 200);
+    assert.match(response.cache, /no-store/);
+    return JSON.parse(response.text).available;
+  };
+  assert.equal((await call(x.host, lookup + "garden", first)).status, 404);
+  for (const slug of ["demo", "docs", "cloud", "name.", "-test", "xn--test", "nauman"]) {
+    assert.equal(await available(slug), false);
+  }
+  assert.equal(await available("garden-studio"), true);
+  const credentials = () => ({ name: "Team Owner", email: secret() + "@example.test", password: secret() + "A!2" });
+  const register = (user, workspaceSlug) => call(central, "/api/auth/sign-up/email", { json: { ...user, workspaceSlug } });
+  const candidates = [credentials(), credentials()];
+  assert.equal((await register(candidates[0], "cloud")).status, 400);
+  // Three automatic registrations already filled Better Auth’s ten-second burst window.
+  await new Promise(resolve => setTimeout(resolve, 10_100));
+  const race = await Promise.all(candidates.map(user => register(user, "garden-studio")));
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409], "one winner per address");
+  const winner = race.find(r => r.status === 200);
+  assert.equal(JSON.parse(winner.text).user.role, "user");
+  assert.equal((await open(winner.cookie)).host, "garden-studio." + root);
+  assert.equal(await available("garden-studio"), false);
+  const retry = race.findIndex(r => r.status === 409);
+  assert.equal(race[retry].cookie, undefined);
+  assert.equal(JSON.parse(race[retry].text).code, "WORKSPACE_ADDRESS_TAKEN");
+  const alternate = await register(candidates[retry], "garden-studio-2");
+  assert.equal(alternate.status, 200, "address conflict must not consume the email");
+  assert.equal((await open(alternate.cookie)).host, "garden-studio-2." + root);
+  console.log("PASS chosen workspace, availability, concurrent signups, safe retry and user role");
   const outstanding = await open(a);
   const signout = await call(x.host, "/api/auth/sign-out", { cookie: first.cookie, json: {} });
   assert.equal(signout.status, 200, "logout");

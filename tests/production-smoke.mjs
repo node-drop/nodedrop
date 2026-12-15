@@ -27,7 +27,7 @@ const cloud = process.argv.includes("--cloud");
 const origin = cloud ? "https://cloud.nodedrop.test" : "http://localhost:" + (localPort || 5678);
 const password = secret();
 const environment = {
-  ...(cloud ? { NODEDROP_EDITION: 'cloud', CLOUD_BASE_DOMAIN: 'nodedrop.test' } : {}),
+  ...(cloud ? { NODEDROP_EDITION: 'cloud', CLOUD_BASE_DOMAIN: 'nodedrop.test', AUTH_REGISTER_MAX_REQUESTS: '12' } : {}),
   NODE_ENV: 'production', DATABASE_URL: 'postgresql://postgres:' + password + '@postgres:5432/node_drop',
   REDIS_HOST: 'redis', REDIS_URL: 'redis://redis:6379', FRONTEND_URL: origin,
   BETTER_AUTH_URL: origin, CORS_ORIGIN: origin, BETTER_AUTH_SECRET: secret(),

@@ -8,9 +8,12 @@
  * Requirements: 15.1, 15.2, 12.1, 12.4, 11.1, 11.5, 6.1, 6.2, 6.3, 6.4, 6.5, 14.1, 14.2, 14.3, 14.4
  */
 
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import { toNodeHandler } from "better-auth/node";
-import { auth } from "../config/auth";
+import { auth, cloudSignup } from "../config/auth";
+import { cloud, workspaceLabel } from "../cloud/domains";
+import { workspaceAddressAvailable } from "../cloud/personal-workspace";
+import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole, AuthenticatedRequest } from "../middleware/auth";
 import { asyncHandler, AppError } from "../middleware/errorHandler";
 import { ApiResponse } from "../types/api";
@@ -67,7 +70,7 @@ router.get("/", (_req: Request, res: Response) => {
 router.get(
   "/setup-status",
   asyncHandler(async (req: Request, res: Response) => {
-    const status = await checkSetupStatus();
+    const status = cloud ? { needsSetup: false, isComplete: true } : await checkSetupStatus();
     
     const response: ApiResponse = {
       success: true,
@@ -391,6 +394,27 @@ router.post("/sign-in/*", loginRateLimiter);
  */
 router.post("/sign-up/*", registrationRateLimiter);
 
+if (cloud) {
+  router.get("/workspace-availability",
+    rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false }),
+    asyncHandler(async (req: Request, res: Response) => {
+      if (process.env.DISABLE_REGISTRATION === "true") return res.sendStatus(404);
+      const available = await workspaceAddressAvailable(req.query.slug);
+      return res.json({ available });
+    }),
+  );
+
+  router.post("/sign-up/email", asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
+    const slug = req.body?.workspaceSlug;
+    // Keep automatic allocation for existing clients that omit the optional field.
+    if (slug === undefined) return next();
+    if (!workspaceLabel(slug)) {
+      return res.status(400).json({ code: "INVALID_WORKSPACE_ADDRESS", message: "Choose a valid workspace address." });
+    }
+    await toNodeHandler((request: globalThis.Request) => cloudSignup(request, slug))(req, res);
+  }));
+}
+
 /**
  * Custom sign-out handler to ensure proper session cleanup
  * 
@@ -446,9 +470,6 @@ router.post("/sign-out", async (req: Request, res: Response) => {
   }
 });
 
-// Sign-up is now handled by better-auth with admin plugin
-// First user automatically becomes admin, subsequent users get "user" role
-
 /**
  * better-auth route handler
  * 
@@ -456,8 +477,6 @@ router.post("/sign-out", async (req: Request, res: Response) => {
  * - POST /api/auth/sign-in/email - Email/password login
  * - POST /api/auth/sign-out - Logout
  * - GET /api/auth/get-session - Get current session
- * 
- * Note: sign-up/email is handled separately above for role assignment
  * 
  * Requirements: 15.1
  */

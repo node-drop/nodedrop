@@ -1,6 +1,6 @@
 # NodeDrop Cloud
 
-Registration and login live at `https://cloud.nodedrop.app`. A successful signup creates a Free workspace, owner membership and default selection together. The server assigns a DNS-safe name based on the first name, adding a random suffix when needed. One wildcard DNS record covers all tenants. Reserve any additional service names with `CLOUD_RESERVED_SLUGS` before launch.
+Registration and login live at `https://cloud.nodedrop.app`. A successful signup creates a Free workspace, owner membership and default selection together. The registration form checks the chosen address at `/api/auth/workspace-availability`. The unique workspace slug is claimed in the same transaction as the account. If another user wins the address, the signup rolls back and the user can retry with the same email. Clients omitting `workspaceSlug` get an automatic address based on their first name, with a suffix if needed. One wildcard DNS record covers all tenants. Reserve any additional service names with `CLOUD_RESERVED_SLUGS` before launch.
 
 A workspace URL such as `https://nauman.nodedrop.app/billing` sends signed-out visitors through the central login. A single-use POST grants access to the selected host for a validated member. The ticket expires after 30 seconds. Each host has a separate secure, HTTP-only cookie for the same revocable session. Keep the editor and API on the same origin. Never log the handoff form, session cookies, Stripe signatures, or webhook bodies.
 
@@ -27,6 +27,8 @@ The Cloud test creates an isolated API, worker, Postgres and Redis. It uses Stri
 3. Validate with `docker compose --env-file /private/cloud.env -f deploy/cloud.compose.yml config --quiet`. Start the stack with the same arguments and `up -d --wait`. The API runs migrations. Verify the API and worker health before changing DNS. The low-priority router leaves exact host routes in place.
 4. Save the existing cloud CNAME and verify the previous Vercel deployment can be retired. After approval, route the proxied `cloud` record and a proxied wildcard `*` to the new origin. Leave the apex, www, demo, demoapi, docs and playground records unchanged. Check TLS, login, cookies, failed-login limits and membership denial using two separate test workspaces. Confirm the closed demo still has registration disabled.
 5. Keep this release in a restricted environment until external workload isolation, outbound network controls, email verification, and recovery are reviewed. Arbitrary Code execution, backup routes and public workflow webhook ingress are disabled on cloud workspace hosts. The Stripe endpoint is separate. Limit registration to the intended audience at the proxy before enabling it in the app. Existing self-hosted deployments omit `CLOUD_BASE_DOMAIN`.
+
+After verification, set `DISABLE_REGISTRATION=false` to open Free signup and recreate the API and worker. Check `/api/auth/setup-status` and the registration page on the login host. Registration is independent of paid checkout.
 
 ## Subscription setup
 
