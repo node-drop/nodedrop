@@ -362,15 +362,16 @@ export class TriggerService {
         .returning({ id: schema.workflows.id });
       if (!saved) throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
 
-      // Handle activation/deactivation
-      if (updates.active !== undefined) {
-        if (updates.active && workflow.active) {
-          await this.activateTrigger(workflowId, updatedTrigger);
-        } else {
-          await this.deactivateTrigger(workflowId, triggerId);
+      // Reconcile edits even when the caller did not toggle activation.
+      if (updatedTrigger.active && workflow.active) {
+        this.stopLocalTrigger(workflowId, triggerId);
+        if (currentTrigger.type !== updatedTrigger.type) {
+          await this.deactivateTrigger(workflowId, triggerId, true);
         }
+        await this.activateTrigger(workflowId, updatedTrigger);
+      } else {
+        await this.deactivateTrigger(workflowId, triggerId);
       }
-
 
       return updatedTrigger;
     } catch (error) {
@@ -501,10 +502,30 @@ export class TriggerService {
     const matches = exact ? [exact] : jobs.filter(job => job.triggerId === id);
     if (matches.length !== 1) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
     const job = matches[0];
-    const [removed] = await this.db.delete(schema.triggerJobs).where(and(
-      eq(schema.triggerJobs.id, job.id), this.jobScope(userId, workspaceId, true)
-    )).returning({ id: schema.triggerJobs.id });
-    if (!removed) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+    // Persist the disabled state in both representations. Otherwise the next
+    // workflow save can recreate the deleted schedule from the enabled node.
+    await this.db.transaction(async tx => {
+      const owned = and(eq(schema.workflows.id, job.workflowId), workflowScope(userId, workspaceId, true));
+      const [flow] = await tx.select({ triggers: schema.workflows.triggers, nodes: schema.workflows.nodes })
+        .from(schema.workflows).where(owned).for("update");
+      if (!flow) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      const [removed] = await tx.delete(schema.triggerJobs).where(and(
+        eq(schema.triggerJobs.id, job.id), eq(schema.triggerJobs.workflowId, job.workflowId),
+        eq(schema.triggerJobs.triggerId, job.triggerId), this.jobScope(userId, workspaceId, true)
+      )).returning({ id: schema.triggerJobs.id });
+      if (!removed) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      const triggers = Array.isArray(flow.triggers) ? flow.triggers : [];
+      const target = triggers.find(t => t.id === job.triggerId);
+      if (target) {
+        const nodes = Array.isArray(flow.nodes) ? flow.nodes : [];
+        const [saved] = await tx.update(schema.workflows).set({
+          triggers: triggers.map(t => t === target ? { ...t, active: false } : t),
+          nodes: nodes.map(n => n.id === target.nodeId ? { ...n, disabled: true } : n),
+          updatedAt: new Date(),
+        }).where(owned).returning({ id: schema.workflows.id });
+        if (!saved) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      }
+    });
     this.stopLocalTrigger(job.workflowId, job.triggerId);
     await global.scheduleJobManager?.syncWorkflowJobs(job.workflowId);
   }

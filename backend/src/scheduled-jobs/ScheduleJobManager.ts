@@ -1,3 +1,4 @@
+import { drainWorker } from "../utils/drainWorker";
 import { redisConnection } from "../config/execution";
 /**
  * ScheduleJobManager - Manages scheduled workflow executions using BullMQ
@@ -139,7 +140,7 @@ export class ScheduleJobManager {
                     throw error;
                 }
             },
-            { connection }
+            { connection, drainDelay: 1 }
         );
 
         // Initialize queue events
@@ -180,7 +181,7 @@ export class ScheduleJobManager {
 
     async shutdown(): Promise<void> {
         try {
-            await this.worker.close();
+            await drainWorker(this.worker);
             await this.scheduleQueue.close();
             await this.queueEvents.close();
             logger.info('ScheduleJobManager shut down');

@@ -165,7 +165,14 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   assert.equal((await a.call(logsPath)).logs.length, 1);
   await a.call(list + "/" + triggerId, null, [200], a.ws, "DELETE");
   await until(schedulers, "0");
-  console.log("PASS workspace isolation for log detail, deletion, schedule listing and removal");
+  const persisted = await a.call("workflows/" + schedule.id);
+  assert.equal(persisted.triggers.find(t => t.nodeId === "start").active, false);
+  assert.equal(persisted.nodes.find(n => n.id === "start").disabled, true);
+  await a.call("workflows/" + schedule.id, { nodes: persisted.nodes }, [200], a.ws, "PUT");
+  assert.equal(sql("select triggers->0->>'active' from workflows where id=" + id), "false");
+  assert.equal(sql("select count(*) from trigger_jobs where active and workflow_id=" + id), "0");
+  assert.equal(schedulers(), "0");
+  console.log("PASS workspace isolation for log detail, deletion, schedule listing and removal after resave");
   const cred = await a.call("credentials", { name: "Synthetic API", type: "httpBasicAuth",
     data: { username: "test", password: providerKey } });
   const request = { inputData: { main: [{ json: {} }] }, credentials: { httpBasicAuth: cred.id },

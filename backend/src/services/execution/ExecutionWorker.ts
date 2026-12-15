@@ -1,3 +1,4 @@
+import { drainWorker } from "../../utils/drainWorker";
 import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
 import { claimPause, persistPause, readPause } from "./WaitLifecycle";
 import { WaitStateManager } from "./WaitStateManager";
@@ -177,7 +178,7 @@ export class ExecutionWorker {
           }, () => this.processJob(job));
         },
         {
-          connection,
+          connection, drainDelay: 1,
           concurrency: this.concurrency,
         }
       );
@@ -223,7 +224,7 @@ export class ExecutionWorker {
     try {
       if (this.worker) {
         // Close the worker (waits for active jobs to complete)
-        await this.worker.close();
+        await drainWorker(this.worker);
       }
 
       if (this.queue) {

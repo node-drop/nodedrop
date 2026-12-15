@@ -1,3 +1,4 @@
+import { drainWorker } from "../../utils/drainWorker";
 import { workflowScope } from "./ExecutionAccess";
 import { redisConnection } from "../../config/execution";
 /**
@@ -128,7 +129,7 @@ export class WaitJobManager {
       async (job: Job<WaitJobData>) => {
         await this.processWaitJob(job);
       },
-      { connection }
+      { connection, drainDelay: 1 }
     );
 
     this.setupWorkerHandlers();
@@ -792,7 +793,7 @@ export class WaitJobManager {
         logger.info('Stopped cleanup job');
       }
 
-      await this.worker?.close();
+      if (this.worker) await drainWorker(this.worker);
       await this.waitQueue.close();
       logger.info('WaitJobManager shut down');
     } catch (error) {

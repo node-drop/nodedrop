@@ -40,6 +40,15 @@ function compose(commands, input) {
     input, encoding: "utf8", env, timeout: 150000, stdio: ["pipe", "pipe", "inherit"],
   }).trim();
 }
+function assertCleanStop(service) {
+  const ids = compose(["ps", "--all", "--quiet", service]).split("\n");
+  assert.ok(ids[0], "No container for " + service);
+  for (const id of ids) {
+    const status = execFileSync("docker", ["inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", id],
+      { encoding: "utf8" }).trim();
+    assert.equal(status, "exited 0", service + " did not drain cleanly (" + status + ")");
+  }
+}
 let database = "node_drop";
 const sql = input => compose(["exec", "-T", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
   "-U", "postgres", "-d", database], input);
@@ -357,6 +366,8 @@ async function restorePilot(flow, total) {
   assert.throws(() => unseal(archive, secret()));
   const started = Date.now();
   compose(["stop", "nodedrop", "nodedrop-worker"]);
+  assertCleanStop("nodedrop");
+  assertCleanStop("nodedrop-worker");
   database = "nd_restore_pilot";
   pg(["createdb", "-U", "postgres", database]);
   pg(["pg_restore", "-U", "postgres", "--no-owner", "--no-acl", "--single-transaction", "-d", database],
@@ -513,9 +524,11 @@ async function run() {
           assert.equal(refused.status, 503);
         } finally {
           await stopped;
+          assertCleanStop("nodedrop");
         }
       } else {
         compose([mode === "drain" ? "stop" : "kill", "nodedrop-worker"]);
+        if (mode === "drain") assertCleanStop("nodedrop-worker");
       }
       console.log("At stop", mode, sql("select node_id, status from node_executions where execution_id=" + id));
       if (mode !== "crash") assert.equal(status(), "SUCCESS");

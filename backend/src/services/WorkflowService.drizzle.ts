@@ -264,33 +264,6 @@ export class WorkflowServiceDrizzle {
     logger.info(`🔄 Trigger sync initiated for workflow ${workflowId} (async)`);
   }
 
-  /**
-   * Sync schedule jobs with ScheduleJobManager asynchronously
-   */
-  private syncScheduleJobsAsync(
-    workflowId: string,
-    normalizedTriggers?: any[],
-    activeChanged?: boolean
-  ): void {
-    const shouldSync = normalizedTriggers || activeChanged;
-
-    if (!global.scheduleJobManager || !shouldSync) {
-      return;
-    }
-
-    // Fire and forget - don't await
-    global.scheduleJobManager
-      .syncWorkflowJobs(workflowId)
-      .then(() => {
-        logger.info(`✅ Schedule jobs synced successfully for workflow ${workflowId}`);
-      })
-      .catch((error) => {
-        logger.error(`❌ Error syncing schedule jobs for workflow ${workflowId}:`, error);
-      });
-
-    logger.info(`🔄 Schedule job sync initiated for workflow ${workflowId} (async)`);
-  }
-
   async updateWorkflow(
     id: string,
     userId: string,
@@ -325,7 +298,6 @@ export class WorkflowServiceDrizzle {
       // Sync triggers and schedule jobs asynchronously
       const activeChanged = data.active !== undefined;
       this.syncTriggersAsync(id, normalizedTriggers, activeChanged);
-      this.syncScheduleJobsAsync(id, normalizedTriggers, activeChanged);
 
       return this.mapWorkflowToData(result[0]);
     } catch (error) {
