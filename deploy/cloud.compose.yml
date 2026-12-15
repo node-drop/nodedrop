@@ -65,9 +65,9 @@ services:
       traefik.docker.network: coolify
       traefik.http.routers.ndcloud.entrypoints: https
       traefik.http.routers.ndcloud.tls: "true"
-      # Exact routes for existing services take priority over the shared wildcard.
+      # Keep existing service hosts outside the wildcard even if their own router stops.
       traefik.http.routers.ndcloud.priority: "1"
-      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`)'
+      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`) && !HostRegexp(`^(demo|demoapi|doc|docs|playground|www|staging)\.nodedrop\.app$$`)'
       traefik.http.routers.ndcloud.service: ndcloud
       traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
   ndcloud-worker:
