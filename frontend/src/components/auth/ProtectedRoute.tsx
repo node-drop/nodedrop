@@ -1,3 +1,4 @@
+import { cloudRouting, openWorkspace } from '@/config/edition'
 /**
  * ProtectedRoute Component
  * 
@@ -27,8 +28,14 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requiredRole,
 }) => {
   const { isAuthenticated, isLoading, getCurrentUser, token } = useAuthStore()
-  const { sessionExpired, clearSessionExpired, handleSignOut } = useAuth()
+  const { sessionExpired, clearSessionExpired, handleSignOut, isAuthenticated: signedIn, isLoading: checkingSession } = useAuth()
   const location = useLocation()
+  const address = cloudRouting()
+  useEffect(() => {
+    if (!address || checkingSession) return
+    if (!address.slug && signedIn) openWorkspace()
+    if (address.slug && !requireAuth && !signedIn) window.location.replace(address.login + '/login')
+  }, [address, signedIn, checkingSession, requireAuth])
   const [hasTriedAuth, setHasTriedAuth] = React.useState(false)
 
   useEffect(() => {
@@ -47,6 +54,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   const { initialize: initializePinnedNodes } = usePinnedNodesStore()
   
   useEffect(() => {
+    if (address?.slug === null) return
     if (isAuthenticated && token && token !== 'guest-token') {
       // Initialize socket connection with current token
       socketService.initialize(token).catch(error => {
@@ -61,7 +69,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       // Disconnect socket when user is not authenticated
       socketService.disconnect()
     }
-  }, [isAuthenticated, token, initializePinnedNodes])
+  }, [address, isAuthenticated, token, initializePinnedNodes])
 
   /**
    * Handle session expiration - redirect to login (Requirements 10.5)
@@ -90,6 +98,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       </div>
     )
   }
+
+  if (address && ((!address.slug && isAuthenticated) || (address.slug && !requireAuth && !isAuthenticated))) return null
 
   // If session expired, redirect to login with message (Requirements 10.5)
   if (sessionExpired && requireAuth) {

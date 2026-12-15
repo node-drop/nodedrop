@@ -2,13 +2,14 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Layout, ProtectedRoute } from '@/components'
 import { GlobalToastProvider } from '@/components/providers/GlobalToastProvider'
 import { Toaster } from '@/components/ui/sonner'
-import { initializeEdition } from '@/config/edition'
+import { cloudRouting, initializeEdition } from '@/config/edition'
 
 import { AuthProvider, SidebarContextProvider, TeamProvider, ThemeProvider, WorkspaceProvider } from '@/contexts'
 import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router'
 import { Loader2 } from 'lucide-react'
 
 // Lazy load pages for better initial bundle size
+const BillingPage = lazy(() => import('@/pages/BillingPage'))
 const LoginPage = lazy(() => import('@/pages/LoginPage').then(m => ({ default: m.LoginPage })))
 const RegisterPage = lazy(() => import('@/pages/RegisterPage').then(m => ({ default: m.RegisterPage })))
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage').then(m => ({ default: m.ForgotPasswordPage })))
@@ -155,6 +156,7 @@ function App() {
                     }
                   >
                     <Route index element={<Navigate to="/workflows" replace />} />
+                    {cloudRouting()?.slug && <Route path="billing" element={<BillingPage />} />}
                     <Route path="workspace" element={<WorkspacePage />} />
                     <Route path="executions" element={<ExecutionsPage />} />
                     <Route path="backup" element={<BackupPage />} />

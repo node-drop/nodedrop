@@ -18,6 +18,7 @@ router.get("/", (req: Request, res: Response) => {
     success: true,
     data: {
       edition: editionConfig.getEdition(),
+      cloud: res.locals.cloud,
       features: editionConfig.getFeatures(),
     },
   });

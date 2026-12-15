@@ -1,5 +1,5 @@
 "use client"
-import { editionConfig } from "@/config/edition"
+import { cloudRouting, editionConfig } from "@/config/edition"
 import {
   Avatar,
   AvatarFallback,
@@ -27,6 +27,7 @@ import {
   Bell,
   Building2,
   ChevronsUpDown,
+  CreditCard,
   Database,
   Download,
   LogOut,
@@ -250,6 +251,12 @@ export function NavUser({
                   {currentWorkspace.name}
                 </DropdownMenuLabel>
                 <DropdownMenuGroup>
+                  {cloudRouting()?.slug && currentWorkspace.userRole === 'OWNER' && (
+                    <DropdownMenuItem onClick={() => navigate('/billing')}>
+                      <CreditCard />
+                      Billing
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={() => setShowManageMembers(true)}>
                     <Users />
                     Manage Members

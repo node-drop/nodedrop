@@ -3,6 +3,7 @@ import { claimPause, persistPause, readPause, stopPausedRun } from "./WaitLifecy
 import { carriesData, planDataFlow } from "./DataFlowPlan";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
 import { queueRequired } from "../../config/execution";
+import { cloud } from "../../cloud/domains";
 /**
  * RealtimeExecutionEngine - WebSocket-first execution engine
  * 
@@ -314,9 +315,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
             singleNodeMode: options?.singleNodeMode || false, // Flag for single node execution
         };
 
-        // Create execution record in database (unless saveToDatabase is false)
-        if (saveToDatabase) {
-            const inserted = await this.db
+        const insert = async (client: Pick<typeof this.db, "insert">) => {
+            const inserted = await client
                 .insert(schema.executions)
                 .values({
                     id: executionId,
@@ -332,6 +332,15 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     }),
                 }).onConflictDoNothing({ target: schema.executions.retryOf }).returning({ id: schema.executions.id });
             if (!inserted.length) throw new DuplicateRetryError();
+        };
+        if (cloud) {
+            const { reserveCloudRun } = await import("../../cloud/quota");
+            await this.db.transaction(async tx => {
+                if (saveToDatabase) await insert(tx);
+                await reserveCloudRun(options?.workspaceId, userId, tx);
+            });
+        } else if (saveToDatabase) {
+            await insert(this.db);
         } else {
             logger.info(`⏭️  Skipping database save for realtime execution ${executionId} (saveToDatabase: false)`, {
                 executionId,

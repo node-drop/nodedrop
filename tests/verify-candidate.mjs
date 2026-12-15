@@ -19,7 +19,7 @@ export function verifyCandidate(image, release, execute = run) {
   execute(process.execPath, ["--test", "tests/ops.test.mjs", "tests/release-gate.test.mjs"]);
   execute(process.execPath, ["tests/database-backup-smoke.mjs"]);
   const checks = [[], ["--parity"], ["--wait"], ["--triggers"], ["--backup"], ["--provider-cancel"], ["--interrupt"], ["--redis"], ["--schema"],
-    ["--isolation"], ["--catalog"], ["--alerts"], ["--browser"], ["--marketplace", "--ui"]];
+    ["--isolation"], ["--cloud"], ["--catalog"], ["--alerts"], ["--browser"], ["--marketplace", "--ui"]];
   if (release) checks.push(["--pilot"]);
   for (const flags of checks) {
     if (inspect() !== id) throw new Error("Candidate changed before testing");

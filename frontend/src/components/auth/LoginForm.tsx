@@ -1,3 +1,4 @@
+import { cloudRouting, openWorkspace } from '@/config/edition'
 /**
  * LoginForm Component
  * 
@@ -94,7 +95,8 @@ export const LoginForm: React.FC = () => {
       clearError()
       setIsSubmitting(true)
       await handleSignIn(data.email, data.password)
-      navigate('/workflows')
+      if (cloudRouting()) openWorkspace()
+      else navigate('/workflows')
     } catch (err) {
       if (err instanceof SignInError && err.status === 429) {
         setRetryAt(Date.now() + err.retryAfter * 1000)

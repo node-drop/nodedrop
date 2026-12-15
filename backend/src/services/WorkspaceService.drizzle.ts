@@ -1,7 +1,9 @@
+import { cloud, workspaceLabel } from '../cloud/domains';
+import { workflows } from '../db/schema/workflows';
 import { credentials, credentialShares } from '../db/schema/credentials';
-import { eq, and, inArray, sql } from 'drizzle-orm';
+import { count, inArray, eq, and, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { workspaces, workspaceMembers, workspaceInvitations } from '../db/schema/workspace';
+import { workspaces, workspaceMembers, workspaceInvitations, workspaceBilling } from '../db/schema/workspace';
 import { users } from '../db/schema/auth';
 import { logger } from '../utils/logger';
 import { AppError } from '../middleware/errorHandler';
@@ -49,91 +51,89 @@ export class WorkspaceServiceDrizzle {
     data: CreateWorkspaceRequest
   ): Promise<WorkspaceResponse> {
     try {
-      const userWorkspaces = await db.query.workspaceMembers.findMany({
-        where: and(
-          eq(workspaceMembers.userId, userId),
-          sql`upper(${workspaceMembers.role}) = 'OWNER'`
-        ),
-        with: {
-          workspace: {
-            columns: { plan: true },
+      return await db.transaction(async tx => {
+        // Serialize quota checks with concurrent workspace creation and signup repair.
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+        const userWorkspaces = await tx.query.workspaceMembers.findMany({
+          where: and(
+            eq(workspaceMembers.userId, userId),
+            sql`upper(${workspaceMembers.role}) = 'OWNER'`
+          ),
+          with: {
+            workspace: {
+              columns: { plan: true },
+            },
           },
-        },
-      });
+        });
 
-      let effectivePlan = 'free';
-      for (const membership of userWorkspaces) {
-        const plan = membership.workspace.plan;
-        if (plan === 'enterprise') {
-          effectivePlan = 'enterprise';
-          break;
-        } else if (plan === 'pro' && effectivePlan !== 'enterprise') {
-          effectivePlan = 'pro';
+        let effectivePlan = 'free';
+        for (const membership of userWorkspaces) {
+          const plan = membership.workspace.plan;
+          if (plan === 'enterprise') {
+            effectivePlan = 'enterprise';
+            break;
+          } else if (plan === 'pro' && effectivePlan !== 'enterprise') {
+            effectivePlan = 'pro';
+          }
         }
-      }
 
-      const planLimits = getWorkspacePlan(effectivePlan);
-      const ownedWorkspaceCount = userWorkspaces.length;
+        const planLimits = getWorkspacePlan(effectivePlan);
+        const ownedWorkspaceCount = userWorkspaces.length;
 
-      if (planLimits.maxWorkspaces !== -1 && ownedWorkspaceCount >= planLimits.maxWorkspaces) {
-        throw new AppError(
-          `Workspace limit reached. ${effectivePlan === 'free' ? 'Upgrade to Pro for more workspaces.' : 'Upgrade your plan for more workspaces.'}`,
-          403,
-          'WORKSPACE_LIMIT_REACHED'
-        );
-      }
+        if (planLimits.maxWorkspaces !== -1 && ownedWorkspaceCount >= planLimits.maxWorkspaces) {
+          throw new AppError(
+            `Workspace limit reached. ${effectivePlan === 'free' ? 'Upgrade to Pro for more workspaces.' : 'Upgrade your plan for more workspaces.'}`,
+            403,
+            'WORKSPACE_LIMIT_REACHED'
+          );
+        }
 
-      const slug = data.slug || WorkspaceServiceDrizzle.generateSlug(data.name);
+        const slug = data.slug || WorkspaceServiceDrizzle.generateSlug(data.name);
 
-      const existingWorkspace = await db.query.workspaces.findFirst({
-        where: eq(workspaces.slug, slug),
+        if (cloud && !workspaceLabel(slug)) throw new AppError("Invalid or reserved workspace address", 400, "INVALID_SLUG");
+        const newWorkspacePlanLimits = getWorkspacePlanForEdition('free', isCommunity());
+
+        const newWorkspace = await tx
+          .insert(workspaces)
+          .values({
+            name: data.name,
+            slug,
+            description: data.description || null,
+            ownerId: userId,
+            plan: 'free',
+            maxMembers: newWorkspacePlanLimits.maxMembers,
+            maxWorkflows: newWorkspacePlanLimits.maxWorkflows,
+            maxExecutionsPerMonth: newWorkspacePlanLimits.maxExecutionsPerMonth,
+            maxCredentials: newWorkspacePlanLimits.maxCredentials,
+          })
+          .onConflictDoNothing({ target: workspaces.slug })
+          .returning();
+
+        if (!newWorkspace[0]) {
+          throw new AppError('Workspace slug already exists', 409, 'SLUG_EXISTS');
+        }
+
+        await tx.insert(workspaceMembers).values({
+          workspaceId: newWorkspace[0].id,
+          userId,
+          role: 'OWNER',
+        });
+
+        const user = await tx.query.users.findFirst({
+          where: eq(users.id, userId),
+        });
+
+        if (user && !user.defaultWorkspaceId) {
+          await tx
+            .update(users)
+            .set({ defaultWorkspaceId: newWorkspace[0].id })
+            .where(eq(users.id, userId));
+        }
+
+        logger.info(`Workspace created: ${newWorkspace[0].id} by user ${userId}`);
+
+        return this.mapWorkspaceToResponse(newWorkspace[0]);
       });
-
-      if (existingWorkspace) {
-        throw new AppError('Workspace slug already exists', 400, 'SLUG_EXISTS');
-      }
-
-      const newWorkspacePlanLimits = getWorkspacePlanForEdition('free', isCommunity());
-
-      const newWorkspace = await db
-        .insert(workspaces)
-        .values({
-          name: data.name,
-          slug,
-          description: data.description || null,
-          ownerId: userId,
-          plan: 'free',
-          maxMembers: newWorkspacePlanLimits.maxMembers,
-          maxWorkflows: newWorkspacePlanLimits.maxWorkflows,
-          maxExecutionsPerMonth: newWorkspacePlanLimits.maxExecutionsPerMonth,
-          maxCredentials: newWorkspacePlanLimits.maxCredentials,
-        })
-        .returning();
-
-      if (!newWorkspace[0]) {
-        throw new Error('Failed to create workspace');
-      }
-
-      await db.insert(workspaceMembers).values({
-        workspaceId: newWorkspace[0].id,
-        userId,
-        role: 'OWNER',
-      });
-
-      const user = await db.query.users.findFirst({
-        where: eq(users.id, userId),
-      });
-
-      if (user && !user.defaultWorkspaceId) {
-        await db
-          .update(users)
-          .set({ defaultWorkspaceId: newWorkspace[0].id })
-          .where(eq(users.id, userId));
-      }
-
-      logger.info(`Workspace created: ${newWorkspace[0].id} by user ${userId}`);
-
-      return this.mapWorkspaceToResponse(newWorkspace[0]);
     } catch (error) {
       if (error instanceof AppError) throw error;
       logger.error('Error creating workspace:', error);
@@ -309,7 +309,10 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Only owners and admins can update workspace', 403, 'INSUFFICIENT_PERMISSIONS');
       }
 
-      if (data.slug) {
+      if (cloud && data.slug && data.slug !== (await db.query.workspaces.findFirst({ where: eq(workspaces.id, workspaceId) }))?.slug) {
+        throw new AppError("Cloud workspace addresses cannot be changed", 400, "IMMUTABLE_SLUG");
+      }
+      if (!cloud && data.slug) {
         const existingWorkspace = await db.query.workspaces.findFirst({
           where: and(
             eq(workspaces.slug, data.slug),
@@ -366,7 +369,17 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Only workspace owner can delete workspace', 403, 'INSUFFICIENT_PERMISSIONS');
       }
 
-      await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+      await db.transaction(async tx => {
+        if (cloud) {
+          await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, workspaceId)).for('update');
+          const [account] = await tx.select().from(workspaceBilling).where(eq(workspaceBilling.workspaceId, workspaceId));
+          if (account?.subscriptionId || account?.checkoutId) {
+            throw new AppError('Wait until your subscription or checkout ends before deleting this workspace.', 409, 'BILLING_ACTIVE');
+          }
+          await tx.delete(workspaceBilling).where(eq(workspaceBilling.workspaceId, workspaceId));
+        }
+        await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
+      });
 
       await db
         .update(users)
@@ -767,17 +780,26 @@ export class WorkspaceServiceDrizzle {
         return Math.round((current / max) * 100);
       };
 
+      const [[workflow], [credential], [member]] = await Promise.all([
+        db.select({ total: count() }).from(workflows).where(eq(workflows.workspaceId, workspaceId)),
+        db.select({ total: count() }).from(credentials).where(eq(credentials.workspaceId, workspaceId)),
+        db.select({ total: count() }).from(workspaceMembers).where(eq(workspaceMembers.workspaceId, workspaceId)),
+      ]);
+      const now = new Date();
+      const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+      const executionsThisMonth = cloud && (workspace.usageResetAt?.getTime() ?? 0) < start
+        ? 0 : workspace.currentMonthExecutions || 0;
       return {
-        workflowCount: 0,
-        credentialCount: 0,
-        memberCount: 0,
-        executionsThisMonth: workspace.currentMonthExecutions || 0,
+        workflowCount: workflow.total,
+        credentialCount: credential.total,
+        memberCount: member.total,
+        executionsThisMonth,
         limits,
         percentages: {
-          workflows: calcPercentage(0, limits.maxWorkflows),
-          credentials: calcPercentage(0, limits.maxCredentials),
-          members: calcPercentage(0, limits.maxMembers),
-          executions: calcPercentage(workspace.currentMonthExecutions || 0, limits.maxExecutionsPerMonth),
+          workflows: calcPercentage(workflow.total, limits.maxWorkflows),
+          credentials: calcPercentage(credential.total, limits.maxCredentials),
+          members: calcPercentage(member.total, limits.maxMembers),
+          executions: calcPercentage(executionsThisMonth, limits.maxExecutionsPerMonth),
         },
       };
     } catch (error) {

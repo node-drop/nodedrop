@@ -11,6 +11,8 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { cloud } from "./cloud/domains";
+import { cloudRouting } from "./cloud/routing";
 import helmet from "helmet";
 import path from "path";
 import { createServer } from "http";
@@ -172,6 +174,12 @@ app.use((req, res, next) => {
   }));
   trace.run({ requestId }, next);
 });
+if (cloud) {
+  app.use(cookieParser());
+  app.post("/api/billing/webhook", express.raw({ type: "application/json", limit: "512kb" }));
+  app.post("/cloud/accept", express.urlencoded({ extended: false, limit: "1kb" }));
+  app.use((req, res, next) => { cloudRouting(req, res, next).catch(next); });
+}
 
 // CORS configuration
 const corsOrigins = process.env.CORS_ORIGIN
@@ -198,7 +206,7 @@ const corsOriginFunction = (
 };
 
 app.use((req, res, next) => {
-  if (req.path.startsWith("/webhook")) return next();
+  if (cloud || req.path.startsWith("/webhook")) return next();
   cors({
     origin: corsOriginFunction,
     credentials: true,
@@ -211,7 +219,7 @@ app.use((req, res, next) => {
 });
 
 app.use(compression());
-app.use(cookieParser());
+if (!cloud) app.use(cookieParser());
 app.use("/webhook", webhookBodyParser);
 app.use(
   express.json({
@@ -239,11 +247,15 @@ app.get(["/health", "/readyz"], async (req, res) => {
     const nodes = await nodeService.getNodeTypes();
     const coreCount = nodeService.getCoreNodeCount();
     let queueStats = null;
+    let dedicatedWorkers: number | null = null;
     let queueStatus = "not_initialized";
 
     if (global.executionQueueService?.isConnected()) {
       try {
         queueStats = await global.executionQueueService.getQueueStats();
+        if (process.env.WORKER_MODE === "api-only") {
+          dedicatedWorkers = await global.executionQueueService.dedicatedWorkerCount();
+        }
         queueStatus = "ok";
       } catch {
         queueStatus = "error";
@@ -271,6 +283,7 @@ app.get(["/health", "/readyz"], async (req, res) => {
       },
       nodes: { registered_count: nodes.length, core_count: coreCount, status: coreCount > 0 && nodes.length > 0 ? "ok" : "no_nodes_registered" },
       queue: { status: queueStatus, stats: queueStats },
+      dedicatedWorkers,
       worker: workerStatus
         ? {
             status: workerStatus.isRunning ? "running" : "stopped",

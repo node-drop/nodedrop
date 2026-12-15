@@ -8,9 +8,15 @@
  * Requirements: 15.1, 15.2, 12.1, 12.4, 11.1, 11.5, 6.1, 6.2, 6.3, 6.4, 6.5, 14.1, 14.2, 14.3, 14.4
  */
 
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import { toNodeHandler } from "better-auth/node";
-import { auth } from "../config/auth";
+import { auth, cloudSignup } from "../config/auth";
+import { cloud, workspaceLabel } from "../cloud/domains";
+import {
+  registrationEmail, registrationEnabled, sendSignupCode, signupCookie, verifySignupCode,
+} from "../cloud/registration";
+import { workspaceAddressAvailable } from "../cloud/personal-workspace";
+import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole, AuthenticatedRequest } from "../middleware/auth";
 import { asyncHandler, AppError } from "../middleware/errorHandler";
 import { ApiResponse } from "../types/api";
@@ -55,11 +61,11 @@ router.get("/", (_req: Request, res: Response) => {
 router.get(
   "/setup-status",
   asyncHandler(async (req: Request, res: Response) => {
-    const status = await checkSetupStatus();
+    const status = cloud ? { needsSetup: false, isComplete: true } : await checkSetupStatus();
     
     const response: ApiResponse = {
       success: true,
-      data: { ...status, registrationEnabled: process.env.DISABLE_REGISTRATION !== "true" }
+      data: { ...status, registrationEnabled: registrationEnabled() }
     };
     
     res.json(response);
@@ -265,6 +271,42 @@ router.post("/sign-in/*", loginRateLimiter);
  */
 router.post("/sign-up/*", registrationRateLimiter);
 
+if (cloud) {
+  router.get("/workspace-availability",
+    rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false }),
+    asyncHandler(async (req: Request, res: Response) => {
+      if (!registrationEnabled()) return res.sendStatus(404);
+      const available = await workspaceAddressAvailable(req.query.slug);
+      return res.json({ available });
+    }),
+  );
+
+  const loginOrigin = cloud.login;
+  const requireRegistration = (req: Request, res: Response, next: NextFunction) => {
+    if (!registrationEnabled()) return res.status(403).json({ message: "Registration is currently closed." });
+    if (req.headers.origin !== loginOrigin || !req.is("application/json")) return res.sendStatus(403);
+    next();
+  };
+  const limit = (max: number, windowMs: number) => rateLimit({
+    max, windowMs, standardHeaders: true, legacyHeaders: false,
+    message: { message: "Too many attempts. Please try again later." },
+  });
+  router.post("/registration/send-code", requireRegistration, limit(15, 3_600_000), asyncHandler(sendSignupCode));
+  router.post("/registration/verify-code", requireRegistration, limit(40, 600_000), asyncHandler(verifySignupCode));
+
+  router.post("/sign-up/email", requireRegistration, asyncHandler(async (req: Request, res: Response) => {
+    const slug = req.body?.workspaceSlug;
+    const email = registrationEmail(req.body?.email);
+    if (!email || typeof req.body?.name !== "string" || !req.body.name.trim() || req.body.name.length > 128) {
+      return res.status(400).json({ message: "Enter a valid email address and name." });
+    }
+    if (!workspaceLabel(slug)) {
+      return res.status(400).json({ code: "INVALID_WORKSPACE_ADDRESS", message: "Choose a valid workspace address." });
+    }
+    await toNodeHandler((request: globalThis.Request) => cloudSignup(request, email, slug, req.cookies?.[signupCookie]))(req, res);
+  }));
+}
+
 /**
  * Custom sign-out handler to ensure proper session cleanup
  * 
@@ -320,9 +362,6 @@ router.post("/sign-out", async (req: Request, res: Response) => {
   }
 });
 
-// Sign-up is now handled by better-auth with admin plugin
-// First user automatically becomes admin, subsequent users get "user" role
-
 /**
  * better-auth route handler
  * 
@@ -330,8 +369,6 @@ router.post("/sign-out", async (req: Request, res: Response) => {
  * - POST /api/auth/sign-in/email - Email/password login
  * - POST /api/auth/sign-out - Logout
  * - GET /api/auth/get-session - Get current session
- * 
- * Note: sign-up/email is handled separately above for role assignment
  * 
  * Requirements: 15.1
  */

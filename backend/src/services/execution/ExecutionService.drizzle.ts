@@ -2,6 +2,7 @@ import { workflowScope, executionScope, authorizedWorkflow } from "./ExecutionAc
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION, isRunSnapshot } from "./RunSnapshot";
 import { queueRequired } from "../../config/execution";
 import { eq, and, inArray, desc, gte, lte, count } from 'drizzle-orm';
+import { cloud } from "../../cloud/domains";
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../../db/client';
 import { executions, executionHistory, nodeExecutions } from '../../db/schema/executions';
@@ -636,6 +637,7 @@ export class ExecutionServiceDrizzle {
         };
       }
 
+      if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(workspaceId, userId);
       // Direct execution (legacy mode)
       // Get node type info
       const nodeTypeInfo = await this.nodeService.getNodeSchema(node.type);

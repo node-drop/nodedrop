@@ -10,6 +10,8 @@
  */
 
 import 'dotenv/config';
+import { randomUUID } from "node:crypto";
+import { getExecutionQueueService } from "./services/execution/ExecutionQueueService";
 import './config/production';
 import { writeFileSync, rmSync, renameSync } from 'node:fs';
 import { WaitJobManager, setWaitJobManager } from "./services/execution/WaitJobManager";
@@ -61,8 +63,17 @@ async function startWorker() {
     });
 
     // Headless liveness, independent of the API HTTP health check.
+    const queue = getExecutionQueueService();
+    const instance = randomUUID();
+    let pending = false;
     const pulse = () => {
       const status = worker.getStatus();
+      if (!pending) {
+        pending = true;
+        void queue.updateWorkerHeartbeat(instance, status.isRunning)
+          .catch(() => logger.warn("Worker heartbeat unavailable"))
+          .finally(() => { pending = false; });
+      }
       if (!status.isRunning) {
         rmSync(heartbeatFile, { force: true });
         return;
@@ -94,6 +105,7 @@ async function startWorker() {
       try {
         clearInterval(heartbeat);
         rmSync(heartbeatFile, { force: true });
+        void queue.updateWorkerHeartbeat(instance, false).catch(() => {});
         await worker.stop();
         await waits.shutdown();
         logger.info('✅ Worker stopped');

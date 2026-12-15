@@ -142,7 +142,7 @@ print(json.dumps(results))`,
   execute: async function (
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
-    if (process.env.NODE_ENV === "production") {
+    if (process.env.NODE_ENV === "production" || process.env.CLOUD_BASE_DOMAIN) {
       throw new Error("Code execution is disabled until an isolated runner is configured");
     }
     const language = (await this.getNodeParameter("language")) as string;

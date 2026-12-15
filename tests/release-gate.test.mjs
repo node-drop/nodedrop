@@ -36,6 +36,7 @@ test("the release runs every pull request drill and the pilot", () => {
     return calls;
   }
   const pr = collect(false);
+  assert.ok(pr.flat().includes("--cloud"));
   assert.ok(pr.flat().includes("--marketplace"));
   assert.ok(pr.flat().includes("--wait"));
   assert.ok(pr.flat().includes("--triggers"));

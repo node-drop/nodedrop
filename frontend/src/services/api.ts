@@ -1,3 +1,4 @@
+import { cloudRouting } from '@/config/edition'
 import { env } from "@/config/env";
 import { ApiError, ApiResponse, RequestConfig } from "@/types";
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from "axios";
@@ -29,7 +30,7 @@ class ApiClient {
         }
         
         // Add workspace header if available
-        const workspaceId = this.getWorkspaceId();
+        const workspaceId = cloudRouting() ? null : this.getWorkspaceId();
         if (workspaceId) {
           config.headers['x-workspace-id'] = workspaceId;
         }

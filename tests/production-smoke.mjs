@@ -12,6 +12,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const image = process.argv[2] || "nodedrop-candidate:local";
 assert.match(image, /^[a-z0-9._:/-]+$/i);
+if (process.argv.includes("--cloud")) {
+  await import("./cloud-smoke.mjs");
+  process.exit(0);
+}
 const project = "ndtest" + randomBytes(6).toString("hex");
 const directory = mkdtempSync(join(tmpdir(), project));
 const override = join(directory, "test.yml");
@@ -250,7 +254,7 @@ async function verifyUpgrade(previous) {
   writeFileSync(override, targetConfig);
   start();
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.equal(count(), 6);
+  assert.equal(count(), 7);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal((await owner.call("workflows/" + flow.id)).name, flow.name);
   const record = await owner.call("executions/" + id);
@@ -261,7 +265,7 @@ async function verifyUpgrade(previous) {
   await checkFixture();
   const afterUpgrade = await completeJob();
   assert.notEqual(afterUpgrade, id);
-  console.log("PASS migration 0005 and replay preserved login, workspace, workflow, history and new execution");
+  console.log("PASS migrations through 0006 and replay preserved login, workspace, workflow, history and new execution");
 
   // A cloned, interrupted migration already created the column, but contains
   // two synthetic rows claiming the same retry parent. The index must fail.
@@ -281,7 +285,7 @@ async function verifyUpgrade(previous) {
   sql("update executions set retry_of=null where retry_of='synthetic-parent'");
   assert.match(partial(), /UPGRADED/);
   assert.match(partial(), /UPGRADED/);
-  assert.equal(count(), 6);
+  assert.equal(count(), 7);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal(fingerprint(), baseline);
   database = sourceDb;
@@ -444,12 +448,19 @@ async function run() {
   assert.ok(Date.now() - heartbeat.timestamp < 30000);
   exec("nodedrop-worker", "sh", "-ec", "test -w temp && test -w logs && test -w custom-nodes && ! grep -qi ':162E ' /proc/net/tcp /proc/net/tcp6");
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 6);
+  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 7);
   // Package definitions in memory are not global installations in the database.
   const coreCount = health.nodes.core_count ?? health.nodes.registered_count;
   assert.ok(coreCount > 0 && coreCount <= health.nodes.registered_count);
   assert.equal(Number(sql("select count(*) from nodes where workspace_id is null")), coreCount);
   if (process.argv.includes("--schema")) {
+    const history = readFileSync(new URL("./branch-upgrade.mjs", import.meta.url), "utf8");
+    for (const [variant, database] of [["billing", "nd_cloud_history"], ["retry", "nd_retry_history"]]) {
+      exec("postgres", "createdb", "-U", "postgres", database);
+      const output = compose(["exec", "-T", "nodedrop", "bun", "-", variant], history);
+      assert.ok(output.includes("PASS migration and replay from 0005_" + (variant === "billing" ? "workspace_billing" : "execution_retry")));
+      console.log(output);
+    }
     exec("postgres", "createdb", "-U", "postgres", "nd_schema_drill");
     const script = readFileSync(new URL("./schema-drill.mjs", import.meta.url), "utf8");
     console.log(compose(["exec", "-T", "nodedrop", "bun", "-"], script));

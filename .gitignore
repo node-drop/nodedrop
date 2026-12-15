@@ -5,6 +5,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # Environment variables
+deploy/*.env
+deploy/*.env.*
 .env
 .env.local
 .env.development.local
