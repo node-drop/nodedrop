@@ -3,6 +3,8 @@
 name: nodedrop-cloud
 x-runtime: &runtime
   NODE_ENV: production
+  # Select the existing local Docker database profile for the private Compose network.
+  CONTAINER_NAME: node-drop
   NODEDROP_EDITION: cloud
   CLOUD_BASE_DOMAIN: nodedrop.app
   FRONTEND_URL: https://cloud.nodedrop.app
