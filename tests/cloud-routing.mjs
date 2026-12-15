@@ -202,7 +202,7 @@ export async function verifyCloud(port, readCode, sql) {
   assert.equal((await open(winner.cookie)).host, "garden-studio." + root);
   assert.equal(await available("garden-studio"), false);
   const retry = race.findIndex(r => r.status === 409);
-  assert.equal(race[retry].cookie, undefined);
+  assert.ok(!race[retry].cookie, "rolled-back signup must not set a session cookie");
   assert.equal(JSON.parse(race[retry].text).code, "WORKSPACE_ADDRESS_TAKEN");
   const alternate = await register(candidates[retry], "garden-studio-2", grants[retry]);
   assert.equal(alternate.status, 200, "address conflict must not consume the email");

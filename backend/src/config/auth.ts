@@ -193,7 +193,13 @@ export async function cloudSignup(request: Request, email: string, slug: string,
       return response;
     });
   } catch (error) {
-    if (error instanceof Response) return error;
+    if (error instanceof Response) {
+      // A late workspace conflict can occur after Better Auth prepares the
+      // session cookie. The transaction rolled back, so no cookie may escape.
+      const headers = new Headers(error.headers);
+      headers.delete("set-cookie");
+      return new Response(error.body, { status: error.status, headers });
+    }
     throw error;
   }
 }

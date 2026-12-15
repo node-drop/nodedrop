@@ -1,0 +1,99 @@
+# Private Coolify rehearsal. Leave domains, port mappings and the shared
+# proxy network empty. Coolify generates fresh keys for this resource.
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      GIT_SHA: ${SOURCE_COMMIT:-local}
+  labels:
+    traefik.enable: "false"
+  restart: unless-stopped
+  networks: [rehearsal]
+  mem_limit: 768m
+  cpus: 0.75
+  stop_grace_period: 50s
+
+x-settings: &settings
+  NODE_ENV: production
+  CONTAINER_NAME: node-drop
+  NODEDROP_EDITION: community
+  DATABASE_URL: postgresql://postgres:${SERVICE_PASSWORD_64_DATABASE}@stage-db:5432/node_drop
+  REDIS_URL: redis://stage-redis:6379
+  REDIS_HOST: stage-redis
+  BETTER_AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
+  JWT_SECRET: ${SERVICE_PASSWORD_64_JWT}
+  CREDENTIAL_ENCRYPTION_KEY: ${SERVICE_HEX_64_CIPHER}
+  FRONTEND_URL: http://localhost:5678
+  BETTER_AUTH_URL: http://localhost:5678
+  CORS_ORIGIN: http://localhost:5678
+  GENERATE_NODE_EMBEDDINGS: "false"
+  DISABLE_REGISTRATION: "true"
+  STRIPE_MODE: "off"
+
+services:
+  stage-db:
+    image: pgvector/pgvector:pg15
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [rehearsal]
+    volumes: [stage-database:/var/lib/postgresql/data]
+    labels:
+      traefik.enable: "false"
+    environment:
+      POSTGRES_DB: node_drop
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_64_DATABASE}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "node_drop"]
+      interval: 5s
+      retries: 20
+
+  stage-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 192m
+    networks: [rehearsal]
+    volumes: [stage-queue:/data]
+    labels:
+      traefik.enable: "false"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  stage-api:
+    <<: *app
+    environment:
+      <<: *settings
+      WORKER_MODE: api-only
+    depends_on:
+      stage-db: {condition: service_healthy}
+      stage-redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5678/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  stage-worker:
+    <<: *app
+    command: ["bun", "src/worker.ts"]
+    environment:
+      <<: *settings
+      WORKER_MODE: worker-only
+      EXECUTION_WORKER_CONCURRENCY: "3"
+    depends_on:
+      stage-api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (Date.now() - require('node:fs').statSync('/tmp/worker-heartbeat').mtimeMs > 30000) process.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  rehearsal:
+    internal: true
+volumes:
+  stage-database:
+  stage-queue:
