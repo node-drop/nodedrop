@@ -90,7 +90,8 @@ export const requireWorkspace = async (
       }
     });
 
-    if (!membership) {
+    const role = membership?.role?.toUpperCase();
+    if (!membership || !role || !["OWNER", "ADMIN", "MEMBER", "VIEWER"].includes(role)) {
       return next(new AppError(
         "User does not have access to this workspace",
         403,
@@ -113,7 +114,7 @@ export const requireWorkspace = async (
       workspaceId: workspace.id,
       workspaceSlug: workspace.slug,
       workspaceName: workspace.name,
-      userRole: (membership.role?.toUpperCase() || "MEMBER") as any,
+      userRole: role,
       plan: workspace.plan as any,
       limits: {
         maxMembers: workspace.maxMembers ?? 10,
@@ -325,7 +326,7 @@ export const optionalWorkspace = async (
     }
 
     next();
-  } catch (error) {
+  } catch {
     // Silently continue without workspace context
     next();
   }

@@ -4,12 +4,25 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import { eq, and } from 'drizzle-orm';
 import { db } from '../../db/client';
+import { workflows } from '../../db/schema/workflows';
+import type { WorkspaceContext } from '../../types/workspace.types';
+
 import { workflowGitConfigs } from '../../db/schema/git';
 import { AppError } from '../../utils/errors';
 import { getCredentialService } from '../CredentialService.factory';
 import { logger } from '../../utils/logger';
 import { getWorkflowRepoPath } from '../../config/git';
 import { WorkflowSerializer, WorkflowData, WorkflowFiles } from '../WorkflowSerializer';
+
+const gitProviders = new Map<string, GitCredentials['provider']>([
+  ['githubOAuth2', 'github'], ['githubPAT', 'github'],
+  ['gitlabOAuth2', 'gitlab'], ['gitlabPAT', 'gitlab'],
+  ['bitbucketOAuth2', 'bitbucket'], ['bitbucketPAT', 'bitbucket'],
+] as const);
+
+export function isGitCredential(type: string): boolean {
+  return gitProviders.has(type);
+}
 
 /**
  * Git connection configuration
@@ -150,8 +163,40 @@ export interface HistoryOptions {
 export class GitService {
   private workflowSerializer: WorkflowSerializer;
 
-  constructor() {
+  constructor(private readonly workspace: Pick<WorkspaceContext, 'workspaceId' | 'userRole'>) {
     this.workflowSerializer = new WorkflowSerializer();
+  }
+
+  private async authorize(workflowId: string, userId: string, write: boolean) {
+    if (!userId || !this.workspace?.workspaceId || !['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'].includes(this.workspace.userRole)) {
+      throw new AppError('Workspace access required', 403, 'FORBIDDEN');
+    }
+    if (write && this.workspace.userRole === 'VIEWER') {
+      throw new AppError('Insufficient workspace permissions', 403, 'FORBIDDEN');
+    }
+    const owner = await db.query.workflows.findFirst({
+      columns: { id: true },
+      where: and(eq(workflows.id, workflowId), eq(workflows.userId, userId),
+        eq(workflows.workspaceId, this.workspace.workspaceId)),
+    });
+    if (!owner) throw new AppError('Workflow not found', 404, 'NOT_FOUND');
+  }
+
+  private async loadCredential(credentialId: string, userId: string): Promise<GitCredentials> {
+    const credential = await getCredentialService().getCredential(credentialId, userId, {
+      workspaceId: this.workspace.workspaceId,
+    });
+    if (!credential) throw new AppError('Git credential not found', 404, 'NOT_FOUND');
+    const provider = gitProviders.get(credential.type);
+    if (!provider) throw new AppError('A Git OAuth2 or PAT credential is required', 400, 'INVALID_CREDENTIAL');
+    const pat = credential.type.endsWith('PAT');
+    const token = pat ? credential.data?.token : credential.data?.accessToken;
+    if (!token) throw new AppError('Reconnect the Git credential', 400, 'INVALID_CREDENTIAL');
+    return {
+      type: pat ? 'personal_access_token' : 'oauth', token, provider,
+      refreshToken: pat ? undefined : credential.data.refreshToken,
+      expiresAt: credential.expiresAt || undefined,
+    };
   }
 
   /**
@@ -161,47 +206,14 @@ export class GitService {
   private async getWorkflowCredentials(workflowId: string, userId: string) {
     // Get config with credential reference
     const config = await db.query.workflowGitConfigs.findFirst({
-      where: eq(workflowGitConfigs.workflowId, workflowId),
+      where: and(eq(workflowGitConfigs.workflowId, workflowId), eq(workflowGitConfigs.userId, userId)),
     });
 
     if (!config || !config.credentialId) {
       throw new AppError('No credentials configured for this workflow', 401);
     }
 
-    // Get credential from unified credentials table
-    const credentialService = getCredentialService();
-    const credential = await credentialService.getCredential(
-      config.credentialId,
-      userId
-    );
-
-    if (!credential) {
-      throw new AppError('Git credentials not found. Please reconnect to the repository.', 401);
-    }
-
-    // Determine credential type and extract token
-    const isPAT = credential.type.endsWith('PAT');
-    const token = isPAT ? credential.data.token : credential.data.accessToken;
-    
-    // Map credential type to provider
-    const providerMap: Record<string, string> = {
-      'githubOAuth2': 'github',
-      'githubPAT': 'github',
-      'gitlabOAuth2': 'gitlab',
-      'gitlabPAT': 'gitlab',
-      'bitbucketOAuth2': 'bitbucket',
-      'bitbucketPAT': 'bitbucket',
-    };
-
-    const provider = providerMap[credential.type] || 'github';
-
-    return {
-      type: isPAT ? ('personal_access_token' as const) : ('oauth' as const),
-      token,
-      provider: provider as 'github' | 'gitlab' | 'bitbucket',
-      refreshToken: isPAT ? undefined : credential.data.refreshToken,
-      expiresAt: credential.expiresAt || undefined,
-    };
+    return this.loadCredential(config.credentialId, userId);
   }
 
   /**
@@ -218,6 +230,7 @@ export class GitService {
     workflowId: string,
     userId: string
   ): Promise<GitRepositoryInfo> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Initializing Git repository for workflow ${workflowId}`);
 
@@ -243,8 +256,7 @@ export class GitService {
       await fs.ensureDir(repoPath);
       const files = await fs.readdir(repoPath);
       if (files.length > 0) {
-        // Clean up existing files
-        await fs.emptyDir(repoPath);
+        throw new AppError('Existing Git files require recovery before initialization', 409, 'REPOSITORY_NOT_EMPTY');
       }
 
       // Initialize Git repository
@@ -317,6 +329,7 @@ export class GitService {
     userId: string,
     config: GitConnectionConfig
   ): Promise<GitRepositoryInfo> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Connecting workflow ${workflowId} to Git repository`);
 
@@ -325,6 +338,7 @@ export class GitService {
         throw new AppError('Invalid repository URL', 400);
       }
 
+      const credentials = await this.loadCredential(config.credentialId, userId);
       // Get or create local repository configuration
       let gitConfigRecord = await db.query.workflowGitConfigs.findFirst({
         where: and(
@@ -352,41 +366,6 @@ export class GitService {
 
       logger.info(`Git configuration stored for workflow ${workflowId}`);
 
-      // Get credential directly from CredentialService for testing
-      const credentialService = getCredentialService();
-      const credential = await credentialService.getCredential(
-        config.credentialId,
-        userId
-      );
-
-      if (!credential) {
-        throw new AppError('Git credentials not found', 404);
-      }
-
-      // Determine credential type and extract token
-      const isPAT = credential.type.endsWith('PAT');
-      const token = isPAT ? credential.data.token : credential.data.accessToken;
-      
-      // Map credential type to provider
-      const providerMap: Record<string, string> = {
-        'githubOAuth2': 'github',
-        'githubPAT': 'github',
-        'gitlabOAuth2': 'gitlab',
-        'gitlabPAT': 'gitlab',
-        'bitbucketOAuth2': 'bitbucket',
-        'bitbucketPAT': 'bitbucket',
-      };
-
-      const provider = providerMap[credential.type] || 'github';
-
-      const credentials = {
-        type: isPAT ? ('personal_access_token' as const) : ('oauth' as const),
-        token,
-        provider: provider as 'github' | 'gitlab' | 'bitbucket',
-        refreshToken: isPAT ? undefined : credential.data.refreshToken,
-        expiresAt: credential.expiresAt || undefined,
-      };
-
       // Test connection by attempting to list remote refs
       try {
         await this.testConnection(
@@ -395,11 +374,7 @@ export class GitService {
           credentials
         );
       } catch (error) {
-        // Clean up config on connection failure
-        await db
-          .delete(workflowGitConfigs)
-          .where(eq(workflowGitConfigs.workflowId, workflowId));
-        
+        // Preserve the existing repository configuration when a reconnect fails.
         logger.error('Git connection test failed:', {
           workflowId,
           error: error instanceof Error ? error.message : 'Unknown error',
@@ -512,7 +487,7 @@ export class GitService {
               // Don't fail the connection - user can resolve this later
             }
           }
-        } catch (refError) {
+        } catch {
           // Remote branch doesn't exist - this is fine
           logger.info(`Remote branch doesn't exist yet, will be created on first push`);
         }
@@ -562,6 +537,7 @@ export class GitService {
     workflowId: string,
     userId: string
   ): Promise<void> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Disconnecting Git repository for workflow ${workflowId}`);
 
@@ -601,6 +577,7 @@ export class GitService {
         .update(workflowGitConfigs)
         .set({
           connected: false,
+          credentialId: null,
           repositoryUrl: '',
           lastError: null,
           updatedAt: new Date(),
@@ -634,6 +611,7 @@ export class GitService {
     workflowId: string,
     userId: string
   ): Promise<GitRepositoryInfo | null> {
+    await this.authorize(workflowId, userId, false);
     try {
       const gitConfigRecord = await db.query.workflowGitConfigs.findFirst({
         where: and(
@@ -681,6 +659,7 @@ export class GitService {
     userId: string,
     environment?: 'development' | 'staging' | 'production'
   ): Promise<Partial<WorkflowData>> {
+    await this.authorize(workflowId, userId, false);
     try {
       logger.info(`Loading workflow from Git for workflow ${workflowId}${environment ? ` (environment: ${environment}, file: workflow-${environment}.json)` : ''}`);
 
@@ -778,6 +757,7 @@ export class GitService {
     currentWorkflow?: WorkflowData,
     environment?: 'development' | 'staging' | 'production'
   ): Promise<GitStatus> {
+    await this.authorize(workflowId, userId, Boolean(currentWorkflow));
     try {
       logger.debug(`Getting Git status for workflow ${workflowId}`);
 
@@ -892,6 +872,7 @@ export class GitService {
           logger.debug(`Generated workflow files: ${Object.keys(workflowFiles).join(', ')}`);
           
           for (const [filename, content] of Object.entries(workflowFiles)) {
+            if (content === undefined) continue;
             const filePath = path.join(repoPath, filename);
             await fs.writeFile(filePath, content, 'utf-8');
             logger.debug(`Wrote ${filename} for change detection`);
@@ -937,7 +918,7 @@ export class GitService {
         let isStaged = false;
 
         // Determine change type based on status codes
-        if (HEADStatus === 0 && WorkdirStatus === 1) {
+        if (HEADStatus === 0 && WorkdirStatus !== 0) {
           // File added (not in HEAD, present in workdir)
           changeType = 'added';
           isStaged = StageStatus === 2; // Staged if StageStatus is 2
@@ -971,8 +952,7 @@ export class GitService {
       logger.error('Failed to detect changes:', {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
-      // Return empty changes array on error rather than failing
-      return [];
+      throw new AppError('Unable to read working tree', 500);
     }
   }
 
@@ -990,8 +970,10 @@ export class GitService {
     workflowId: string,
     userId: string,
     filePath: string,
-    currentWorkflow?: WorkflowData
+    currentWorkflow?: WorkflowData,
+    environment?: 'development' | 'staging' | 'production'
   ): Promise<{ oldContent: string | null; newContent: string | null }> {
+    await this.authorize(workflowId, userId, false);
     try {
       const repoPath = getWorkflowRepoPath(workflowId);
 
@@ -1000,17 +982,22 @@ export class GitService {
         throw new AppError('Git repository not found', 404);
       }
 
+      // Only preview top-level files produced by the workflow serializer.
+      if (!/^(?:workflow(?:-(?:development|staging|production))?\.json|metadata\.json|nodes\.json|README\.md)$/.test(filePath)) {
+        throw new AppError('Unsupported Git preview file', 400, 'INVALID_FILE');
+      }
       // Get the old content from HEAD
       let oldContent: string | null = null;
       try {
+        const oid = await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
         const headContent = await git.readBlob({
           fs,
           dir: repoPath,
-          oid: 'HEAD',
+          oid,
           filepath: filePath,
         });
         oldContent = new TextDecoder().decode(headContent.blob);
-      } catch (error) {
+      } catch {
         // File might not exist in HEAD (new file)
         logger.debug(`File ${filePath} not found in HEAD, treating as new file`);
       }
@@ -1022,7 +1009,7 @@ export class GitService {
       // If current workflow is provided, serialize it first
       if (currentWorkflow) {
         try {
-          const workflowFiles = await this.workflowSerializer.workflowToFiles(currentWorkflow);
+          const workflowFiles = await this.workflowSerializer.workflowToFiles(currentWorkflow, environment);
           if (filePath in workflowFiles) {
             const content = workflowFiles[filePath as keyof WorkflowFiles];
             if (content !== undefined) {
@@ -1038,6 +1025,7 @@ export class GitService {
 
       // If not from current workflow, read from disk
       if (newContent === null && (await fs.pathExists(workingFilePath))) {
+        if (!(await fs.lstat(workingFilePath)).isFile()) throw new AppError('Invalid Git preview file', 400);
         newContent = await fs.readFile(workingFilePath, 'utf-8');
       }
 
@@ -1081,7 +1069,7 @@ export class GitService {
           dir: repoPath,
           ref: `${remoteName}/${branch}`,
         });
-      } catch (error) {
+      } catch {
         // Remote branch might not exist yet (first push)
         logger.debug('Remote branch not found, assuming all commits are ahead');
         return localCommits.length;
@@ -1129,7 +1117,7 @@ export class GitService {
           dir: repoPath,
           ref: `${remoteName}/${branch}`,
         });
-      } catch (error) {
+      } catch {
         // Remote branch might not exist yet
         logger.debug('Remote branch not found, behind count is 0');
         return 0;
@@ -1272,6 +1260,7 @@ export class GitService {
     workflow: WorkflowData,
     environment?: 'development' | 'staging' | 'production'
   ): Promise<GitCommit> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Creating commit for workflow ${workflowId}${environment ? ` (environment: ${environment})` : ''}`);
 
@@ -1312,6 +1301,7 @@ export class GitService {
 
       // Write workflow files to repository
       for (const [filename, content] of Object.entries(workflowFiles)) {
+        if (content === undefined) continue;
         const filePath = path.join(repoPath, filename);
         await fs.writeFile(filePath, content, 'utf-8');
         logger.debug(`Wrote file: ${filename}${environment ? ` (for environment: ${environment})` : ''}`);
@@ -1485,6 +1475,7 @@ export class GitService {
     userId: string,
     options?: PushOptions
   ): Promise<PushResult> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Pushing commits for workflow ${workflowId}`);
 
@@ -1691,6 +1682,7 @@ export class GitService {
     options?: PullOptions,
     environment?: 'development' | 'staging' | 'production'
   ): Promise<PullResult> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Pulling changes for workflow ${workflowId}`);
 
@@ -1888,7 +1880,7 @@ export class GitService {
         }
 
         // Deserialize workflow from files
-        const updatedWorkflow = await this.workflowSerializer.filesToWorkflow(workflowFiles);
+        await this.workflowSerializer.filesToWorkflow(workflowFiles);
 
         // Update sync status (Requirement 7.2)
         await db
@@ -1930,7 +1922,7 @@ export class GitService {
             });
 
             // Files with conflicts will have specific status codes
-            for (const [filepath, HEADStatus, WorkdirStatus, StageStatus] of statusMatrix) {
+            for (const [filepath, _HEADStatus, WorkdirStatus, StageStatus] of statusMatrix) {
               // Conflict indicators in status matrix
               if (StageStatus === 1 && WorkdirStatus === 2) {
                 conflictFiles.push(filepath);
@@ -2005,6 +1997,7 @@ export class GitService {
     workflowId: string,
     userId: string
   ): Promise<GitBranch[]> {
+    await this.authorize(workflowId, userId, false);
     try {
       logger.info(`Listing branches for workflow ${workflowId}`);
 
@@ -2163,6 +2156,7 @@ export class GitService {
     userId: string,
     branchName: string
   ): Promise<GitBranch> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Creating branch ${branchName} for workflow ${workflowId}`);
 
@@ -2290,6 +2284,7 @@ export class GitService {
     userId: string,
     branchName: string
   ): Promise<void> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Switching to branch ${branchName} for workflow ${workflowId}`);
 
@@ -2409,6 +2404,7 @@ export class GitService {
     userId: string,
     options?: HistoryOptions
   ): Promise<GitCommit[]> {
+    await this.authorize(workflowId, userId, false);
     try {
       logger.info(`Getting commit history for workflow ${workflowId}`);
 
@@ -2507,6 +2503,7 @@ export class GitService {
     commitHash: string,
     environment?: 'development' | 'staging' | 'production'
   ): Promise<void> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Reverting workflow ${workflowId} to commit ${commitHash}${environment ? ` (environment: ${environment}, file: workflow-${environment}.json)` : ''}`);
 
@@ -2550,7 +2547,7 @@ export class GitService {
           dir: repoPath,
           oid: commitHash,
         });
-      } catch (error) {
+      } catch {
         throw new AppError(`Commit ${commitHash} not found`, 404);
       }
 
@@ -2577,7 +2574,7 @@ export class GitService {
       }
 
       // Deserialize workflow from files
-      const revertedWorkflow = await this.workflowSerializer.filesToWorkflow(workflowFiles);
+      await this.workflowSerializer.filesToWorkflow(workflowFiles);
 
       // Return to the current branch (we don't want to stay in detached HEAD state)
       await git.checkout({
@@ -2589,6 +2586,7 @@ export class GitService {
 
       // Now write the reverted files back to the working directory
       for (const [filename, content] of Object.entries(workflowFiles)) {
+        if (content === undefined) continue;
         const filePath = path.join(repoPath, filename);
         await fs.writeFile(filePath, content, 'utf-8');
       }
@@ -2663,6 +2661,7 @@ export class GitService {
     commitHash: string,
     branchName: string
   ): Promise<GitBranch> {
+    await this.authorize(workflowId, userId, true);
     try {
       logger.info(`Creating branch ${branchName} from commit ${commitHash} for workflow ${workflowId}`);
 
@@ -2716,7 +2715,7 @@ export class GitService {
           dir: repoPath,
           oid: commitHash,
         });
-      } catch (error) {
+      } catch {
         throw new AppError(`Commit ${commitHash} not found`, 404);
       }
 

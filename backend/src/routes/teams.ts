@@ -41,10 +41,8 @@ const teamFeatureGate = requireEditionFeature('teamCollaboration');
 // TEAM CRUD ROUTES
 // ============================================
 
-// GET /api/teams - Get all teams for current user
 router.get("/", requireAuth, requireWorkspace, teamFeatureGate, getUserTeams);
 
-// POST /api/teams - Create a new team
 router.post("/", requireAuth, requireWorkspace, teamFeatureGate, createTeam);
 
 // GET /api/teams/:id - Get team by ID

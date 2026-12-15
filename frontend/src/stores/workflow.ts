@@ -185,7 +185,8 @@ interface WorkflowStore extends WorkflowEditorState {
   updateNodeExecutionState: (
     nodeId: string,
     status: NodeExecutionStatus,
-    data?: any
+    data?: any,
+    eventExecutionId?: string
   ) => void;
   getNodeVisualState: (nodeId: string) => NodeVisualState;
   getAllNodeVisualStates: () => Map<string, NodeVisualState>;
@@ -290,7 +291,7 @@ function serializeError(error: any): string | undefined {
     // If the object has useful information, stringify it
     try {
       return JSON.stringify(error, null, 2);
-    } catch (e) {
+    } catch {
       return String(error);
     }
   }
@@ -373,6 +374,16 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
       // Actions
       setWorkflow: (workflow, preserveUIState = false) => {
+        // Node IDs can be reused after importing or switching workflows.
+        if (!workflow || workflow.id !== get().workflow?.id) {
+          get().resetFlowExecution();
+          set({
+            executionState: { status: "idle", progress: 0 },
+            executionLogs: [],
+            lastExecutionResult: null,
+            currentPausedWaits: [],
+          });
+        }
         let processedWorkflow = workflow;
 
         // Ensure workflow has proper metadata
@@ -691,7 +702,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         sanitized = sanitized.replace(/\s+/g, " ");
 
         // Remove or replace invalid characters
-        sanitized = sanitized.replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
+        sanitized = Array.from(sanitized).filter(char => char.charCodeAt(0) >= 32).join("").replace(/[<>:"/\\|?*]/g, "");
 
         // Truncate if too long
         if (sanitized.length > 100) {
@@ -767,7 +778,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         if (!workflow) {
           console.error('❌ Export failed: No workflow loaded');
           set({ exportError: "No workflow to export" });
-          return;
+          throw new Error("No workflow to export");
         }
 
         set({
@@ -843,15 +854,6 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             );
           }
 
-          // Show warnings if any (logged to execution logs)
-          if (validation.warnings.length > 0) {
-            get().addExecutionLog({
-              timestamp: new Date().toISOString(),
-              level: "warn",
-              message: `Import warnings: ${validation.warnings.join(", ")}`,
-            });
-          }
-
           set({ importProgress: 50 });
 
           // Import the workflow
@@ -863,14 +865,6 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
           // Check if current workflow has unsaved changes
           const { isDirty, isTitleDirty, workflow: currentWorkflow } = get();
-          if (isDirty || isTitleDirty) {
-            get().addExecutionLog({
-              timestamp: new Date().toISOString(),
-              level: "warn",
-              message: "Importing workflow will overwrite unsaved changes",
-            });
-          }
-
           // Preserve the current workflow's ID if importing into an existing workflow
           if (currentWorkflow && currentWorkflow.id && currentWorkflow.id !== "new") {
             importedWorkflow.id = currentWorkflow.id;
@@ -880,6 +874,23 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
           // Set the imported workflow
           get().setWorkflow(importedWorkflow);
+
+          // Show warnings if any (logged to execution logs)
+          if (validation.warnings.length > 0) {
+            get().addExecutionLog({
+              timestamp: new Date().toISOString(),
+              level: "warn",
+              message: `Import warnings: ${validation.warnings.join(", ")}`,
+            });
+          }
+
+          if (isDirty || isTitleDirty) {
+            get().addExecutionLog({
+              timestamp: new Date().toISOString(),
+              level: "warn",
+              message: "Importing workflow will overwrite unsaved changes",
+            });
+          }
 
           // Mark as dirty so save button is enabled
           get().setDirty(true);
@@ -898,6 +909,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             isImporting: false,
             importProgress: 0,
           });
+          throw error;
         }
       },
 
@@ -944,25 +956,11 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
       },
 
       // Flow execution methods
-      updateNodeExecutionState: (nodeId: string, status: NodeExecutionStatus, data?: any) => {
+      updateNodeExecutionState: (nodeId: string, status: NodeExecutionStatus, data?: any, eventExecutionId?: string) => {
         const { progressTracker, executionState, flowExecutionState, executionManager } = get();
-        const executionId = executionState.executionId || flowExecutionState.selectedExecution || "current";
+        const executionId = eventExecutionId || executionState.executionId || flowExecutionState.selectedExecution || "current";
 
-        // Update execution context manager
-        switch (status) {
-          case NodeExecutionStatus.QUEUED:
-            executionManager.setNodeQueued(executionId, nodeId);
-            break;
-          case NodeExecutionStatus.RUNNING:
-            executionManager.setNodeRunning(executionId, nodeId);
-            break;
-          case NodeExecutionStatus.COMPLETED:
-            executionManager.setNodeCompleted(executionId, nodeId);
-            break;
-          case NodeExecutionStatus.FAILED:
-            executionManager.setNodeFailed(executionId, nodeId);
-            break;
-        }
+        executionManager.updateNodeStatus(nodeId, status, executionId);
 
         // Increment version to trigger re-renders (executionManager is mutated in place)
         set({ executionStateVersion: get().executionStateVersion + 1 });
@@ -972,7 +970,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         progressTracker.updateNodeStatus(executionId, nodeId, status, data);
 
         const currentFlowState = get().flowExecutionState;
-        currentFlowState.nodeVisualStates.set(nodeId, progressTracker.getNodeVisualState(nodeId));
+        currentFlowState.nodeVisualStates.set(nodeId, progressTracker.getNodeVisualState(nodeId, executionId));
 
         // Update execution status tracking
         const executionStatus = currentFlowState.activeExecutions.get(executionId);
@@ -1000,8 +998,13 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         const statusInfo = executionManager.getNodeStatus(nodeId);
         const isExecutingInCurrent = executionManager.isNodeExecutingInCurrent(nodeId);
 
-        // Get pause info from ProgressTracker
-        const progressTrackerState = progressTracker.getNodeVisualState(nodeId);
+        // A single-node preview can arrive before a socket subscription exists.
+        // Never borrow a different run's error, timing or progress.
+        const executionId = statusInfo.executionId || get().executionState.executionId ||
+          get().flowExecutionState.selectedExecution || "current";
+        const progressTrackerState = progressTracker.getNodeVisualState(nodeId, executionId);
+        if (!statusInfo.executionId && !executionManager.getCurrentExecution() &&
+            !executionManager.getExecution(executionId)) return progressTrackerState;
 
         let animationState: "idle" | "pulsing" | "spinning" | "success" | "error" | "paused" = "idle";
         if (isExecutingInCurrent) animationState = "spinning";
@@ -1013,10 +1016,10 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
           nodeId,
           status: statusInfo.status,
           animationState,
-          progress: 0,
+          progress: progressTrackerState.progress,
           lastUpdated: statusInfo.lastUpdated,
-          executionTime: undefined,
-          errorMessage: statusInfo.status === NodeExecutionStatus.FAILED ? "Execution failed" : undefined,
+          executionTime: progressTrackerState.executionTime,
+          errorMessage: statusInfo.status === NodeExecutionStatus.FAILED ? progressTrackerState.errorMessage || "Execution failed" : undefined,
           pauseInfo: progressTrackerState.pauseInfo, // Get pause info from ProgressTracker
         };
       },
@@ -1044,8 +1047,11 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
           dependencies.set(nodeId, nodeDeps);
         });
 
-        // ExecutionContextManager is already initialized in subscribeToExecution
-        // No need to initialize again here
+        const manager = get().executionManager;
+        if (nodeIds.length && !manager.getExecution(executionId)) {
+          const trigger = nodeIds.find(id => !dependencies.get(id)?.length) || nodeIds[0];
+          manager.startExecution(executionId, trigger, nodeIds);
+        }
 
         // FIXED: Set this as the current execution context in ProgressTracker
         // This ensures that subsequent updates affect the correct execution's state
@@ -1097,6 +1103,8 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         progressTracker.reset();
 
         set({
+          executionManager: new ExecutionContextManager(),
+          executionStateVersion: get().executionStateVersion + 1,
           flowExecutionState: {
             activeExecutions: new Map(),
             nodeVisualStates: new Map(),
@@ -1266,6 +1274,27 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
         const startTime = Date.now();
 
+        // Reserve the run before the first await so two clicks cannot dispatch twice.
+        if (mode === "workflow") {
+          if (!workflow.id || workflow.id === "new") {
+            get().setExecutionError("Please save the workflow before executing it.");
+            return;
+          }
+          if (node.disabled) {
+            get().setExecutionError("Cannot execute a disabled trigger");
+            return;
+          }
+          // Set initial execution state - CRITICAL for UI feedback
+          get().setExecutionState({
+            status: "running",
+            progress: 0,
+            startTime,
+            endTime: undefined,
+            error: undefined,
+            executionId: undefined, // Will be set when we get response
+          });
+        }
+
         try {
           // Import execution service
           const { executionService } = await import("@/services/execution");
@@ -1307,16 +1336,6 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             // FIXED: Don't clear node visual states when starting a new execution
             // This preserves status icons from previous completed execution chains
             // get().clearNodeVisualStates(); // REMOVED - this was clearing all previous states
-
-            // Set initial execution state - CRITICAL for UI feedback
-            get().setExecutionState({
-              status: "running",
-              progress: 0,
-              startTime,
-              endTime: undefined,
-              error: undefined,
-              executionId: undefined, // Will be set when we get response
-            });
 
             // CRITICAL FIX: Initialize execution context IMMEDIATELY with temporary ID
             // This ensures nodes show loading spinner right away, before API call completes
@@ -1407,7 +1426,13 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
               // Start execution via WebSocket and get execution ID immediately
               const executionResponse = await new Promise<{ executionId: string }>((resolve, reject) => {
-                executionWebSocket.getSocket()?.emit(
+                const socket = executionWebSocket.getSocket();
+                if (!socket) {
+                  reject(new Error("Execution socket disconnected"));
+                  return;
+                }
+                const timer = setTimeout(() => reject(new Error("Execution start timeout")), 10000);
+                socket.emit(
                   "start-workflow-execution",
                   {
                     workflowId: workflow.id,
@@ -1425,16 +1450,14 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                     },
                   },
                   (response: any) => {
-                    if (response.success) {
+                    clearTimeout(timer);
+                    if (response?.success && response.executionId) {
                       resolve({ executionId: response.executionId });
                     } else {
-                      reject(new Error(response.error || "Failed to start execution"));
+                      reject(new Error(response?.error || "Failed to start execution"));
                     }
                   }
                 );
-
-                // Timeout after 10 seconds
-                setTimeout(() => reject(new Error("Execution start timeout")), 10000);
               });
 
               // CRITICAL: Update execution state with real execution ID IMMEDIATELY
@@ -1455,24 +1478,13 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               // Set this as the current tracked execution to prevent conflicts
               get().setCurrentExecutionId(executionResponse.executionId);
 
-              // Subscribe to real-time updates IMMEDIATELY
-              await get().subscribeToExecution(executionResponse.executionId);
-
-              // Listen for execution ID updates (in case backend sends a different ID)
-              executionWebSocket.addEventListener(executionResponse.executionId, (data: any) => {
-                if (data.type === "execution-id-updated") {
-                  const newExecutionId = data.executionId;
-                  get().executionManager.replaceExecutionId(executionResponse.executionId, newExecutionId);
-                  get().setExecutionState({ executionId: newExecutionId });
-                }
-              });
-
-              // Initialize flow execution tracking
+              // Initialize before subscribing so a fast result cannot be reset.
               const nodeIds = workflow.nodes.map((node) => node.id);
               get().initializeFlowExecution(
                 executionResponse.executionId,
                 nodeIds
               );
+              await get().subscribeToExecution(executionResponse.executionId);
 
               get().addExecutionLog({
                 timestamp: new Date().toISOString(),
@@ -1488,49 +1500,30 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
 
 
-              // Wait for execution to complete via WebSocket events
-              // WebSocket is the primary method now - no polling needed
-              await new Promise<void>((resolve) => {
-                const checkCompletion = () => {
-                  const currentState = get().executionState;
-                  if (
-                    currentState.executionId === executionResponse.executionId &&
-                    (currentState.status === "success" ||
-                      currentState.status === "error" ||
-                      currentState.status === "cancelled")
-                  ) {
-                    return true;
-                  }
-                  return false;
-                };
-
-                // Check immediately in case it already completed
-                if (checkCompletion()) {
-                  resolve();
-                  return;
-                }
-
-                // Subscribe to state changes
-                const unsubscribe = useWorkflowStore.subscribe(
-                  (state) => {
-                    if (
-                      state.executionState.executionId === executionResponse.executionId &&
-                      (state.executionState.status === "success" ||
-                        state.executionState.status === "error" ||
-                        state.executionState.status === "cancelled")
-                    ) {
+              // Settle even if a terminal event arrived during subscription, or
+              // the editor moved on to another workflow while waiting.
+              const executionId = executionResponse.executionId;
+              const finished = () => {
+                const state = get().executionState;
+                return state.executionId !== executionId ||
+                  ["success", "error", "cancelled", "paused"].includes(state.status);
+              };
+              if (!finished()) {
+                await new Promise<void>((resolve) => {
+                  const unsubscribe = useWorkflowStore.subscribe(() => {
+                    if (finished()) {
+                      clearTimeout(timer);
                       unsubscribe();
                       resolve();
                     }
-                  }
-                );
-
-                // Timeout after 5 minutes
-                setTimeout(() => {
-                  unsubscribe();
-                  resolve();
-                }, 300000);
-              });
+                  });
+                  const timer = setTimeout(() => {
+                    get().setExecutionError("Execution timed out. Check the execution history before retrying.");
+                  }, 300000);
+                });
+              }
+              if (get().executionState.executionId !== executionId ||
+                  get().executionState.status === "paused") return;
 
               // WebSocket execution completed - node states are already set by WebSocket events
               // No need to fetch execution details since we have real-time updates
@@ -1608,7 +1601,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                   await get().unsubscribeFromExecution(
                     executionResponse.executionId
                   );
-                } catch (error) {
+                } catch {
                   // Silently handle unsubscribe errors
                 }
               }, 30000); // 30 seconds delay
@@ -1641,6 +1634,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 },
               });
 
+              executionManager.completeExecution(tempExecutionId);
               // Set error execution state
               set({
                 executionState: {
@@ -1659,7 +1653,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 setTimeout(async () => {
                   try {
                     await get().unsubscribeFromExecution(currentExecutionId);
-                  } catch (error) {
+                  } catch {
                     // Silently handle unsubscribe errors
                   }
                 }, 30000);
@@ -1836,6 +1830,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
           const errorMessage =
             error instanceof Error ? error.message : "Unknown execution error";
 
+          if (mode === "workflow") get().setExecutionError(errorMessage);
           // Update node execution result with error
           get().updateNodeExecutionResult(nodeId, {
             nodeId,
@@ -1975,7 +1970,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
               return nodeResult;
             });
-          } catch (detailsError) {
+          } catch {
             get().addExecutionLog({
               timestamp: new Date().toISOString(),
               level: "warn",
@@ -2036,7 +2031,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                   executionState.executionId
                 );
               }
-            } catch (error) {
+            } catch {
               // Silently handle unsubscribe errors
             }
           }, 10000); // 10 seconds delay for cancellation
@@ -2521,6 +2516,8 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
           // Subscribe to execution updates (this triggers backend to send events)
           await executionWebSocket.subscribeToExecution(executionId);
 
+          const status = get().flowExecutionState.activeExecutions.get(executionId)?.overallStatus;
+          if (status !== "running") return;
           // Safety timeout: If no updates received for 5 minutes, mark as failed
           // This prevents executions from being stuck in "running" state forever
           const timeoutId = setTimeout(() => {
@@ -2554,7 +2551,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             level: "info",
             message: `Subscribed to real-time updates for execution: ${executionId}`,
           });
-        } catch (error) {
+        } catch {
           get().addExecutionLog({
             timestamp: new Date().toISOString(),
             level: "warn",
@@ -2644,7 +2641,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             level: "info",
             message: `Unsubscribed from real-time updates for execution: ${executionId}. Logs and node states preserved until next execution.`,
           });
-        } catch (error) {
+        } catch {
           // Silently handle unsubscribe errors
         }
       },
@@ -2674,7 +2671,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               get().updateNodeExecutionState(data.nodeId, NodeExecutionStatus.RUNNING, {
                 startTime: timestamp, // Use backend timestamp for consistency with endTime
                 progress: 0,
-              });
+              }, data.executionId);
               
               // Also update realTimeResults with startTime
               get().updateNodeExecutionResult(data.nodeId, {
@@ -2730,7 +2727,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 endTime: timestamp,
                 progress: 100,
                 outputData: actualOutputData,
-              });
+              }, data.executionId);
 
               // NEW: Update edge animation state
               const flowStatus = activeExecutions.get(data.executionId);
@@ -2796,7 +2793,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 endTime: timestamp,
                 error: data.error,
                 errorMessage: errorMessage,
-              });
+              }, data.executionId);
               
               get().addExecutionLog({
                 timestamp: new Date().toISOString(),
@@ -2823,7 +2820,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 outputData: data.data?.outputData,
                 startTime: data.data?.startTime,
                 endTime: data.data?.endTime,
-              });
+              }, data.executionId);
               get().addExecutionLog({
                 timestamp: new Date().toISOString(),
                 level: data.status === NodeExecutionStatus.FAILED ? "error" : "info",
@@ -2869,7 +2866,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             break;
 
           case "completed":
-          case "execution-complete":
+          case "execution-complete": {
             // Clear execution timeout since execution completed
             const completedTimeoutId = get().executionTimeouts.get(data.executionId);
             if (completedTimeoutId) {
@@ -2944,9 +2941,10 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               set({ flowExecutionState: { ...currentFlowState } });
             }
             break;
+          }
 
           case "execution-error":
-          case "failed":
+          case "failed": {
             // Clear execution timeout since execution failed
             const failedTimeoutId = get().executionTimeouts.get(data.executionId);
             if (failedTimeoutId) {
@@ -2994,6 +2992,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
             get().setExecutionError(data.error?.message || "Execution failed");
             break;
+          }
 
           case "execution-log":
             // Handle detailed execution logs (tool calls, service calls, etc.)
@@ -3266,7 +3265,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                   });
                   break;
 
-                case "node-failed":
+                case "node-failed": {
                   // Extract error message from error object
                   const errorMessage = typeof event.error === 'string' 
                     ? event.error 
@@ -3299,6 +3298,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                     data: { nodeId: event.nodeId, nodeName, error: event.error },
                   });
                   break;
+                }
               }
             });
 
@@ -3487,7 +3487,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
                 });
               }
             });
-          } catch (error) {
+          } catch {
             // Silently handle socket setup errors
           }
         };
@@ -3509,7 +3509,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             socketService.off("socket-disconnected", () => { });
             socketService.off("socket-error", () => { });
             socketService.off("webhook-test-triggered", () => { });
-          } catch (error) {
+          } catch {
             // Silently handle cleanup errors
           }
         };
@@ -3561,13 +3561,16 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
       // Load paused executions for the current workflow
       loadPausedExecutions: async () => {
         const { workflow } = get();
-        if (!workflow?.id) return;
+        if (!workflow?.id || workflow.id === "new") {
+          set({ currentPausedWaits: [] });
+          return;
+        }
 
         try {
           const { executionService } = await import("@/services/execution");
           const pausedExecutions = await executionService.getPausedExecutions(workflow.id);
 
-          console.log(`[loadPausedExecutions] API returned ${pausedExecutions.length} paused executions:`, pausedExecutions);
+          if (get().workflow?.id !== workflow.id) return;
 
           if (pausedExecutions.length === 0) {
             // No paused executions - clear any stale paused state

@@ -77,7 +77,7 @@ export function OutputColumn({ node }: OutputColumnProps) {
       setIsEditingPinData(false)
       closeMockDataEditor()
       toast.success('Data pinned successfully')
-    } catch (error) {
+    } catch {
       toast.error('Invalid JSON format. Please check your syntax.')
     }
   }

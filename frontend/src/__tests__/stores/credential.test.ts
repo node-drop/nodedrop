@@ -247,7 +247,7 @@ describe('useCredentialStore', () => {
   describe('shareCredential', () => {
     it('should share credential and update state', async () => {
       const credentialId = '1'
-      const userIds = ['user2', 'user3']
+      const userId = 'user2'
 
       // Set initial state
       useCredentialStore.setState({ credentials: mockCredentials })
@@ -255,12 +255,20 @@ describe('useCredentialStore', () => {
       vi.mocked(credentialService.shareCredential).mockResolvedValue(undefined)
 
       const { shareCredential } = useCredentialStore.getState()
-      await shareCredential(credentialId, userIds)
+      // Sharing a single user reloads the server's view of the credential.
+      const refreshed = mockCredentials.map(c => c.id === credentialId
+        ? { ...c, isOwner: true, permission: 'EDIT' as const, updatedAt: '2026-12-14T12:00:00Z' } : c)
+      vi.mocked(credentialService.getCredentials).mockResolvedValueOnce(refreshed)
+      await shareCredential(credentialId, userId)
+      expect(credentialService.shareCredential).toHaveBeenCalledWith(credentialId, userId, 'USE')
+      expect(credentialService.getCredentials).toHaveBeenCalledOnce()
 
       const state = useCredentialStore.getState()
       const sharedCredential = state.credentials.find(c => c.id === credentialId)
-      expect(sharedCredential?.isShared).toBe(true)
-      expect(sharedCredential?.sharedWith).toEqual(userIds)
+      expect(sharedCredential).toEqual(refreshed[0])
+      expect(state.credentials).toEqual(refreshed)
+      expect(state.isLoading).toBe(false)
+      expect(state.error).toBeNull()
     })
   })
 

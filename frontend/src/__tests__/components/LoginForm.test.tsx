@@ -1,3 +1,4 @@
+import { SignInError } from '@/lib/sign-in-error'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { BrowserRouter } from 'react-router'
@@ -89,7 +90,7 @@ describe('LoginForm', () => {
 
   it('should display error message when login fails', async () => {
     // The error mapper converts "Invalid credentials" to "Invalid email or password"
-    mockHandleSignIn.mockRejectedValueOnce(new Error('Invalid credentials'))
+    mockHandleSignIn.mockRejectedValueOnce(new SignInError({status: 401}))
 
     renderLoginForm()
     

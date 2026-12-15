@@ -58,12 +58,12 @@ export function NodeContextMenu({
   nodeType,
 }: NodeContextMenuProps) {
   // Check if node is executable (not service or tool type)
-  const canExecute = nodeType ? isNodeExecutable(nodeType) : true
+  const canExecute = !nodeType || (isNodeExecutable(nodeType) && nodeType.canExecuteIndividually !== false)
 
   return (
     <ContextMenuContent className="w-48">
       <ContextMenuItem
-        onClick={onOpenProperties}
+        onSelect={onOpenProperties}
         className="cursor-pointer"
       >
         <Settings className="mr-2 h-4 w-4" />
@@ -73,8 +73,8 @@ export function NodeContextMenu({
       {/* Only show execute option for executable nodes */}
       {canExecute && (
         <ContextMenuItem
-          onClick={onExecute}
-          disabled={readOnly}
+          onSelect={onExecute}
+          disabled={readOnly || isDisabled}
           className="cursor-pointer"
         >
           <Play className="mr-2 h-4 w-4" />
@@ -85,7 +85,7 @@ export function NodeContextMenu({
       <ContextMenuSeparator />
 
       <ContextMenuItem
-        onClick={onToggleLock}
+        onSelect={onToggleLock}
         disabled={readOnly}
         className="cursor-pointer"
       >
@@ -102,9 +102,9 @@ export function NodeContextMenu({
         )}
       </ContextMenuItem>
 
-      {onToggleDisabled && (
+      {onToggleDisabled && nodeType?.canBeDisabled !== false && (
         <ContextMenuItem
-          onClick={onToggleDisabled}
+          onSelect={onToggleDisabled}
           disabled={readOnly}
           className="cursor-pointer"
         >
@@ -124,7 +124,7 @@ export function NodeContextMenu({
 
       {onToggleCompact && (
         <ContextMenuItem
-          onClick={onToggleCompact}
+          onSelect={onToggleCompact}
           disabled={readOnly}
           className="cursor-pointer"
         >
@@ -147,7 +147,7 @@ export function NodeContextMenu({
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
-            onClick={onUngroup}
+            onSelect={onUngroup}
             disabled={readOnly}
             className="cursor-pointer"
           >
@@ -162,7 +162,7 @@ export function NodeContextMenu({
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
-            onClick={onGroup}
+            onSelect={onGroup}
             disabled={readOnly}
             className="cursor-pointer"
           >
@@ -177,7 +177,7 @@ export function NodeContextMenu({
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
-            onClick={onCreateTemplate}
+            onSelect={onCreateTemplate}
             disabled={readOnly}
             className="cursor-pointer"
           >
@@ -190,7 +190,7 @@ export function NodeContextMenu({
       <ContextMenuSeparator />
 
       <ContextMenuItem
-        onClick={onDuplicate}
+        onSelect={onDuplicate}
         disabled={readOnly}
         className="cursor-pointer"
       >
@@ -201,7 +201,7 @@ export function NodeContextMenu({
       {/* Copy/Cut/Paste Options */}
       {onCopy && (
         <ContextMenuItem
-          onClick={onCopy}
+          onSelect={onCopy}
           disabled={readOnly}
           className="cursor-pointer"
         >
@@ -212,7 +212,7 @@ export function NodeContextMenu({
 
       {onCut && (
         <ContextMenuItem
-          onClick={onCut}
+          onSelect={onCut}
           disabled={readOnly}
           className="cursor-pointer"
         >
@@ -223,7 +223,7 @@ export function NodeContextMenu({
 
       {onPaste && (
         <ContextMenuItem
-          onClick={onPaste}
+          onSelect={onPaste}
           disabled={!canPaste || readOnly}
           className="cursor-pointer"
         >
@@ -235,7 +235,7 @@ export function NodeContextMenu({
       <ContextMenuSeparator />
       
       <ContextMenuItem
-        onClick={onDelete}
+        onSelect={onDelete}
         disabled={readOnly}
         className="cursor-pointer text-red-600 focus:text-red-600"
       >

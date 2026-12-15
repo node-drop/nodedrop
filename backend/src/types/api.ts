@@ -58,17 +58,7 @@ export {
 // Backward compatibility type aliases
 // =============================================================================
 
-import type {
-  PaginationQuery,
-  LimitQuery,
-  ScheduledExecutionsQuery,
-  TriggerEventsQuery,
-  DeploymentHistoryQuery,
-  WorkflowQuery,
-  ExecutionQuery,
-  NodeQuery,
-  ExecuteWorkflowRequest,
-} from "@nodedrop/types";
+import type { LimitQuery, ScheduledExecutionsQuery, TriggerEventsQuery, DeploymentHistoryQuery, WorkflowQuery, ExecutionQuery, NodeQuery, ExecuteWorkflowRequest } from "@nodedrop/types";
 
 /** @deprecated Use WorkflowQuery instead */
 export type WorkflowQueryRequest = WorkflowQuery;

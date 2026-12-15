@@ -118,7 +118,7 @@ export const GitBranchesTab = memo(function GitBranchesTab({
     if (name.includes(' ')) {
       return 'Branch name cannot contain spaces'
     }
-    if (/[~^:?*\[\]\\]/.test(name)) {
+    if (/[~^:?*[\]\\]/.test(name)) {
       return 'Branch name contains invalid characters'
     }
     if (name.endsWith('.lock')) {

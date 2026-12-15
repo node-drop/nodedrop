@@ -119,16 +119,10 @@ export function useExecutionContext(nodeId: string): NodeExecutionContext {
 export function useAnyNodeExecuting(nodeIds: string[]): boolean {
   const executionManager = useWorkflowStore((state) => state.executionManager);
 
-  // OPTIMIZATION: Use stable nodeIds array reference in selector
-  const nodeIdsKey = nodeIds.join(",");
-
-  return useMemo(() => {
-    if (!executionManager || nodeIds.length === 0) return false;
-
-    return nodeIds.some((nodeId) =>
-      executionManager.isNodeExecutingInCurrent(nodeId)
-    );
-  }, [executionManager, nodeIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useWorkflowStore(state => state.executionStateVersion);
+  return !!executionManager && nodeIds.some(nodeId =>
+    executionManager.isNodeExecutingInCurrent(nodeId)
+  );
 }
 
 /**

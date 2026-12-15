@@ -59,7 +59,7 @@ export function AISettingsForm({ onClose }: AISettingsFormProps) {
             const data = res as unknown as AISettings;
             setSettings(data);
             setSelectedCredentialId(data.credentialId);
-        } catch (err) {
+        } catch {
             toast.error("Failed to load settings");
         } finally {
             setLoading(false);
@@ -76,7 +76,7 @@ export function AISettingsForm({ onClose }: AISettingsFormProps) {
             });
             toast.success("Settings saved successfully");
             onClose();
-        } catch (err) {
+        } catch {
             toast.error("Failed to save settings");
         } finally {
             setSaving(false);

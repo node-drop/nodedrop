@@ -156,13 +156,11 @@ function createSafeEvaluator(context: SafeContext) {
     const paramNames = Object.keys(allowedGlobals)
     const paramValues = Object.values(allowedGlobals)
 
-    try {
+    {
       // Create function with restricted scope
       // eslint-disable-next-line @typescript-eslint/no-implied-eval
       const fn = new Function(...paramNames, `"use strict"; return (${expr});`)
       return fn(...paramValues)
-    } catch (error) {
-      throw error
     }
   }
 }

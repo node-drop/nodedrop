@@ -31,7 +31,7 @@ export function LoadingSpinner({
   }
 
   return (
-    <Loader2 
+    <Loader2 role="img" aria-label="Loading"
       className={clsx(
         'animate-spin',
         sizeClasses[size],
@@ -251,12 +251,12 @@ export function OperationStatus({
       case 'loading':
         return <LoadingSpinner size={size} />
       case 'success':
-        return <CheckCircle className={clsx(
+        return <CheckCircle role="img" aria-label="Success" className={clsx(
           'text-green-500',
           size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-8 h-8' : 'w-6 h-6'
         )} />
       case 'error':
-        return <AlertCircle className={clsx(
+        return <AlertCircle role="img" aria-label="Error" className={clsx(
           'text-red-500',
           size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-8 h-8' : 'w-6 h-6'
         )} />

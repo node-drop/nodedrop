@@ -54,7 +54,7 @@ export class SocketService {
 
       // For Socket.io, use the base URL without /api
       const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:4000';
-      const serverUrl = apiUrl.replace('/api', '');
+      const serverUrl = apiUrl.replace(/\/api\/?$/, '') || window.location.origin;
 
       this.socket = io(serverUrl, {
         auth: {
@@ -274,9 +274,11 @@ export class SocketService {
       return;
     }
 
-    // If socket doesn't exist or is not connecting, initiate connection
-    if (!this.socket || !this.isConnecting) {
+    // Reuse the socket that owns the existing event handlers during a reconnect.
+    if (!this.socket) {
       await this.connect();
+    } else if (!this.socket.active) {
+      this.socket.connect();
     }
 
     // Wait for connection to be established

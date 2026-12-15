@@ -62,7 +62,7 @@ export const CodePanel = memo(function CodePanel({
       } else {
         setCodeError('Invalid format: must have nodes and connections')
       }
-    } catch (e) {
+    } catch {
       setCodeError('Invalid JSON')
     }
   }

@@ -2,7 +2,7 @@
  * Unit tests for workflow-specific error handling utilities
  */
 
-import { vi } from 'vitest'
+
 import {
   WorkflowErrorCodes,
   validateWorkflow,
@@ -123,7 +123,7 @@ describe('Workflow Error Handling Utilities', () => {
 
       const errors = validateWorkflowNodes(invalidNodes)
       expect(errors).toHaveLength(4)
-      expect(errors.some(e => e.code === WorkflowErrorCodes.NODE_DUPLICATE_ID)).toBe(true)
+      expect(errors.some(e => e.code === WorkflowErrorCodes.NODE_MISSING_ID)).toBe(true)
       expect(errors.some(e => e.code === WorkflowErrorCodes.NODE_INVALID_TYPE)).toBe(true)
       expect(errors.some(e => e.code === WorkflowErrorCodes.NODE_MISSING_REQUIRED_PARAMS)).toBe(true)
       expect(errors.some(e => e.code === WorkflowErrorCodes.NODE_INVALID_POSITION)).toBe(true)

@@ -1,3 +1,6 @@
+import { trace } from "../../utils/diagnostics";
+import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
+import { assertQueueGraph, EXECUTION_QUEUE_NAME, redisConnection } from "../../config/execution";
 /**
  * ExecutionQueueService - BullMQ-based job queue for workflow executions
  *
@@ -6,10 +9,10 @@
  *
  * Features:
  * - Non-blocking job creation with immediate execution ID return
- * - Configurable retry with exponential backoff
+ * - One automatic attempt per dispatch
  * - Job cancellation and cleanup
  * - Queue statistics and health monitoring
- * - Failed job retry with resume from last completed node
+ * - Bounded failed-job retention for manual inspection and replay
  *
  * @module services/ExecutionQueueService
  */
@@ -18,7 +21,7 @@ import { Queue, Job, JobsOptions } from "bullmq";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../db/client";
 import { executions } from "../../db/schema/executions";
-import { eq } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { logger } from "../../utils/logger";
 import {
   ExecutionStateStore,
@@ -49,6 +52,8 @@ export interface QueueStats {
  * Parameters for creating an execution job
  */
 export interface CreateExecutionParams {
+  /** UUID allocated by the server-side trigger manager. */
+  triggerExecutionId?: string;
   /** Workflow ID to execute */
   workflowId: string;
   /** User ID who triggered the execution */
@@ -69,6 +74,8 @@ export interface CreateExecutionParams {
     workspaceId?: string | null;
     /** Whether this is a single node execution */
     singleNodeMode?: boolean;
+    captureSnapshot?: boolean;
+    retryOf?: string;
   };
 }
 
@@ -76,6 +83,9 @@ export interface CreateExecutionParams {
  * Job data stored in BullMQ
  */
 export interface ExecutionJobData {
+  requestId?: string;
+  resumeWaitId?: string;
+  preview?: { credentials: Record<string, string>; expiresAt: number };
   /** Unique execution identifier */
   executionId: string;
   /** Workflow ID */
@@ -106,18 +116,12 @@ export interface ExecutionJobData {
 const DEFAULT_JOB_OPTIONS: JobsOptions = {
   removeOnComplete: 100, // Keep last 100 completed jobs
   removeOnFail: 50, // Keep last 50 failed jobs
-  attempts: 3, // Retry up to 3 times
+  attempts: 1, // Retry explicitly until provider side effects have idempotency keys.
   backoff: {
     type: "exponential",
     delay: 2000, // Start with 2s, then 4s, then 8s
   },
 };
-
-/**
- * Queue name for execution jobs
- */
-const EXECUTION_QUEUE_NAME = "workflow-executions";
-
 
 /**
  * ExecutionQueueService class for managing workflow execution jobs
@@ -181,16 +185,13 @@ export class ExecutionQueueService {
 
       // Create BullMQ queue with Redis connection
       this.executionQueue = new Queue<ExecutionJobData>(EXECUTION_QUEUE_NAME, {
-        connection: {
-          host: process.env.REDIS_HOST || "localhost",
-          port: parseInt(process.env.REDIS_PORT || "6379"),
-          password: process.env.REDIS_PASSWORD,
-        },
+        connection: { ...redisConnection(), enableOfflineQueue: false, maxRetriesPerRequest: 1 },
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       });
 
       // Set up queue event handlers
       this.setupQueueEventHandlers();
+      await this.executionQueue.waitUntilReady();
 
       this.initialized = true;
       logger.info("[ExecutionQueueService] Initialized successfully");
@@ -265,20 +266,32 @@ export class ExecutionQueueService {
       singleNodeMode = false,
     } = options;
 
+    assertQueueGraph(nodes, connections, triggerNodeId);
+    if (nodes.some(n => n.type === "wait") && (!saveToDatabase || singleNodeMode || !options.captureSnapshot)) {
+      throw new Error("Wait requires a saved workflow execution");
+    }
     // Generate execution ID
-    const executionId = uuidv4();
+    const executionId = params.triggerExecutionId ?? uuidv4();
+    let insertedRun = false;
 
     try {
       // Create database execution record if requested
       if (saveToDatabase) {
-        await db.insert(executions).values({
+        const inserted = await db.insert(executions).values({
           id: executionId,
           workflowId,
           workspaceId,
-          status: ExecutionStatus.RUNNING,
-          triggerData: triggerData || null,
+          status: ExecutionStatus.QUEUED,
+          triggerData: triggerData ?? null,
+          retryOf: options.retryOf,
+          ...(options.captureSnapshot && {
+            workflowSnapshot: { nodes, connections, triggerNodeId, queued: true },
+            snapshotVersion: RUN_SNAPSHOT_VERSION,
+          }),
           startedAt: new Date(),
-        });
+        }).onConflictDoNothing({ target: executions.retryOf }).returning({ id: executions.id });
+        if (!inserted.length) throw new DuplicateRetryError();
+        insertedRun = true;
 
         logger.info("[ExecutionQueueService] Created execution record", {
           executionId,
@@ -313,6 +326,7 @@ export class ExecutionQueueService {
 
       // Create job data
       const jobData: ExecutionJobData = {
+        requestId: trace.getStore()?.requestId,
         executionId,
         workflowId,
         userId,
@@ -341,6 +355,7 @@ export class ExecutionQueueService {
 
       return executionId;
     } catch (error) {
+      if (error instanceof DuplicateRetryError) throw error;
       // Clean up on failure
       logger.error("[ExecutionQueueService] Failed to create execution job", {
         executionId,
@@ -349,7 +364,7 @@ export class ExecutionQueueService {
       });
 
       // Try to clean up database record if it was created
-      if (saveToDatabase) {
+      if (insertedRun) {
         try {
           await db.delete(executions).where(eq(executions.id, executionId));
         } catch (cleanupError) {
@@ -361,6 +376,7 @@ export class ExecutionQueueService {
       }
 
       // Try to clean up Redis state
+      if (saveToDatabase && !insertedRun) throw error;
       try {
         await this.stateStore.deleteState(executionId);
       } catch (cleanupError) {
@@ -374,6 +390,54 @@ export class ExecutionQueueService {
     }
   }
 
+
+  // A palette preview has no saved workflow. Its input and result are
+  // short-lived, and the worker independently checks current membership.
+  async previewNode(userId: string, workspaceId: string, type: string, parameters: Record<string, unknown>,
+    inputData: unknown, credentials: Record<string, string>, poll?: { workflowId: string; nodeId: string }) {
+    const queue = await this.ensureQueue();
+    const executionId = uuidv4();
+    const expiresAt = Date.now() + 30000;
+    const nodeId = poll?.nodeId ?? "preview";
+    const job = await queue.add(poll ? "poll-node" : "preview-node", {
+      executionId, userId, requestId: trace.getStore()?.requestId,
+      workflowId: poll?.workflowId ?? "", triggerNodeId: nodeId, triggerData: inputData,
+      nodes: [{ id: nodeId, name: type, type, parameters }], connections: [],
+      preview: { credentials, expiresAt },
+      options: { workspaceId, singleNodeMode: true, saveToDatabase: false },
+    }, { jobId: executionId, removeOnComplete: true, removeOnFail: true, attempts: 1 });
+    const key = "execution:preview:" + executionId;
+    const redis = await queue.client;
+    while (Date.now() < expiresAt) {
+      const value = await redis.get(key);
+      if (value) {
+        await redis.del(key);
+        return JSON.parse(value) as { success: boolean; data?: unknown; error?: { message: string } };
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    try { await job.remove(); } catch { /* An active worker owns the lock. */ }
+    throw new Error("Preview deadline exceeded");
+  }
+
+  // Timers are delivered by the scheduler. Only a workflow worker can claim
+  // the paused database row and perform the remaining steps.
+  async resumeTimer(pause: import("./WaitLifecycle").Pause): Promise<void> {
+    const { run, wait, snapshot, workspaceId, userId } = pause;
+    const queue = await this.ensureQueue();
+    const previous = await queue.getJob(run.id);
+    if (previous) {
+      if (previous.data.resumeWaitId === wait.id) return;
+      if (await previous.getState() !== "completed") throw new Error("Previous execution job still active");
+      await previous.remove();
+    }
+    await queue.add("resume-workflow", {
+      executionId: run.id, workflowId: run.workflowId, userId, triggerData: run.triggerData,
+      nodes: snapshot.nodes, connections: snapshot.connections, triggerNodeId: snapshot.triggerNodeId,
+      lastCompletedNodeId: wait.nodeId, resumeWaitId: wait.id,
+      options: { saveToDatabase: true, workspaceId, singleNodeMode: false },
+    }, { jobId: run.id });
+  }
 
   /**
    * Cancel an execution
@@ -391,41 +455,28 @@ export class ExecutionQueueService {
       // Try to get the job from the queue
       const job = await queue.getJob(executionId);
 
-      if (job) {
-        // Check if job is still in queue (waiting or delayed)
-        const state = await job.getState();
-
-        if (state === "waiting" || state === "delayed") {
-          // Remove from queue
-          await job.remove();
-          logger.info("[ExecutionQueueService] Removed job from queue", {
-            executionId,
-            previousState: state,
-          });
-        } else if (state === "active") {
-          // Job is currently running - we can't stop it directly
-          // but we can mark it for cancellation
-          logger.warn("[ExecutionQueueService] Job is active, marking for cancellation", {
-            executionId,
-          });
-        }
+      if (!job) throw new Error("Execution is not owned by this queue");
+      // Commit the terminal transition before trying to remove a waiting job.
+      // A worker racing with removal must see the cancelled record when claiming it.
+      if (job.data.options?.saveToDatabase !== false) {
+        const cancelled = await db.update(executions)
+          .set({
+            status: ExecutionStatus.CANCELLED, cancelledAt: new Date(),
+            finishedAt: new Date(), updatedAt: new Date(),
+          })
+          .where(and(eq(executions.id, executionId), inArray(executions.status,
+            [ExecutionStatus.QUEUED, ExecutionStatus.RUNNING])))
+          .returning({ id: executions.id });
+        if (!cancelled.length) throw new Error("Execution already finished");
       }
-
-      // Update database status to cancelled
-      await db
-        .update(executions)
-        .set({
-          status: ExecutionStatus.CANCELLED,
-          finishedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(executions.id, executionId));
-
-      // Update Redis state status
       await this.stateStore.updateStatus(executionId, "cancelled");
-
-      // Set completion TTL for cleanup
       await this.stateStore.setCompletionTTL(executionId);
+      try {
+        const state = await job.getState();
+        if (state === "waiting" || state === "delayed") await job.remove();
+      } catch {
+        logger.warn("[ExecutionQueueService] Cancelled job already claimed", { executionId });
+      }
 
       logger.info("[ExecutionQueueService] Cancelled execution", {
         executionId,
@@ -478,118 +529,6 @@ export class ExecutionQueueService {
 
 
   /**
-   * Retry a failed execution
-   *
-   * Gets the failed job data and requeues it with the lastCompletedNodeId
-   * so the worker can resume from where it left off.
-   *
-   * @param {string} executionId - The execution ID to retry
-   * @returns {Promise<string>} The new execution ID
-   */
-  async retryExecution(executionId: string): Promise<string> {
-    const queue = await this.ensureQueue();
-
-    try {
-      // Get the original execution state from Redis
-      const originalState = await this.stateStore.getState(executionId);
-
-      if (!originalState) {
-        // Try to get from database if not in Redis
-        const dbExecution = await db.query.executions.findFirst({
-          where: eq(executions.id, executionId),
-        });
-
-        if (!dbExecution) {
-          throw new Error(`Execution ${executionId} not found`);
-        }
-
-        // For database-only executions, we need to create a new execution
-        // without resume capability
-        logger.warn("[ExecutionQueueService] Retrying without state - full re-execution", {
-          executionId,
-        });
-
-        throw new Error(
-          `Execution state not found in Redis. Cannot resume from last completed node.`
-        );
-      }
-
-      // Generate new execution ID for the retry
-      const newExecutionId = uuidv4();
-
-      // Create new database execution record
-      if (originalState.saveToDatabase) {
-        await db.insert(executions).values({
-          id: newExecutionId,
-          workflowId: originalState.workflowId,
-          workspaceId: originalState.workspaceId || null,
-          status: ExecutionStatus.RUNNING,
-          triggerData: originalState.triggerData || null,
-          startedAt: new Date(),
-        });
-      }
-
-      // Create new execution context with lastCompletedNodeId for resume
-      const newContext: QueueExecutionContext = {
-        ...originalState,
-        executionId: newExecutionId,
-        status: "pending",
-        startTime: Date.now(),
-        currentNodeId: undefined,
-        // Keep lastCompletedNodeId from original state for resume
-        lastCompletedNodeId: originalState.lastCompletedNodeId,
-      };
-
-      await this.stateStore.createState(newExecutionId, newContext);
-
-      // Copy node outputs from original execution for resume
-      if (originalState.lastCompletedNodeId) {
-        const originalOutputs = await this.stateStore.getAllNodeOutputs(executionId);
-        const outputEntries = Array.from(originalOutputs.entries());
-        for (const [nodeId, output] of outputEntries) {
-          await this.stateStore.setNodeOutput(newExecutionId, nodeId, output);
-        }
-      }
-
-      // Create job data with lastCompletedNodeId for resume
-      const jobData: ExecutionJobData = {
-        executionId: newExecutionId,
-        workflowId: originalState.workflowId,
-        userId: originalState.userId,
-        triggerNodeId: originalState.triggerNodeId || "",
-        triggerData: originalState.triggerData,
-        nodes: originalState.nodes,
-        connections: originalState.connections,
-        options: {
-          saveToDatabase: originalState.saveToDatabase,
-          workspaceId: originalState.workspaceId || null,
-          singleNodeMode: originalState.singleNodeMode,
-        },
-        lastCompletedNodeId: originalState.lastCompletedNodeId,
-      };
-
-      // Add job to queue
-      await queue.add('execute-workflow', jobData, {
-        jobId: newExecutionId,
-      });
-
-      logger.info("[ExecutionQueueService] Retried execution", {
-        originalExecutionId: executionId,
-        newExecutionId,
-        lastCompletedNodeId: originalState.lastCompletedNodeId,
-      });
-
-      return newExecutionId;
-    } catch (error) {
-      logger.error("[ExecutionQueueService] Failed to retry execution", {
-        executionId,
-        error,
-      });
-      throw error;
-    }
-  }
-
-  /**
    * Get a job by execution ID
    *
    * @param {string} executionId - The execution ID
@@ -597,7 +536,7 @@ export class ExecutionQueueService {
    */
   async getJob(executionId: string): Promise<Job<ExecutionJobData> | null> {
     const queue = await this.ensureQueue();
-    return queue.getJob(executionId);
+    return (await queue.getJob(executionId)) ?? null;
   }
 
   /**
@@ -642,7 +581,7 @@ export class ExecutionQueueService {
    * @returns {boolean} True if connected
    */
   isConnected(): boolean {
-    return this.initialized && this.executionQueue !== null;
+    return this.initialized && this.executionQueue !== null && this.stateStore.isReady();
   }
 
   /**

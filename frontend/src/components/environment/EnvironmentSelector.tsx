@@ -68,7 +68,7 @@ export function EnvironmentSelector({
     try {
       await switchToEnvironment(environment)
       onEnvironmentChange?.(environment)
-    } catch (error) {
+    } catch {
       // Error is already logged in the hook
     }
   }
@@ -82,7 +82,7 @@ export function EnvironmentSelector({
   const handleExitEnvironmentView = async () => {
     try {
       await exitEnvironmentView()
-    } catch (error) {
+    } catch {
       // Error is already logged in the hook
     }
   }

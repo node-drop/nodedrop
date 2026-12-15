@@ -21,7 +21,7 @@ const mockNodeService = {
 console.log("Starting verification...");
 
 try {
-    const service = new AIService(mockNodeService);
+    new AIService(mockNodeService);
     console.log("AIService instantiated successfully.");
 } catch (e) {
     console.error("Failed to instantiate:", e);

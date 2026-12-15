@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId } from 'react'
 import { X, RotateCcw, AlertTriangle, CheckCircle, Clock, Loader2 } from 'lucide-react'
 import { Credential, CredentialData } from '@/types'
 import { useCredentialStore } from '@/stores'
@@ -17,10 +17,17 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
     isLoading 
   } = useCredentialStore()
 
+  const fieldPrefix = useId()
   const [newData, setNewData] = useState<CredentialData>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isRotating, setIsRotating] = useState(false)
   const [rotationSuccess, setRotationSuccess] = useState(false)
+
+  useEffect(() => {
+    if (!rotationSuccess) return
+    const timer = setTimeout(onRotate, 2000)
+    return () => clearTimeout(timer)
+  }, [rotationSuccess, onRotate])
 
   const credentialType = credentialTypes.find(ct => ct.name === credential.type)
 
@@ -71,9 +78,6 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
     try {
       await rotateCredential(credential.id, newData)
       setRotationSuccess(true)
-      setTimeout(() => {
-        onRotate()
-      }, 2000)
     } catch (error) {
       console.error('Failed to rotate credential:', error)
       setErrors({ general: error instanceof Error ? error.message : 'Failed to rotate credential' })
@@ -91,14 +95,15 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
   }
 
   const renderPropertyInput = (property: any) => {
-    const value = newData[property.name] || ''
+    const value = newData[property.name] ?? ''
+    const id = fieldPrefix + property.name
     const error = errors[property.name]
 
     switch (property.type) {
       case 'string':
       case 'password':
         return (
-          <input
+          <input id={id}
             type={property.type === 'password' ? 'password' : 'text'}
             value={value}
             onChange={(e) => handleDataChange(property.name, e.target.value)}
@@ -111,7 +116,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
 
       case 'number':
         return (
-          <input
+          <input id={id}
             type="number"
             value={value}
             onChange={(e) => handleDataChange(property.name, parseFloat(e.target.value) || 0)}
@@ -125,7 +130,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
       case 'boolean':
         return (
           <label className="flex items-center space-x-2">
-            <input
+            <input id={id}
               type="checkbox"
               checked={value || false}
               onChange={(e) => handleDataChange(property.name, e.target.checked)}
@@ -137,7 +142,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
 
       case 'options':
         return (
-          <select
+          <select id={id}
             value={value}
             onChange={(e) => handleDataChange(property.name, e.target.value)}
             className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
@@ -155,7 +160,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
 
       default:
         return (
-          <input
+          <input id={id}
             type="text"
             value={value}
             onChange={(e) => handleDataChange(property.name, e.target.value)}
@@ -239,6 +244,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
               </div>
             </div>
             <button
+              aria-label="Close"
               onClick={onClose}
               className="p-1 hover:bg-gray-100 rounded-md transition-colors"
             >
@@ -296,7 +302,7 @@ export function CredentialRotationModal({ credential, onClose, onRotate }: Crede
               
               {credentialType.properties.map((property) => (
                 <div key={property.name}>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                  <label htmlFor={fieldPrefix + property.name} className="block text-sm font-medium text-gray-700 mb-2">
                     {property.displayName}
                     {property.required && <span className="text-red-500 ml-1">*</span>}
                   </label>

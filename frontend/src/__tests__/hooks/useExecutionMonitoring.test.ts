@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useExecutionMonitoring, useExecutionMonitor } from '../../hooks/useExecutionMonitoring';
 
 // Mock socket service
-const mockSocketService = {
+const mockSocketService = vi.hoisted(() => ({
   isConnected: vi.fn(() => true),
   getConnectionStatus: vi.fn(() => ({
     connected: true,
@@ -17,7 +17,7 @@ const mockSocketService = {
   reconnect: vi.fn(),
   on: vi.fn(),
   off: vi.fn()
-};
+}));
 
 vi.mock('../../services/socket', () => ({
   socketService: mockSocketService
@@ -205,7 +205,7 @@ describe('useExecutionMonitoring', () => {
 
 describe('useExecutionMonitor', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it('should subscribe to execution when connected', () => {
@@ -227,7 +227,8 @@ describe('useExecutionMonitor', () => {
   });
 
   it('should not subscribe when execution ID is null', () => {
-    renderHook(() => useExecutionMonitor(null));
+    const { result } = renderHook(() => useExecutionMonitor(null));
+    expect(result.current.isMonitoring).toBe(false);
 
     expect(mockSocketService.subscribeToExecution).not.toHaveBeenCalled();
   });

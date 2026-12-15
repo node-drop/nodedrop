@@ -412,7 +412,7 @@ describe('Error Handling Utilities', () => {
     })
 
     describe('logExecutionError', () => {
-        it('should log error to console', () => {
+        it('logs the failure category without raw payloads', () => {
             const nodeId = 'test-node'
             const nodeType = 'HTTP Request'
             const error: NodeExecutionError = {
@@ -432,13 +432,13 @@ describe('Error Handling Utilities', () => {
                     nodeId,
                     nodeType,
                     errorType: error.type,
-                    message: error.message,
-                    userFriendlyMessage: error.userFriendlyMessage,
                     isRetryable: error.isRetryable,
-                    timestamp: error.timestamp,
-                    originalError
+                    timestamp: error.timestamp
                 })
             )
+            const logged = vi.mocked(console.error).mock.calls.at(-1)?.[1]
+            expect(logged).not.toHaveProperty('originalError')
+            expect(logged).not.toHaveProperty('message')
         })
 
         it('should call external logging service if available', () => {

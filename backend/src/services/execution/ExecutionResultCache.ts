@@ -1,3 +1,4 @@
+import { redisConnection } from "../../config/execution";
 import Redis from "ioredis";
 import { ExecutionResult } from "../../types/database";
 import { logger } from "../../utils/logger";
@@ -18,10 +19,8 @@ export class ExecutionResultCache {
     db?: number;
   }) {
     this.redis = new Redis({
-      host: redisConfig?.host || process.env.REDIS_HOST || "localhost",
-      port: redisConfig?.port || parseInt(process.env.REDIS_PORT || "6379"),
-      password: redisConfig?.password || process.env.REDIS_PASSWORD,
-      db: redisConfig?.db || parseInt(process.env.REDIS_DB || "0"),
+      ...redisConnection(),
+      ...redisConfig,
       retryStrategy: (times) => {
         const delay = Math.min(times * 50, 2000);
         return delay;

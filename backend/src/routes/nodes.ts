@@ -2,6 +2,8 @@ import { Response, Router } from "express";
 import fs from "fs";
 import path from "path";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { queueRequired } from "../config/execution";
+import { getExecutionQueueService } from "../services/execution/ExecutionQueueService";
 import { WorkspaceRequest, requireWorkspace, requireWorkspaceRole } from "../middleware/workspace";
 import { asyncHandler } from "../middleware/errorHandler";
 import { validateQuery } from "../middleware/validation";
@@ -20,7 +22,6 @@ const getNodeService = () => {
 
 const router = Router();
 
-// GET /api/nodes - List available node types
 router.get(
   "/",
   requireAuth,
@@ -89,7 +90,6 @@ router.get(
   })
 );
 
-// GET /api/nodes/categories - Get node categories
 router.get(
   "/categories",
   requireAuth,
@@ -117,8 +117,6 @@ router.get(
   })
 );
 
-// GET /api/nodes/:type/icon - Serve custom node or credential icon files
-// IMPORTANT: This must come BEFORE the /:type route to match correctly
 router.get(
   "/:type/icon",
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -145,8 +143,8 @@ router.get(
       // Extract filename from icon reference
       const iconFileName = nodeSchema.icon.replace("file:", "");
 
-      // Find the node's directory in official-nodes
-      // __dirname is /app/backend/dist/routes, so ../../official-nodes = /app/backend/official-nodes
+      // Find the node's directory in custom-nodes
+      // __dirname is /app/backend/dist/routes, so ../../custom-nodes = /app/backend/custom-nodes
       const customNodesDir = path.join(__dirname, "../../official-nodes");
 
       // Extract base folder name from node type (e.g., "slack-message" -> "slack")
@@ -154,8 +152,8 @@ router.get(
       const baseFolder = type.split('-')[0];
 
       // Look for the icon file in the node's directory
-      // The structure is: official-nodes/{node-package}/nodes/{icon-file}
-      // Also check credentials folder: official-nodes/{node-package}/credentials/{icon-file}
+      // The structure is: custom-nodes/{node-package}/nodes/{icon-file}
+      // Also check credentials folder: custom-nodes/{node-package}/credentials/{icon-file}
       const possiblePaths = [
         // Try the base folder name first (e.g., "slack" for "slack-message")
         path.join(customNodesDir, baseFolder, "nodes", iconFileName),
@@ -180,7 +178,7 @@ router.get(
         }
       }
 
-      // If not found, search all official-nodes packages
+      // If not found, search all custom-nodes packages
       if (!iconPath && fs.existsSync(customNodesDir)) {
         const packages = fs.readdirSync(customNodesDir, { withFileTypes: true });
         for (const pkg of packages) {
@@ -220,7 +218,6 @@ router.get(
   })
 );
 
-// GET /api/nodes/:type - Get node type details
 router.get(
   "/:type",
   requireAuth,
@@ -265,11 +262,11 @@ router.get(
   })
 );
 
-// POST /api/nodes/:type/execute - Test node execution
 router.post(
   "/:type/execute",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { type } = req.params;
     const workspaceId = req.workspace?.workspaceId;
@@ -294,13 +291,25 @@ router.post(
       credentials = {},
     } = req.body;
 
-    const result = await getNodeService().executeNode(
-      type,
-      parameters,
-      inputData,
-      credentials,
-      undefined, req.user!.id, { workspaceId }
-    );
+    if (!workspaceId) return res.status(403).json({ success: false });
+    if (!credentials || typeof credentials !== "object" || Array.isArray(credentials) ||
+        Object.values(credentials).some(id => typeof id !== "string" || !id.trim())) {
+      return res.status(400).json({ success: false, error: {
+        code: "INVALID_CREDENTIALS", message: "Expected credential IDs",
+      } });
+    }
+    let result;
+    if (queueRequired()) {
+      try {
+        result = await getExecutionQueueService().previewNode(req.user!.id, workspaceId, type, parameters, inputData, credentials);
+      } catch {
+        return res.status(503).json({ success: false, error: {
+          code: "PREVIEW_UNAVAILABLE", message: "Could not confirm the worker result. Check for side effects before retrying.",
+        } });
+      }
+    } else {
+      result = await getNodeService().executeNode(type, parameters, inputData, credentials, undefined, req.user!.id, { workspaceId });
+    }
 
     const response: ApiResponse = {
       success: result.success,
@@ -321,7 +330,6 @@ router.post(
   })
 );
 
-// POST /api/nodes/:type/load-options - Load dynamic options for a field
 router.post(
   "/:type/load-options",
   requireAuth,

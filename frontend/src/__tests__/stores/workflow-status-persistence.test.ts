@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkflowStore } from "../../stores/workflow";
-import { NodeExecutionStatus } from "../../types/execution";
+import { NodeExecutionStatus } from "@nodedrop/types";
 
 // Mock the execution service
 vi.mock("../../services/execution", () => ({
@@ -29,10 +29,12 @@ describe("Workflow Store - Status Icon Persistence Fixes", () => {
     // Reset store state before each test
     useWorkflowStore.getState().setWorkflow(null);
     vi.clearAllMocks();
+    vi.useFakeTimers();
   });
 
   afterEach(() => {
     vi.clearAllTimers();
+    vi.useRealTimers();
   });
 
   describe("Success State Persistence", () => {
@@ -110,7 +112,7 @@ describe("Workflow Store - Status Icon Persistence Fixes", () => {
       });
 
       // Execution state should still be preserved
-      const executionState = store.executionState;
+      const executionState = useWorkflowStore.getState().executionState;
       expect(executionState.status).toBe("success");
       expect(executionState.executionId).toBe("test-execution-123");
     });
@@ -196,9 +198,6 @@ describe("Workflow Store - Status Icon Persistence Fixes", () => {
       // Set current execution
       store.setExecutionState({ executionId: "current-execution" });
 
-      // Mock console.log to capture the skip message
-      const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
       // Process event for different execution ID
       store.handleExecutionEvent({
         type: "node-started",
@@ -207,17 +206,10 @@ describe("Workflow Store - Status Icon Persistence Fixes", () => {
         timestamp: Date.now(),
       });
 
-      // Should log that event was skipped
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "=== SKIPPING EVENT - NOT FOR CURRENT EXECUTION ===",
-        expect.objectContaining({
-          eventExecutionId: "different-execution",
-          currentExecutionId: "current-execution",
-          eventType: "node-started",
-        })
-      );
-
-      consoleSpy.mockRestore();
+      // Ignored events must leave the visible run unchanged, even with logging disabled.
+      expect(store.getNodeVisualState("test-node").status).toBe(NodeExecutionStatus.IDLE);
+      expect(useWorkflowStore.getState().realTimeResults.has("test-node")).toBe(false);
+      expect(useWorkflowStore.getState().executionState.executionId).toBe("current-execution");
     });
   });
 

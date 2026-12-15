@@ -128,7 +128,7 @@ export const WorkflowTriggerNode: NodeDefinition = {
       if (typeof inputDataParam === "string") {
         try {
           parsedInputData = JSON.parse(inputDataParam);
-        } catch (error) {
+        } catch {
           throw new Error("Invalid input data JSON format");
         }
       } else {

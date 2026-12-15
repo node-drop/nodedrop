@@ -1,14 +1,10 @@
 /**
  * GitChangesList Component
  * 
- * Displays a list of changed files with icons, change types, and actions.
- * Provides stage/unstage and discard functionality for individual changes,
- * as well as bulk "Stage All" and "Unstage All" operations.
- * 
- * Requirements: 2.1
+ * Lists all changed paths and previews their saved and current content.
  */
 
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -57,11 +53,15 @@ export const GitChangesList = memo(function GitChangesList({
 }: GitChangesListProps) {
   const [viewingChange, setViewingChange] = useState<GitChange | null>(null)
   const [diffData, setDiffData] = useState<{ oldContent: string | null; newContent: string | null } | null>(null)
+  const request = useRef(0)
+  const [diffFailed, setDiffFailed] = useState(false)
   const [loadingDiff, setLoadingDiff] = useState(false)
   const workflow = useWorkflowStore((state) => state.workflow)
   const { activeEnvironment } = useGitStore()
 
   const handleViewChange = useCallback(async (change: GitChange) => {
+    const id = ++request.current
+    setDiffFailed(false)
     setViewingChange(change)
     setLoadingDiff(true)
     setDiffData(null)
@@ -73,26 +73,25 @@ export const GitChangesList = memo(function GitChangesList({
 
     try {
       const diff = await gitService.getDiff(workflowId, change.path, workflow, envStr)
-      setDiffData(diff)
-    } catch (error) {
-      console.error('Failed to load diff:', error)
+      if (request.current === id) setDiffData(diff)
+    } catch {
+      if (request.current === id) setDiffFailed(true)
     } finally {
-      setLoadingDiff(false)
+      if (request.current === id) setLoadingDiff(false)
     }
   }, [workflowId, workflow, activeEnvironment])
 
   const handleCloseDialog = useCallback(() => {
+    request.current++
     setViewingChange(null)
     setDiffData(null)
   }, [])
 
-  // Parse JSON safely
-  const parseJSON = (content: string | null) => {
-    if (!content) return null
+  const formatContent = (content: string) => {
     try {
-      return JSON.parse(content)
+      return JSON.stringify(JSON.parse(content), null, 2)
     } catch {
-      return null
+      return content
     }
   }
 
@@ -114,21 +113,21 @@ export const GitChangesList = memo(function GitChangesList({
 
   return (
     <div className="space-y-3">
-      {/* Info message */}
-      <div className="text-xs text-muted-foreground">
-        You have unsaved changes
-      </div>
-
-      {/* View changes button */}
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => handleViewChange(changes[0])}
-        className="w-full"
-      >
-        <FileCode className="mr-2 h-4 w-4" />
-        View changes
-      </Button>
+      {changes.map(change => (
+        <Button
+          key={change.path}
+          variant="outline"
+          size="sm"
+          onClick={() => handleViewChange(change)}
+          className="w-full justify-start gap-2"
+          title={'View changes to ' + change.path}
+        >
+          <FileCode className="h-4 w-4 shrink-0" />
+          <span className="truncate">{change.path}</span>
+          <span className="ml-auto text-xs">{getChangeLabel(change.type)}</span>
+          {change.staged && <Badge variant="outline">Staged</Badge>}
+        </Button>
+      ))}
 
       {/* Change viewer dialog */}
       <Dialog open={!!viewingChange} onOpenChange={(open) => !open && handleCloseDialog()}>
@@ -197,7 +196,7 @@ export const GitChangesList = memo(function GitChangesList({
                         </div>
                         <ScrollArea className="max-h-[300px]">
                           <pre className="p-3 text-xs font-mono bg-muted/30 overflow-x-auto">
-                            {JSON.stringify(parseJSON(diffData.oldContent), null, 2)}
+                            {formatContent(diffData.oldContent)}
                           </pre>
                         </ScrollArea>
                       </div>
@@ -213,7 +212,7 @@ export const GitChangesList = memo(function GitChangesList({
                         </div>
                         <ScrollArea className="max-h-[300px]">
                           <pre className="p-3 text-xs font-mono bg-muted/30 overflow-x-auto">
-                            {JSON.stringify(parseJSON(diffData.newContent), null, 2)}
+                            {formatContent(diffData.newContent)}
                           </pre>
                         </ScrollArea>
                       </div>
@@ -221,7 +220,13 @@ export const GitChangesList = memo(function GitChangesList({
                   </div>
                 )}
 
-                {!loadingDiff && !diffData && (
+                {diffFailed && viewingChange && (
+                  <div role="alert">
+                    Could not load changes.
+                    <Button variant="link" onClick={() => handleViewChange(viewingChange)}>Retry</Button>
+                  </div>
+                )}
+                {!loadingDiff && !diffData && !diffFailed && (
                   <div className="bg-muted/30 p-4 rounded-md">
                     <h4 className="text-sm font-medium mb-2">About This File</h4>
                     <div className="text-xs text-muted-foreground space-y-2">

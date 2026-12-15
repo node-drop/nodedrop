@@ -36,6 +36,13 @@
       "when": 1766759615641,
       "tag": "0004_workspace_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1766759615642,
+      "tag": "0005_execution_retry",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
-import { eq, and } from 'drizzle-orm';
+import { credentials, credentialShares } from '../db/schema/credentials';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { workspaces, workspaceMembers, workspaceInvitations } from '../db/schema/workspace';
 import { users } from '../db/schema/auth';
@@ -51,7 +52,7 @@ export class WorkspaceServiceDrizzle {
       const userWorkspaces = await db.query.workspaceMembers.findMany({
         where: and(
           eq(workspaceMembers.userId, userId),
-          eq(workspaceMembers.role, 'OWNER')
+          sql`upper(${workspaceMembers.role}) = 'OWNER'`
         ),
         with: {
           workspace: {
@@ -169,7 +170,7 @@ export class WorkspaceServiceDrizzle {
 
       return {
         ...this.mapWorkspaceToResponse(workspace),
-        userRole: membership.role as any,
+        userRole: membership.role.toUpperCase() as any,
       };
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -217,7 +218,7 @@ export class WorkspaceServiceDrizzle {
 
       return memberships.map((m) => ({
         ...this.mapWorkspaceToResponse(m.workspace),
-        userRole: m.role as any,
+        userRole: m.role.toUpperCase() as any,
       }));
     } catch (error) {
       logger.error('Error getting user workspaces:', error);
@@ -239,7 +240,7 @@ export class WorkspaceServiceDrizzle {
       const ownedWorkspaces = await db.query.workspaceMembers.findMany({
         where: and(
           eq(workspaceMembers.userId, userId),
-          eq(workspaceMembers.role, 'OWNER')
+          sql`upper(${workspaceMembers.role}) = 'OWNER'`
         ),
         with: {
           workspace: {
@@ -304,7 +305,7 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Access denied to workspace', 403, 'WORKSPACE_ACCESS_DENIED');
       }
 
-      if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
+      if (membership.role.toUpperCase() !== 'OWNER' && membership.role.toUpperCase() !== 'ADMIN') {
         throw new AppError('Only owners and admins can update workspace', 403, 'INSUFFICIENT_PERMISSIONS');
       }
 
@@ -409,7 +410,7 @@ export class WorkspaceServiceDrizzle {
         orderBy: (fields) => fields.joinedAt,
       });
 
-      return members as WorkspaceMemberResponse[];
+      return members.map(member => ({ ...member, role: member.role.toUpperCase() })) as WorkspaceMemberResponse[];
     } catch (error) {
       if (error instanceof AppError) throw error;
       logger.error('Error getting workspace members:', error);
@@ -438,7 +439,7 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Access denied to workspace', 403, 'WORKSPACE_ACCESS_DENIED');
       }
 
-      if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
+      if (membership.role.toUpperCase() !== 'OWNER' && membership.role.toUpperCase() !== 'ADMIN') {
         throw new AppError('Only owners and admins can invite members', 403, 'INSUFFICIENT_PERMISSIONS');
       }
 
@@ -499,7 +500,7 @@ export class WorkspaceServiceDrizzle {
         .values({
           workspaceId,
           email,
-          role: role as any,
+          role: role.toUpperCase(),
           token,
           invitedBy: userId,
           expiresAt,
@@ -563,7 +564,7 @@ export class WorkspaceServiceDrizzle {
       await db.insert(workspaceMembers).values({
         workspaceId: invitation.workspaceId,
         userId,
-        role: invitation.role,
+        role: invitation.role.toUpperCase(),
         invitedBy: invitation.invitedBy,
       });
 
@@ -611,7 +612,7 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Access denied to workspace', 403, 'WORKSPACE_ACCESS_DENIED');
       }
 
-      if (membership.role !== 'OWNER') {
+      if (membership.role.toUpperCase() !== 'OWNER') {
         throw new AppError('Only owners can change member roles', 403, 'INSUFFICIENT_PERMISSIONS');
       }
 
@@ -619,10 +620,13 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Cannot change your own role', 400, 'CANNOT_CHANGE_OWN_ROLE');
       }
 
-      if (newRole === 'OWNER') {
+      if (newRole.toUpperCase() === 'OWNER') {
         throw new AppError('Use transfer ownership to change owner', 400, 'USE_TRANSFER_OWNERSHIP');
       }
 
+      if (!['ADMIN', 'MEMBER', 'VIEWER'].includes(newRole.toUpperCase())) {
+        throw new AppError('Invalid role', 400, 'INVALID_ROLE');
+      }
       const targetMembership = await db.query.workspaceMembers.findFirst({
         where: and(
           eq(workspaceMembers.workspaceId, workspaceId),
@@ -641,7 +645,7 @@ export class WorkspaceServiceDrizzle {
 
       const updated = await db
         .update(workspaceMembers)
-        .set({ role: newRole as any })
+        .set({ role: newRole.toUpperCase() })
         .where(eq(workspaceMembers.id, targetMembership.id))
         .returning();
 
@@ -649,6 +653,9 @@ export class WorkspaceServiceDrizzle {
         throw new Error('Failed to update member role');
       }
 
+      if (targetMembership.role.toUpperCase() !== newRole.toUpperCase()) {
+        global.socketService?.disconnectUser(targetUserId);
+      }
       logger.info(`Member role updated in workspace ${workspaceId}: ${targetUserId} -> ${newRole}`);
 
       return {
@@ -683,7 +690,7 @@ export class WorkspaceServiceDrizzle {
       }
 
       const isSelfRemoval = userId === targetUserId;
-      const canRemoveOthers = membership.role === 'OWNER' || membership.role === 'ADMIN';
+      const canRemoveOthers = membership.role.toUpperCase() === 'OWNER' || membership.role.toUpperCase() === 'ADMIN';
 
       if (!isSelfRemoval && !canRemoveOthers) {
         throw new AppError('Insufficient permissions to remove member', 403, 'INSUFFICIENT_PERMISSIONS');
@@ -697,25 +704,25 @@ export class WorkspaceServiceDrizzle {
         throw new AppError('Cannot remove workspace owner', 400, 'CANNOT_REMOVE_OWNER');
       }
 
-      await db
-        .delete(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, workspaceId),
-            eq(workspaceMembers.userId, targetUserId)
-          )
-        );
+      const removed = await db.transaction(async tx => {
+        const deleted = await tx.delete(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, targetUserId)))
+          .returning({ id: workspaceMembers.id });
+        if (!deleted.length) return false;
+        // A later invitation must not revive this workspace's old grants.
+        await tx.delete(credentialShares).where(and(
+          eq(credentialShares.sharedWithUserId, targetUserId),
+          inArray(credentialShares.credentialId, tx.select({ id: credentials.id })
+            .from(credentials).where(eq(credentials.workspaceId, workspaceId)))
+        ));
+        await tx.update(users).set({ defaultWorkspaceId: null })
+          .where(and(eq(users.id, targetUserId), eq(users.defaultWorkspaceId, workspaceId)));
+        return true;
+      });
 
-      await db
-        .update(users)
-        .set({ defaultWorkspaceId: null })
-        .where(
-          and(
-            eq(users.id, targetUserId),
-            eq(users.defaultWorkspaceId, workspaceId)
-          )
-        );
-
+      // Room membership outlives the subscribing HTTP request. Evict existing
+      // sessions after commit so any reconnect checks current permissions.
+      if (removed) global.socketService?.disconnectUser(targetUserId);
       logger.info(`Member removed from workspace ${workspaceId}: ${targetUserId}`);
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -803,7 +810,7 @@ export class WorkspaceServiceDrizzle {
         case 'credential':
           if (!workspace.maxCredentials || workspace.maxCredentials === -1) return { allowed: true };
           break;
-        case 'member':
+        case 'member': {
           if (!workspace.maxMembers || workspace.maxMembers === -1) return { allowed: true };
           const memberCount = await db.query.workspaceMembers.findMany({
             where: eq(workspaceMembers.workspaceId, workspaceId),
@@ -812,6 +819,7 @@ export class WorkspaceServiceDrizzle {
             return { allowed: false, reason: 'Member limit reached' };
           }
           break;
+        }
       }
 
       return { allowed: true };

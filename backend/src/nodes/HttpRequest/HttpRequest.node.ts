@@ -170,7 +170,7 @@ export const HttpRequestNode: NodeDefinition = {
     },
   ],
   execute: async function (
-    inputData: NodeInputData
+    _inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
     const method = this.getNodeParameter("method") as string;
     const url = this.getNodeParameter("url") as string;
@@ -214,7 +214,7 @@ export const HttpRequestNode: NodeDefinition = {
     if (typeof headers === "string") {
       try {
         parsedHeaders = JSON.parse(headers);
-      } catch (error) {
+      } catch {
         throw new Error("Invalid headers JSON format");
       }
     } else {
@@ -233,7 +233,7 @@ export const HttpRequestNode: NodeDefinition = {
         parsedHeaders["Authorization"] = `Basic ${authString}`;
         this.logger.info("Applied Basic Auth credentials");
       }
-    } catch (error) {
+    } catch {
       // Credential not configured, skip
     }
 
@@ -244,7 +244,7 @@ export const HttpRequestNode: NodeDefinition = {
         parsedHeaders["Authorization"] = `Bearer ${bearerAuth.token}`;
         this.logger.info("Applied Bearer Token credentials");
       }
-    } catch (error) {
+    } catch {
       // Credential not configured, skip
     }
 
@@ -255,7 +255,7 @@ export const HttpRequestNode: NodeDefinition = {
         parsedHeaders[headerAuth.name as string] = headerAuth.value as string;
         this.logger.info(`Applied Header Auth credentials: ${headerAuth.name}`);
       }
-    } catch (error) {
+    } catch {
       // Credential not configured, skip
     }
 
@@ -280,7 +280,7 @@ export const HttpRequestNode: NodeDefinition = {
           this.logger.info(`Applied API Key to query parameter: ${keyName}`);
         }
       }
-    } catch (error) {
+    } catch {
       // Credential not configured, skip
     }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkflowStore } from "../stores/workflow";
-import { NodeExecutionStatus } from "../types/execution";
+import { NodeExecutionStatus } from "@nodedrop/types";
 
 // Mock dependencies
 vi.mock("../services/execution", () => ({
@@ -23,7 +23,7 @@ describe("Multi-Chain Execution Status Persistence", () => {
     // Reset the store before each test
     const store = useWorkflowStore.getState();
     store.clearExecutionLogs();
-    store.clearNodeVisualStates();
+    store.resetFlowExecution();
 
     // Set up a test workflow similar to the user's example
     const testWorkflow = {

@@ -43,7 +43,7 @@ describe('GitConflictResolutionDialog', () => {
     )
 
     expect(screen.getByText('Resolve Merge Conflicts')).toBeInTheDocument()
-    expect(screen.getByText('workflow.json')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'workflow.json' })).toBeInTheDocument()
     expect(screen.getByText('nodes.json')).toBeInTheDocument()
   })
 

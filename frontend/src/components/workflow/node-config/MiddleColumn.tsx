@@ -59,7 +59,7 @@ export function MiddleColumn({ node, nodeType, onDelete, onExecute, readOnly = f
   const headerActions = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+        <Button aria-label="Node actions" variant="ghost" size="sm" className="h-8 w-8 p-0">
           <MoreVertical className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>

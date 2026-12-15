@@ -1,5 +1,4 @@
 import {
-    NodeTypes,
     ReactFlowProvider
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -19,16 +18,14 @@ import {
     useWorkflowOperations
 } from '@/hooks/workflow'
 import { useReactFlowUIStore, useWorkflowStore, useWorkflowToolbarStore } from '@/stores'
-import { useNodeTypes } from '@/stores/nodeTypes'
 import { NodeType } from '@/types'
 import { RightSidebar } from './RightSidebar'
 
 import { ChatDialog } from './ChatDialog'
-import { CustomNode } from './CustomNode'
 import { ExecutionPanel } from './ExecutionPanel'
 import { NodeConfigDialog } from './NodeConfigDialog'
-import { AnnotationNode, ChatInterfaceNode, DataPreviewNode, FormGeneratorNode, GroupNode, ImagePreviewNode, NodeSelectorNode } from './nodes'
 import { TemplateVariableDialog } from './TemplateVariableDialog'
+import { useWorkflowNodeTypes } from './useWorkflowNodeTypes'
 import { WorkflowCanvas } from './WorkflowCanvas'
 import { WorkflowErrorBoundary } from './WorkflowErrorBoundary'
 import {
@@ -62,36 +59,11 @@ export function WorkflowEditor({
     const templateVariableDialogData = useWorkflowStore(state => state.templateVariableDialogData)
     const closeTemplateVariableDialog = useWorkflowStore(state => state.closeTemplateVariableDialog)
 
-    // Get dynamic node types from store to include newly uploaded nodes
-    const { activeNodeTypes: storeNodeTypes } = useNodeTypes()
-
     // Don't load node types on component mount - let them load lazily when needed
     // Node types will be loaded when user opens the add node dialog or nodes sidebar
 
-    // Create dynamic nodeTypes object that includes both built-in and uploaded nodes
-    const nodeTypes = useMemo(() => {
-        const baseNodeTypes: NodeTypes = {
-            custom: CustomNode as any,
-            chat: ChatInterfaceNode as any,
-            'image-preview': ImagePreviewNode as any,
-            'data-preview': DataPreviewNode as any,
-            'forms': FormGeneratorNode as any,
-            group: GroupNode as any,
-            annotation: AnnotationNode as any,
-            'node-selector': NodeSelectorNode as any,
-  
-        }
-
-        // For dynamically uploaded nodes, they all use the CustomNode component
-        // The CustomNode component handles different node types based on the data.nodeType
-        storeNodeTypes.forEach(nodeType => {
-            if (!baseNodeTypes[nodeType.name]) {
-                baseNodeTypes[nodeType.name] = CustomNode as any
-            }
-        })
-
-        return baseNodeTypes
-    }, [storeNodeTypes])
+    // Use shared nodeTypes hook for consistent rendering
+    const nodeTypes = useWorkflowNodeTypes({ includeNodeSelector: true })
 
     // Use custom hooks for better organization
     const {

@@ -1,0 +1,51 @@
+name: Release checks
+
+on:
+  push:
+    branches: [codex/readiness-staging]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [lint, "typecheck:backend", "typecheck:frontend", "build:frontend", "test:frontend", "test:backend", "test:nodes"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run build:shared
+      - run: bun run ${{ matrix.script }}
+
+  integration:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/codex/readiness-staging'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: docker build --build-arg GIT_SHA=${{ github.sha }} -t nodedrop-candidate:local .
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Set up Chromium
+        run: |
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          node tests/browser/node_modules/playwright/cli.js install --with-deps chromium
+
+      - name: Verify the candidate
+        id: verified
+        run: node tests/verify-candidate.mjs

@@ -1,13 +1,14 @@
+import { describe, expect, it, jest } from 'bun:test';
 import { CodeNode } from "../Code.node";
 import { NodeInputData } from "../../../types/node.types";
 
 describe("CodeNode", () => {
   describe("Node Definition", () => {
     it("should have correct basic properties", () => {
-      expect(CodeNode.type).toBe("code");
+      expect(CodeNode.outputs).toContain("main");
       expect(CodeNode.displayName).toBe("Code");
       expect(CodeNode.name).toBe("code");
-      expect(CodeNode.version).toBe(1);
+      expect(CodeNode.version).toBe(2);
       expect(CodeNode.group).toContain("transform");
     });
 
@@ -28,7 +29,7 @@ describe("CodeNode", () => {
     it("should have code property", () => {
       const codeProp = CodeNode.properties.find((p) => p.name === "code");
       expect(codeProp).toBeDefined();
-      expect(codeProp?.type).toBe("string");
+      expect(codeProp?.type).toBe("custom");
       expect(codeProp?.required).toBe(true);
     });
   });

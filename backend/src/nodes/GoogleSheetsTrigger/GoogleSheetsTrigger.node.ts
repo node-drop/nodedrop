@@ -434,12 +434,12 @@ export const GoogleSheetsTriggerNode: NodeDefinition = {
     try {
       credentials = await this.getCredentials("googleOAuth2");
       this.logger?.info("[GoogleSheets] Using core Google OAuth2 credential");
-    } catch (error) {
+    } catch {
       // Fall back to legacy credential for backward compatibility
       try {
         credentials = await this.getCredentials("googleSheetsOAuth2");
         this.logger?.warn("[GoogleSheets] Using legacy googleSheetsOAuth2 credential. Please migrate to googleOAuth2 for better credential reuse across Google services.");
-      } catch (error) {
+      } catch {
         throw new Error("No Google Sheets credentials found. Please configure either googleOAuth2 or googleSheetsOAuth2 credentials.");
       }
     }

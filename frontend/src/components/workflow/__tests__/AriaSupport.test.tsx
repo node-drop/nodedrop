@@ -21,7 +21,7 @@ describe('ARIA Support', () => {
       render(<ExecuteToolbarButton {...defaultProps} />)
       
       const button = screen.getByRole('button')
-      expect(button).toHaveAttribute('role', 'button')
+      expect(button).toHaveRole('button')
     })
 
     it('has descriptive aria-label with keyboard instructions', () => {
@@ -169,14 +169,15 @@ describe('ARIA Support', () => {
       expect(button).toHaveAttribute('aria-checked', 'false') // disabled = unchecked
     })
 
-    it('has aria-pressed attribute reflecting toggle state', () => {
+    it('exposes switch state through aria-checked instead of aria-pressed', () => {
       const { rerender } = render(<DisableToggleToolbarButton {...defaultProps} disabled={false} />)
       let button = screen.getByRole('switch')
-      expect(button).toHaveAttribute('aria-pressed', 'true') // enabled = pressed
+      expect(button).not.toHaveAttribute('aria-pressed')
+      expect(button).toBeChecked()
 
       rerender(<DisableToggleToolbarButton {...defaultProps} disabled={true} />)
       button = screen.getByRole('switch')
-      expect(button).toHaveAttribute('aria-pressed', 'false') // disabled = not pressed
+      expect(button).not.toBeChecked()
     })
 
     it('updates aria-label based on disabled state', () => {

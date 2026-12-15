@@ -124,3 +124,5 @@ backend/custom-nodes.zip
 git-repos/
 
 .kiro
+*.ndpg
+*.ndpg.*.partial

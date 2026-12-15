@@ -18,8 +18,8 @@ import { AppError } from "./errorHandler";
 import { fromNodeHeaders } from "better-auth/node";
 import { db } from "../db/client";
 import { users, sessions } from "../db/schema/auth";
-import { teamMembers, teams } from "../db/schema/teams";
-import { eq, gt } from "drizzle-orm";
+import { teamMembers } from "../db/schema/teams";
+import { eq } from "drizzle-orm";
 
 // Team role type
 type TeamRole = "owner" | "admin" | "member";
@@ -565,7 +565,7 @@ export const optionalAuth = async (
         }
       }
     }
-  } catch (error) {
+  } catch {
     // Silently fail for optional auth - don't block the request
     // Just log for debugging purposes
     if (process.env.NODE_ENV === "development") {

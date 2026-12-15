@@ -295,7 +295,7 @@ export function DynamicAutocomplete({
       }
       
       onChange(parsed);
-    } catch (e) {
+    } catch {
       // Invalid JSON, don't update the data
       console.log('Invalid JSON, not updating data');
     }

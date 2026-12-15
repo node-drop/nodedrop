@@ -4,35 +4,7 @@ import { requireAuth, requireRole } from '../middleware/auth';
 const router = express.Router();
 
 // Helper function to compare semantic versions (including alpha/beta)
-function compareVersions(v1: string, v2: string): number {
-  // Parse version strings like "1.0.1-alpha" or "1.0.2-alpha"
-  const parseVersion = (v: string) => {
-    const match = v.match(/^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/);
-    if (!match) return { major: 0, minor: 0, patch: 0, prerelease: '' };
-    return {
-      major: parseInt(match[1], 10),
-      minor: parseInt(match[2], 10),
-      patch: parseInt(match[3], 10),
-      prerelease: match[4] || '',
-    };
-  };
 
-  const ver1 = parseVersion(v1);
-  const ver2 = parseVersion(v2);
-
-  // Compare major.minor.patch
-  if (ver1.major !== ver2.major) return ver1.major - ver2.major;
-  if (ver1.minor !== ver2.minor) return ver1.minor - ver2.minor;
-  if (ver1.patch !== ver2.patch) return ver1.patch - ver2.patch;
-
-  // If versions are equal, compare prerelease
-  // No prerelease (stable) > prerelease (alpha/beta)
-  if (!ver1.prerelease && ver2.prerelease) return 1;
-  if (ver1.prerelease && !ver2.prerelease) return -1;
-  
-  // Both have prerelease, compare alphabetically
-  return ver1.prerelease.localeCompare(ver2.prerelease);
-}
 
 // Check for updates - DISABLED FOR SECURITY
 // Self-updates via Docker socket have been disabled
@@ -84,7 +56,7 @@ router.get('/info', requireAuth, async (_req, res) => {
     };
 
     res.json(info);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to get system info' });
   }
 });
@@ -99,7 +71,7 @@ router.get('/health', async (_req, res) => {
       uptime: process.uptime(),
       timestamp: new Date().toISOString()
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ status: 'error' });
   }
 });

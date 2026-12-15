@@ -13,7 +13,7 @@ export const adviseUserHandler: ToolHandler = {
   name: 'advise_user',
   isFinal: true,
 
-  async execute(args: any, context: ToolContext): Promise<GenerateWorkflowResponse> {
+  async execute(args: any, _context: ToolContext): Promise<GenerateWorkflowResponse> {
     const message = args.message;
     const suggestions = args.suggestions;
 

@@ -4,7 +4,7 @@
 
 import { vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useToast, globalToastManager } from '@/hooks/useToast'
+import { useToast, useGlobalToast, globalToastManager } from '@/hooks/useToast'
 
 describe('useToast Hook', () => {
   beforeEach(() => {
@@ -70,7 +70,7 @@ describe('useToast Hook', () => {
 
     it('should show toast with custom options', () => {
       const { result } = renderHook(() => useToast())
-      const mockAction = jest.fn()
+      const mockAction = vi.fn()
       
       act(() => {
         result.current.showToast('info', 'Custom toast', {
@@ -159,8 +159,8 @@ describe('useToast Hook', () => {
 
   describe('GlobalToastManager', () => {
     it('should manage toasts globally', () => {
-      const { result: hook1 } = renderHook(() => useToast())
-      const { result: hook2 } = renderHook(() => useToast())
+      const { result: hook1 } = renderHook(() => useGlobalToast())
+      const { result: hook2 } = renderHook(() => useGlobalToast())
       
       // Both hooks should start with empty toasts
       expect(hook1.current.toasts).toHaveLength(0)

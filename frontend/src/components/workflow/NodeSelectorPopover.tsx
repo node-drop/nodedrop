@@ -86,9 +86,8 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
 
   // Focus input when mounted
   useEffect(() => {
-    setTimeout(() => {
-      inputRef.current?.focus()
-    }, 100)
+    const timer = setTimeout(() => inputRef.current?.focus(), 100)
+    return () => clearTimeout(timer)
   }, [inputRef])
 
   // Handle escape key
@@ -130,13 +129,14 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
             return node.outputs?.some(o => o.toLowerCase().includes('tool')) || 
                    node.group.some(g => g.toLowerCase() === 'tools' || g.toLowerCase() === 'tool')
           
-          case 'regular':
+          case 'regular': {
             // Show regular nodes (exclude triggers and services)
             const hasServiceOutput = node.outputs?.some(o => {
               const lower = o.toLowerCase()
               return lower.includes('model') || lower.includes('memory') || lower.includes('tool') || lower.includes('service')
             })
             return node.category !== 'trigger' && !hasServiceOutput
+          }
           
           default:
             return true
@@ -146,7 +146,7 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
 
     // Apply search filter
     if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase()
+      const query = searchQuery.trim().toLowerCase()
       nodes = nodes.filter(
         node =>
           node.displayName.toLowerCase().includes(query) ||
@@ -160,7 +160,7 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
 
   // Group nodes by category
   const groupedNodes = useMemo(() => {
-    const groups: Record<string, NodeType[]> = {}
+    const groups: Record<string, NodeType[]> = Object.create(null)
 
     filteredNodes.forEach(node => {
       const groupName = node.group[0] || 'Other'
@@ -170,6 +170,7 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
       groups[groupName].push(node)
     })
 
+    for (const group of Object.values(groups)) group.sort((a, b) => a.displayName.localeCompare(b.displayName))
     return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b))
   }, [filteredNodes])
 
@@ -181,6 +182,7 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             ref={inputRef as React.RefObject<HTMLInputElement>}
+            aria-label="Search nodes"
             placeholder="Search nodes..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
@@ -202,12 +204,13 @@ export const NodeSelectorContent = memo(function NodeSelectorContent({
         ) : (
           <div className="p-2">
             {groupedNodes.map(([groupName, nodes]) => (
-              <div key={groupName} className="mb-3">
+              <div key={groupName} role="group" aria-label={groupName} className="mb-3">
                 <div className="px-2 py-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   {groupName}
                 </div>
                 {nodes.map(node => (
                   <button
+                    type="button"
                     key={node.name}
                     onClick={() => onSelectNode(node)}
                     className={cn(

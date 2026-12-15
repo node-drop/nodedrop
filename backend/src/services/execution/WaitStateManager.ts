@@ -169,16 +169,18 @@ export class WaitStateManager {
       hasMultipleBranches: boolean;
     };
   } {
+    const items = Array.isArray(inputData) ? inputData : [inputData];
+    const resumedAt = new Date().toISOString();
     return {
-      main: [{
+      main: items.map(item => ({
         json: {
-          ...inputData,
+          ...(item?.json ?? item),
           _webhookData: webhookData,
-          _resumedAt: new Date().toISOString(),
-          _resumedVia: 'webhook',
+          _resumedAt: resumedAt,
+          _resumedVia: webhookData === undefined ? 'timer' : 'webhook',
           _waitId: waitId,
         }
-      }],
+      })),
       metadata: {
         nodeType: 'wait',
         outputCount: 1,

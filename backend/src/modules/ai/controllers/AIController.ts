@@ -1,17 +1,31 @@
 import { AIChatService } from '@/modules/ai/services/AIChatService';
 import { AIService } from '@/modules/ai/services/AIService';
 import { logger } from '@/utils/logger';
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import type { WorkspaceRequest } from '@/middleware/workspace';
+import { AppError } from '@/utils/errors';
 
 export class AIController {
   
-  static async generateWorkflow(req: Request, res: Response) {
+  static async generateWorkflow(req: WorkspaceRequest, res: Response) {
     try {
       const { prompt, currentWorkflow, openAiKey, sessionId, workflowId, model, executionContext } = req.body;
-      const userId = (req as any).user?.id || 'anonymous'; // Fallback for dev
+      const userId = req.user!.id;
+      const workspaceId = req.workspace!.workspaceId;
 
       if (!prompt) {
         return res.status(400).json({ error: 'Prompt is required' });
+      }
+
+      const chatService = new AIChatService(userId, workspaceId);
+      const target = workflowId || currentWorkflow?.id;
+      if (workflowId && currentWorkflow?.id && workflowId !== currentWorkflow.id) {
+        return res.status(400).json({ error: 'Workflow IDs do not match' });
+      }
+      if (target && target !== 'new') await chatService.requireWorkflow(target);
+      if (sessionId) {
+        const session = await chatService.getSession(sessionId);
+        if (!target || session.workflowId !== target) throw new AppError('Session not found', 404);
       }
 
       // Access the global nodeService
@@ -30,8 +44,6 @@ export class AIController {
       });
 
       const aiService = new AIService(nodeService);
-      const chatService = new AIChatService();
-      
       // Save User Message if session exists
       let chatHistory: { role: 'user' | 'assistant' | 'system', content: string }[] = [];
       if (sessionId) {
@@ -57,6 +69,7 @@ export class AIController {
         openAiKey,
         chatHistory,
         userId,
+        workspaceId,
         model,
         executionContext
       }, (event, data) => {
@@ -79,9 +92,10 @@ export class AIController {
       res.end();
 
     } catch (error) {
-      logger.error('Error generating workflow', { error });
+      if (!res.headersSent && error instanceof AppError) return res.status(error.statusCode).json({ error: error.message });
+      logger.error('Error generating workflow');
       // If headers already sent, we can only send an error event
-      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      const errorMsg = 'Unable to generate a workflow. Check your AI settings and try again.';
       if (!res.headersSent) {
           return res.status(500).json({ error: 'Failed to generate workflow', details: errorMsg });
       } else {
@@ -91,58 +105,60 @@ export class AIController {
     }
   }
 
-  static async getSessions(req: Request, res: Response) {
+  static async getSessions(req: WorkspaceRequest, res: Response) {
     try {
       const { workflowId } = req.query;
-      const userId = (req as any).user?.id || 'anonymous';
-      
+
       if (!workflowId) return res.status(400).json({ error: "workflowId required" });
 
-      const chatService = new AIChatService();
-      const sessions = await chatService.getSessions(userId, String(workflowId));
+      const chatService = new AIChatService(req.user!.id, req.workspace!.workspaceId);
+      const sessions = await chatService.getSessions(String(workflowId));
       return res.json(sessions);
     } catch (err) {
+        if (err instanceof AppError) return res.status(err.statusCode).json({ error: err.message });
       logger.error('Failed to get sessions', { error: err });
       return res.status(500).json({ error: "Failed to fetch sessions" });
     }
   }
 
-  static async createSession(req: Request, res: Response) {
+  static async createSession(req: WorkspaceRequest, res: Response) {
     try {
         const { workflowId, title } = req.body;
-        const userId = (req as any).user?.id || 'anonymous';
-        
-        const chatService = new AIChatService();
-        const session = await chatService.createSession(userId, workflowId, title);
+
+        const chatService = new AIChatService(req.user!.id, req.workspace!.workspaceId);
+        const session = await chatService.createSession(workflowId, title);
         return res.json(session);
     } catch (err) {
+        if (err instanceof AppError) return res.status(err.statusCode).json({ error: err.message });
         logger.error('Failed to create session', { error: err });
         return res.status(500).json({ error: "Failed to create session" });
     }
   }
 
-  static async getMessages(req: Request, res: Response) {
+  static async getMessages(req: WorkspaceRequest, res: Response) {
       try {
           const { id } = req.params;
-          const chatService = new AIChatService();
+          const chatService = new AIChatService(req.user!.id, req.workspace!.workspaceId);
           const session = await chatService.getSession(id);
           if (!session) return res.status(404).json({ error: "Session not found" });
           
           return res.json(session.messages);
       } catch (err) {
+        if (err instanceof AppError) return res.status(err.statusCode).json({ error: err.message });
           logger.error('Failed to get messages', { error: err });
           return res.status(500).json({ error: "Failed to fetch messages" });
       }
   }
 
-  static async deleteSession(req: Request, res: Response) {
+  static async deleteSession(req: WorkspaceRequest, res: Response) {
       try {
           const { id } = req.params;
-          const userId = (req as any).user?.id || 'anonymous';
-          const chatService = new AIChatService();
-          await chatService.deleteSession(id, userId);
+
+          const chatService = new AIChatService(req.user!.id, req.workspace!.workspaceId);
+          await chatService.deleteSession(id);
           return res.json({ success: true });
       } catch (err) {
+        if (err instanceof AppError) return res.status(err.statusCode).json({ error: err.message });
           logger.error('Failed to delete session', { error: err });
           return res.status(500).json({ error: "Failed to delete session" });
       }

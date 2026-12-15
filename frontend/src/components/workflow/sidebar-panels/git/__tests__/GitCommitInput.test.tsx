@@ -11,17 +11,16 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { GitCommitInput } from '../GitCommitInput'
 import { useGitStore } from '@/stores/git'
 import { useWorkflowStore } from '@/stores/workflow'
-import { useGlobalToast } from '@/hooks/useToast'
+import { toast } from 'sonner'
 
 // Mock stores and hooks
 vi.mock('@/stores/git')
 vi.mock('@/stores/workflow')
-vi.mock('@/hooks/useToast')
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/hooks/workflow/useWorkflowOperations', () => ({ useWorkflowOperations: () => ({ saveWorkflow: vi.fn() }) }))
 
 describe('GitCommitInput', () => {
   const mockCommit = vi.fn()
-  const mockShowSuccess = vi.fn()
-  const mockShowError = vi.fn()
 
   const mockWorkflow = {
     id: 'test-workflow',
@@ -45,13 +44,6 @@ describe('GitCommitInput', () => {
 
     vi.mocked(useWorkflowStore).mockReturnValue({
       workflow: mockWorkflow,
-    } as any)
-
-    vi.mocked(useGlobalToast).mockReturnValue({
-      showSuccess: mockShowSuccess,
-      showError: mockShowError,
-      showWarning: vi.fn(),
-      showInfo: vi.fn(),
     } as any)
   })
 
@@ -298,12 +290,8 @@ describe('GitCommitInput', () => {
       fireEvent.click(button)
 
       await waitFor(() => {
-        expect(mockShowError).toHaveBeenCalledWith(
-          'Invalid Commit Message',
-          expect.objectContaining({
-            message: 'Commit message cannot be empty',
-          })
-        )
+        expect(button).toBeDisabled()
+        expect(screen.getByText(/Commit message cannot be empty/i)).toBeVisible()
       })
 
       expect(mockCommit).not.toHaveBeenCalled()
@@ -326,12 +314,8 @@ describe('GitCommitInput', () => {
       fireEvent.click(button)
 
       await waitFor(() => {
-        expect(mockShowError).toHaveBeenCalledWith(
-          'Invalid Commit Message',
-          expect.objectContaining({
-            message: expect.stringContaining('cannot exceed 500 characters'),
-          })
-        )
+        expect(button).toBeDisabled()
+        expect(screen.getByText(/cannot exceed 500 characters/i)).toBeVisible()
       })
 
       expect(mockCommit).not.toHaveBeenCalled()
@@ -393,7 +377,8 @@ describe('GitCommitInput', () => {
             name: 'Test Workflow',
             nodes: expect.any(Array),
             connections: expect.any(Array),
-          })
+          }),
+          undefined
         )
       })
     })
@@ -419,7 +404,8 @@ describe('GitCommitInput', () => {
         expect(mockCommit).toHaveBeenCalledWith(
           'test-workflow',
           'Test commit',
-          expect.any(Object)
+          expect.any(Object),
+          undefined
         )
       })
     })
@@ -464,12 +450,7 @@ describe('GitCommitInput', () => {
       fireEvent.click(button)
 
       await waitFor(() => {
-        expect(mockShowSuccess).toHaveBeenCalledWith(
-          'Commit Created',
-          expect.objectContaining({
-            message: 'Changes committed successfully',
-          })
-        )
+        expect(toast.success).toHaveBeenCalledWith('Changes committed successfully', expect.objectContaining({ position: 'top-center' }))
       })
     })
 
@@ -491,12 +472,7 @@ describe('GitCommitInput', () => {
       fireEvent.click(button)
 
       await waitFor(() => {
-        expect(mockShowError).toHaveBeenCalledWith(
-          'Commit Failed',
-          expect.objectContaining({
-            message: 'Network error',
-          })
-        )
+        expect(toast.error).toHaveBeenCalledWith('Network error', expect.objectContaining({ position: 'top-center' }))
       })
     })
 
@@ -520,12 +496,8 @@ describe('GitCommitInput', () => {
       fireEvent.click(button)
 
       await waitFor(() => {
-        expect(mockShowError).toHaveBeenCalledWith(
-          'Commit Failed',
-          expect.objectContaining({
-            message: 'No workflow loaded',
-          })
-        )
+        expect(button).toBeDisabled()
+        expect(screen.getByText('No workflow loaded')).toBeVisible()
       })
 
       expect(mockCommit).not.toHaveBeenCalled()

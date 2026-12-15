@@ -21,6 +21,7 @@ import { logger } from "../../utils/logger";
  * Execution status values for queue-based execution
  */
 export type QueueExecutionStatus =
+  | "paused"
   | "pending"
   | "running"
   | "completed"
@@ -174,6 +175,10 @@ export class ExecutionStateStore {
     }
   }
 
+  isReady(): boolean {
+    return this.initialized && this.redisClient?.isReady === true;
+  }
+
   /**
    * Ensure Redis connection is available
    *
@@ -186,7 +191,7 @@ export class ExecutionStateStore {
       await this.initialize();
     }
 
-    if (!this.redisClient) {
+    if (!this.redisClient?.isReady) {
       throw new Error("Redis client not available");
     }
 

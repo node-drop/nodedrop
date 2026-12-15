@@ -1,3 +1,4 @@
+import { getNodeTypeMetadata } from '@/utils/nodeTypeClassification'
 import { useExecutionContext } from "@/hooks/useExecutionContext";
 import { useWorkflowStore } from "@/stores/workflow";
 import {
@@ -109,11 +110,13 @@ export function useNodeExecution(nodeId: string, nodeType: string) {
         "workflow-called",
         "error-trigger",
       ];
-      const mode = triggerNodeTypes.includes(nodeType) ? "workflow" : "single";
+      const metadata = getNodeTypeMetadata(nodeType);
+      const trigger = metadata ? metadata.executionCapability === "trigger" : triggerNodeTypes.includes(nodeType);
+      const mode = trigger ? "workflow" : "single";
 
       await executeNode(nodeId, undefined, mode);
+      setNodeExecutionState(prev => ({ ...prev, isExecuting: false }));
     } catch (error) {
-      console.error("Failed to execute node:", error);
 
       const executionError = createNodeExecutionError(error, nodeId, nodeType);
       logExecutionError(nodeId, nodeType, executionError, error);

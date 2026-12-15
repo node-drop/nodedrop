@@ -8,6 +8,7 @@
  * Requirements: 11.1 - Standardized error handling with ApiResponse format
  */
 import { useAuth } from '@/contexts/AuthContext'
+import { SignInError } from '@/lib/sign-in-error'
 import { LoginCredentials } from '@/types'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { CheckCircle, Eye, EyeOff, Loader2, Workflow } from 'lucide-react'
+import { apiClient } from "@/services"
 import React, { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
@@ -49,11 +51,31 @@ const mapAuthError = (error: any): string => {
 }
 
 export const LoginForm: React.FC = () => {
+  const [registrationEnabled, setRegistrationEnabled] = useState<boolean | null>(null)
+  useEffect(() => {
+    let mounted = true
+    apiClient.get<{ registrationEnabled?: boolean }>('/auth/setup-status')
+      .then(response => { if (mounted) setRegistrationEnabled(response.data?.registrationEnabled !== false) })
+      .catch(() => { if (mounted) setRegistrationEnabled(null) })
+    return () => { mounted = false }
+  }, [])
+
   const [showPassword, setShowPassword] = useState(false)
   const [searchParams] = useSearchParams()
   const [showSuccessMessage, setShowSuccessMessage] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [remaining, setRemaining] = useState(0)
+  const [retryAt, setRetryAt] = useState(0)
+  useEffect(() => {
+    if (!retryAt) return
+    const interval = window.setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
+      setRemaining(seconds)
+      if (!seconds) setRetryAt(0)
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [retryAt])
   const { handleSignIn, isLoading } = useAuth()
   const navigate = useNavigate()
 
@@ -67,15 +89,19 @@ export const LoginForm: React.FC = () => {
   const clearError = () => setError(null)
 
   const onSubmit = async (data: LoginCredentials) => {
+    if (isSubmitting || isLoading || retryAt > Date.now()) return
     try {
       clearError()
       setIsSubmitting(true)
       await handleSignIn(data.email, data.password)
       navigate('/workflows')
-    } catch (err: any) {
-      // Map error to user-friendly message (Requirements 11.1)
-      const errorMessage = mapAuthError(err)
-      setError(errorMessage)
+    } catch (err) {
+      if (err instanceof SignInError && err.status === 429) {
+        setRetryAt(Date.now() + err.retryAfter * 1000)
+        setRemaining(err.retryAfter)
+      } else {
+        setError(err instanceof SignInError ? mapAuthError(err) : 'Login failed. Please try again.')
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -112,12 +138,13 @@ export const LoginForm: React.FC = () => {
             </div>
           </div>
           <CardTitle className="text-2xl text-center">Sign in to your account</CardTitle>
-          <CardDescription className="text-center">
+          {registrationEnabled === false && <CardDescription className="text-center">Registration is closed. Contact the administrator for access.</CardDescription>}
+          {registrationEnabled && <CardDescription className="text-center">
             Or{' '}
             <Link to="/register" className="text-primary hover:underline">
               create a new account
             </Link>
-          </CardDescription>
+          </CardDescription>}
         </CardHeader>
         <CardContent className="space-y-4">
           {showSuccessMessage && (
@@ -129,9 +156,9 @@ export const LoginForm: React.FC = () => {
             </Alert>
           )}
 
-          {error && (
+          {(error || remaining > 0) && (
             <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{remaining > 0 ? `Too many login attempts. Try again in ${remaining}s.` : error}</AlertDescription>
             </Alert>
           )}
 
@@ -211,7 +238,7 @@ export const LoginForm: React.FC = () => {
                 </Link>
               </div>
 
-              <Button type="submit" className="w-full" disabled={showLoading}>
+              <Button type="submit" className="w-full" disabled={showLoading || remaining > 0}>
                 {showLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -222,6 +249,7 @@ export const LoginForm: React.FC = () => {
                 )}
               </Button>
 
+              {registrationEnabled && <>
               <div className="relative">
                 <div className="absolute inset-0 flex items-center">
                   <Separator />
@@ -239,6 +267,7 @@ export const LoginForm: React.FC = () => {
               >
                 Create new account
               </Button>
+              </>}
             </form>
           </Form>
         </CardContent>

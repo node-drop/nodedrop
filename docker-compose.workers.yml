@@ -4,11 +4,11 @@
 # dedicated worker processes separate from the main API server.
 #
 # Usage:
-#   # Start with workers (3 replicas)
-#   docker-compose -f docker-compose.yml -f docker-compose.workers.yml up -d
+#   # Start with one worker
+#   docker compose -f docker-compose.yml -f docker-compose.workers.yml up -d
 #
 #   # Scale workers dynamically
-#   docker-compose -f docker-compose.yml -f docker-compose.workers.yml up -d --scale nodedrop-worker=5
+#   docker compose -f docker-compose.yml -f docker-compose.workers.yml up -d --scale nodedrop-worker=5
 #
 # Benefits:
 #   - CPU-intensive workflows don't block the API server
@@ -16,10 +16,11 @@
 #   - Fault tolerance - if a worker crashes, others continue processing
 #   - Better resource utilization across multiple containers
 #
-# Note: The main nodedrop service still processes executions by default.
-# Workers provide additional capacity for high-throughput scenarios.
-
+# The API owns migrations and serves HTTP. Workers consume queue jobs only.
 services:
+  nodedrop:
+    environment:
+      - WORKER_MODE=api-only
   # Dedicated execution worker service
   # Processes workflow execution jobs from the Redis queue
   nodedrop-worker:
@@ -32,13 +33,28 @@ services:
         BUILD_DATE: "${BUILD_DATE:-unknown}"
     # Override the default command to run as a worker
     # Workers only process queue jobs, they don't serve HTTP requests
-    command: ["node", "dist/worker.js"]
+    working_dir: /app/backend
+    command: ["bun", "src/worker.ts"]
+    stop_grace_period: 50s
+    user: "1001:1001"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (Date.now() - require('node:fs').statSync('/tmp/worker-heartbeat').mtimeMs > 30000) process.exit(1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     environment:
       - NODE_ENV=production
-      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/node_drop
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/node_drop
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
-      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      - FRONTEND_URL=${PUBLIC_URL:-http://localhost:5678}
+      - BETTER_AUTH_URL=${PUBLIC_URL:-http://localhost:5678}
+      - CORS_ORIGIN=${PUBLIC_URL:-http://localhost:5678}
+      - TRUSTED_PROXY_HOST=${TRUSTED_PROXY_HOST:-}
+      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-false}
+      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY}
       - NODE_OPTIONS=--max-old-space-size=1024
       # Worker-specific configuration
       # Number of concurrent jobs this worker can process
@@ -47,11 +63,11 @@ services:
       - EXECUTION_STATE_TTL=${EXECUTION_STATE_TTL:-86400}
       - EXECUTION_COMPLETION_TTL=${EXECUTION_COMPLETION_TTL:-3600}
       # Worker mode flag - disables HTTP server, only processes queue
-      - WORKER_MODE=true
+      - WORKER_MODE=worker-only
     volumes:
-      - custom_nodes_data:/app/custom-nodes
-      - temp_data:/app/temp
-      - logs_data:/app/logs
+      - custom_nodes_data:/app/backend/custom-nodes
+      - temp_data:/app/backend/temp
+      - logs_data:/app/backend/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,7 +77,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
     # No ports exposed - workers don't serve HTTP
-    # No healthcheck endpoint - workers are headless
     deploy:
       # Default to 1 replica, scale with --scale flag
       replicas: 1

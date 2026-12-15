@@ -41,7 +41,7 @@ export function verifyHMACSignature(
       Buffer.from(signature),
       Buffer.from(expectedSignature)
     );
-  } catch (error) {
+  } catch {
     // If signatures have different lengths, timingSafeEqual will throw
     return false;
   }

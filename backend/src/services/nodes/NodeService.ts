@@ -808,6 +808,10 @@ export class NodeService {
   /**
    * Execute a node securely
    */
+  clearExecutionState(executionId: string): void {
+    this.secureExecutionService.clearExecutionState(executionId);
+  }
+
   async executeNode(
     nodeType: string,
     parameters: Record<string, any>,
@@ -831,7 +835,7 @@ export class NodeService {
       await this.waitForInitialization();
 
       // Internal service calls must inherit the same workspace as package resolution.
-      const workspaceId = options?.workspaceId ?? (nodeType === 'nodedrop' && workflowId
+      const workspaceId = options?.workspaceId ?? (workflowId
         ? await this.workflowWorkspace(workflowId) : undefined)
       const nodeDefinition = await this.installedDefinition(nodeType, workspaceId, workflowId)
       if (!nodeDefinition) throw Error('Node type unavailable for this workspace: ' + nodeType)
@@ -850,7 +854,7 @@ export class NodeService {
         credentials || {},
         executingUserId,
         execId,
-        options,
+        { ...options, workspaceId },
         workflowId,
         settings,
         options?.nodeId,

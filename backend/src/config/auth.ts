@@ -7,6 +7,8 @@
  * Requirements: 3.1, 7.1, 7.2, 14.1
  */
 
+import "./production";
+import { createResetMailer, resetPasswordTokenExpiresIn } from "../services/reset-mailer";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
@@ -31,7 +33,7 @@ function generateSlug(name: string): string {
 /**
  * Create a default workspace for a new user
  */
-async function createDefaultWorkspace(userId: string, userName: string | null, userEmail: string): Promise<void> {
+async function createDefaultWorkspace(userId: string, userName: string | null, _userEmail: string): Promise<void> {
   try {
     const workspaceName = userName ? `${userName}'s Workspace` : "My Workspace";
     let slug = generateSlug(workspaceName);
@@ -73,9 +75,8 @@ async function createDefaultWorkspace(userId: string, userName: string | null, u
       .set({ defaultWorkspaceId: workspace.id })
       .where(eq(schema.users.id, userId));
 
-    console.log(`[Auth] Created default workspace "${workspaceName}" for user ${userEmail}`);
-  } catch (error) {
-    console.error(`[Auth] Failed to create default workspace for user ${userEmail}:`, error);
+  } catch {
+    console.error("[Auth] Failed to create default workspace");
     // Don't throw - user creation should still succeed even if workspace creation fails
   }
 }
@@ -116,7 +117,7 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Custom role plugin for ADMIN/USER assignment
  */
 export const auth = betterAuth({
-  secret: process.env.BETTER_AUTH_SECRET || "default-secret-change-in-production",
+  secret: process.env.BETTER_AUTH_SECRET,
   
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -133,9 +134,11 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        defaultValue: "USER"
+        input: false,
+        defaultValue: "user"
       },
       active: {
+        input: false,
         type: "boolean",
         defaultValue: true
       }
@@ -144,10 +147,14 @@ export const auth = betterAuth({
   
   // Email and password authentication configuration
   emailAndPassword: {
+    disableSignUp: process.env.DISABLE_REGISTRATION === "true",
     enabled: true,
     requireEmailVerification: false, // Can enable later
     minPasswordLength: 8,
-    maxPasswordLength: 128
+    maxPasswordLength: 128,
+    sendResetPassword: createResetMailer(process.env),
+    resetPasswordTokenExpiresIn,
+    revokeSessionsOnPasswordReset: true,
   },
   
   // Session configuration - 7 day expiration per Requirements 7.1, 7.2
@@ -196,13 +203,12 @@ export const auth = betterAuth({
   },
   
   // Admin plugin for role management
-  // First user automatically becomes admin, subsequent users get "user" role
   plugins: [
     admin()
   ],
   
   // Trust host header for proxy setups
-  trustedOrigins: process.env.CORS_ORIGIN ? [process.env.CORS_ORIGIN] : ["http://localhost:3000"],
+  trustedOrigins: (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
   
   // Database hooks for user lifecycle events
   databaseHooks: {

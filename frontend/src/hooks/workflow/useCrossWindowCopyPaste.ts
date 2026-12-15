@@ -151,7 +151,7 @@ export function useCrossWindowCopyPaste() {
             }
           }
         }
-      } catch (error) {
+      } catch {
         // Fallback: try readText
         const text = await navigator.clipboard.readText();
         try {

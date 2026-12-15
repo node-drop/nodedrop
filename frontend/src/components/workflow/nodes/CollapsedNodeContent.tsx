@@ -149,6 +149,7 @@ export function CollapsedNodeContent({
   handleToggleExpandClick,
   handleExecuteNode,
   handleRetryNode,
+  handleToggleDisabled,
   nodeExecutionState,
   executionStatus,
   customContent,
@@ -220,6 +221,7 @@ export function CollapsedNodeContent({
         workflowExecutionStatus={executionStatus}
         onExecute={handleExecuteNode}
         onRetry={handleRetryNode}
+        onToggleDisabled={handleToggleDisabled}
         isReadOnly={isReadOnly}
       />
 

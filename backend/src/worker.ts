@@ -10,13 +10,19 @@
  */
 
 import 'dotenv/config';
-import { checkDatabaseConnection, disconnectDatabase } from './db/client';
+import './config/production';
+import { writeFileSync, rmSync, renameSync } from 'node:fs';
+import { WaitJobManager, setWaitJobManager } from "./services/execution/WaitJobManager";
+import { db, checkDatabaseConnection, disconnectDatabase } from './db/client';
 import { getExecutionWorker } from './services/execution/ExecutionWorker';
 import { getCredentialService } from './services/CredentialService.factory';
 import { NodeLoader, NodeService } from './services';
 import { logger } from './utils/logger';
 
+const heartbeatFile = "/tmp/worker-heartbeat";
+
 async function startWorker() {
+  rmSync(heartbeatFile, { force: true });
   logger.info('🚀 Starting execution worker...');
   
   try {
@@ -38,25 +44,58 @@ async function startWorker() {
     await global.nodeLoader.initialize();
     
     const nodeTypes = await nodeService.getNodeTypes();
+    if (!nodeTypes.length) throw new Error("No worker nodes registered");
     logger.info(`✅ Loaded ${nodeTypes.length} node types`);
 
     // Initialize and start worker
+    const waits = new WaitJobManager(db, undefined, true);
+    setWaitJobManager(waits);
     const worker = getExecutionWorker();
     await worker.initialize(nodeService);
     await worker.start();
     
     const status = worker.getStatus();
     logger.info('✅ Worker started successfully', {
-      concurrency: process.env.EXECUTION_WORKER_CONCURRENCY || 5,
+      concurrency: status.concurrency,
       isRunning: status.isRunning,
     });
 
+    // Headless liveness, independent of the API HTTP health check.
+    const pulse = () => {
+      const status = worker.getStatus();
+      if (!status.isRunning) {
+        rmSync(heartbeatFile, { force: true });
+        return;
+      }
+      const temporary = heartbeatFile + ".tmp";
+      writeFileSync(temporary, JSON.stringify({
+        ...status,
+        timestamp: Date.now(),
+        revision: process.env.GIT_SHA || "unknown",
+        version: process.env.APP_VERSION || "unknown",
+        workerId: process.env.HOSTNAME || String(process.pid),
+      }));
+      renameSync(temporary, heartbeatFile);
+    };
+    pulse();
+    const heartbeat = setInterval(pulse, 10000);
+
     // Graceful shutdown handlers
+    let draining = false;
     const shutdown = async (signal: string) => {
+      if (draining) return;
+      draining = true;
+      setTimeout(() => {
+        logger.error("Worker drain exceeded 45 seconds. Unfinished jobs require lock recovery.");
+        process.exit(1);
+      }, 45000).unref();
       logger.info(`${signal} received, shutting down worker gracefully...`);
       
       try {
+        clearInterval(heartbeat);
+        rmSync(heartbeatFile, { force: true });
         await worker.stop();
+        await waits.shutdown();
         logger.info('✅ Worker stopped');
         
         await disconnectDatabase();
@@ -69,8 +108,8 @@ async function startWorker() {
       }
     };
 
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
-    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+    process.once('SIGINT', () => { void shutdown('SIGINT'); });
 
   } catch (error) {
     logger.error('❌ Failed to start worker:', error);

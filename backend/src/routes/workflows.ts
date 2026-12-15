@@ -10,6 +10,7 @@ import {
     WorkspaceRequest,
     checkWorkspaceLimit,
     requireWorkspace,
+    requireWorkspaceRole,
 } from "../middleware/workspace";
 import { CategoryServiceDrizzle } from "../services/CategoryService.drizzle";
 import { workflowService } from "../services/WorkflowService";
@@ -25,6 +26,12 @@ import { validateWorkflow } from "../utils/workflowValidator";
 
 const router = Router();
 const categoryService = new CategoryServiceDrizzle();
+
+
+
+
+
+
 
 // GET /api/workflows/for-trigger - Get workflows with active triggers for triggering
 router.get(
@@ -159,6 +166,7 @@ router.post(
   "/categories",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const category = await categoryService.createCategory(
       req.user!.id,
@@ -179,6 +187,7 @@ router.delete(
   "/categories/:name",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const result = await categoryService.deleteCategory(
       req.user!.id,
@@ -223,6 +232,7 @@ router.post(
   "/",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   checkWorkspaceLimit("workflow"),
   validateBody(CreateWorkflowSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
@@ -270,6 +280,7 @@ router.put(
   "/:id",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   validateBody(UpdateWorkflowSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
@@ -277,7 +288,8 @@ router.put(
     const workflow = await workflowService.updateWorkflow(
       req.params.id,
       req.user!.id,
-      req.body
+      req.body,
+      { workspaceId }
     );
 
     const response: ApiResponse = {
@@ -294,10 +306,11 @@ router.delete(
   "/:id",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const workspaceId = req.workspace?.workspaceId;
-    await workflowService.deleteWorkflow(req.params.id, req.user!.id);
+    await workflowService.deleteWorkflow(req.params.id, req.user!.id, { workspaceId });
 
     const response: ApiResponse = {
       success: true,
@@ -313,6 +326,7 @@ router.post(
   "/:id/duplicate",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   checkWorkspaceLimit("workflow"),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
@@ -321,7 +335,8 @@ router.post(
     const workflow = await workflowService.duplicateWorkflow(
       req.params.id,
       req.user!.id,
-      name
+      name,
+      { workspaceId }
     );
 
     const response: ApiResponse = {
@@ -338,6 +353,7 @@ router.post(
   "/:id/validate",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const workspaceId = req.workspace?.workspaceId;

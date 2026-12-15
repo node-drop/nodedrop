@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import fs from 'fs-extra';
 import path from 'path';
+import { tmpdir } from 'node:os';
 import {
   gitConfig,
   initializeGitStorage,
@@ -12,14 +13,17 @@ import {
 describe('Git Configuration', () => {
   const testWorkflowId = 'test-workflow-123';
 
+  const original = { ...gitConfig.storage };
+  let sandbox: string;
   beforeAll(async () => {
-    // Clean up any existing test directories
-    await fs.remove(gitConfig.storage.baseDir);
+    sandbox = await fs.mkdtemp(path.join(tmpdir(), 'nd-git-test-'));
+    gitConfig.storage.baseDir = path.join(sandbox, 'repos');
+    gitConfig.storage.tempDir = path.join(sandbox, 'repos', 'temp');
   });
 
   afterAll(async () => {
-    // Clean up test directories
-    await fs.remove(gitConfig.storage.baseDir);
+    Object.assign(gitConfig.storage, original);
+    if (sandbox) await fs.remove(sandbox);
   });
 
   describe('initializeGitStorage', () => {

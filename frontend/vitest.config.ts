@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     globals: true,
+    maxWorkers: 4, // Bound concurrent jsdom instances on high-core hosts.
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
   },

@@ -213,6 +213,8 @@ export interface NodeDefinition {
   hooks?: NodeHooks;
   icon?: string;
   color?: string;
+  /** Optional presentation metadata persisted with a node package. */
+  style?: Record<string, unknown>;
   /** Optional custom output component identifier */
   outputComponent?: string;
   /** Trigger-specific metadata (only for trigger nodes) */

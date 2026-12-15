@@ -110,7 +110,8 @@ export function NodeConfigDialog({ node, nodeType, isOpen, onClose, readOnly = f
     
     if (confirm('Are you sure you want to delete this node?')) {
       deleteNodes([node.id])
-      handleClose()
+      closeDialog()
+      onClose()
     }
   }
 

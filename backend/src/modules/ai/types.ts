@@ -16,6 +16,7 @@ export interface GenerateWorkflowRequest {
   openAiKey?: string; // Optional: allow user to pass OpenAI key if not in env (deprecated, use apiKey)
   apiKey?: string;    // Optional: allow user to pass API key if not in env
   provider?: 'openai' | 'anthropic';  // Optional: AI provider
+  workspaceId?: string;
   userId?: string;     // Optional: for user preference lookup
   model?: string;      // Optional: helpful override
   chatHistory?: { role: 'user' | 'assistant' | 'system', content: string }[];
@@ -30,7 +31,7 @@ export interface AgentEvent {
 }
 
 export interface GenerateWorkflowResponse {
-  workflow: Workflow | null;
+  workflow: Workflow | import('./services/utils/WorkflowValidator').Workflow | null;
   message: string;
   missingNodeTypes: string[];
   thinkingEvents?: AgentEvent[];

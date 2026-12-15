@@ -482,18 +482,15 @@ export function logExecutionError(
   nodeId: string,
   nodeType: string,
   error: NodeExecutionError,
-  originalError?: unknown
+  _originalError?: unknown
 ): void {
   const logData = {
     nodeId,
     nodeType,
     errorType: error.type,
-    message: error.message,
-    userFriendlyMessage: error.userFriendlyMessage,
     isRetryable: error.isRetryable,
     retryAfter: error.retryAfter,
     timestamp: error.timestamp,
-    originalError: originalError,
   };
 
   console.error(`Node execution error [${nodeId}]:`, logData);

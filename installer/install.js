@@ -77,7 +77,7 @@ async function main() {
 
   // Check if Docker Compose is installed
   try {
-    execSync('docker-compose --version', { stdio: 'pipe' });
+    execSync('docker compose version', { stdio: 'pipe' });
     log.success('Docker Compose is installed');
   } catch (error) {
     log.error('Docker Compose is not installed');
@@ -86,54 +86,7 @@ async function main() {
     process.exit(1);
   }
 
-  // Check for existing containers
-  let existingComposePath = null;
-  let existingSuffix = null;
-  try {
-    const existingContainers = execSync('docker ps -a --filter "name=nodedrop" --format "{{.Names}}"', { encoding: 'utf8' });
-    if (existingContainers.trim()) {
-      log.blank();
-      log.warning('Found existing Node-Drop containers:');
-      console.log(existingContainers);
-      
-      // Try to find the existing docker-compose.yml to extract the suffix
-      const os = require('os');
-      const homeDir = os.homedir();
-      const defaultDir = path.join(homeDir, 'nodedrop');
-      const possibleComposePath = path.join(defaultDir, 'docker-compose.yml');
-      
-      if (fs.existsSync(possibleComposePath)) {
-        existingComposePath = possibleComposePath;
-        const composeContent = fs.readFileSync(possibleComposePath, 'utf8');
-        const suffixMatch = composeContent.match(/nodedrop-postgres-([a-z0-9]+)/);
-        if (suffixMatch) {
-          existingSuffix = suffixMatch[1];
-          log.info(`Found existing installation with suffix: ${existingSuffix}`);
-        }
-      }
-      
-      const cleanup = await question('Do you want to remove them and start fresh? (y/n) [y]: ') || 'y';
-      if (cleanup.toLowerCase() === 'y') {
-        log.section('Cleaning up existing containers...');
-        // Use docker-compose down if we found the compose file, otherwise force remove
-        if (existingComposePath) {
-          try {
-            execSync(`docker-compose -f "${existingComposePath}" down`, { stdio: 'inherit' });
-            log.success('Stopped and removed containers using docker-compose');
-          } catch (e) {
-            log.warning('docker-compose down failed, attempting force removal...');
-            execSync('docker rm -f $(docker ps -a --filter "name=nodedrop" -q) 2>nul || true', { stdio: 'inherit' });
-          }
-        } else {
-          execSync('docker rm -f $(docker ps -a --filter "name=nodedrop" -q) 2>nul || true', { stdio: 'inherit' });
-        }
-        log.success('Cleanup complete');
-      }
-    }
-  } catch (error) {
-    // Ignore errors checking for containers
-  }
-
+  // Only manage files in the chosen installation directory.
   // Ask for installation directory (use home directory by default)
   log.step(2, 5, 'Configuration setup');
   const os = require('os');
@@ -148,6 +101,10 @@ async function main() {
     log.success(`Created directory: ${installDir}`);
   }
 
+  if (['.env', 'docker-compose.yml'].some(file => fs.existsSync(path.join(installDir, file)))) {
+    throw new Error('Existing installation detected. Preserve its .env and upgrade the image with Docker Compose.');
+  }
+
   // Ask for port
   const defaultPort = '5678';
   const port = await question(`Port to run Node-Drop [${defaultPort}]: `) || defaultPort;
@@ -158,6 +115,12 @@ async function main() {
   // Ask for database password
   const defaultDbPassword = generateRandomString(16);
   const dbPassword = await question(`PostgreSQL password [auto-generated]: `) || defaultDbPassword;
+
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('Invalid port');
+  if (domain && !/^[a-z0-9.-]+$/i.test(domain)) throw new Error('Enter a domain name without a URL path');
+  if (!/^[a-zA-Z0-9_.~-]+$/.test(dbPassword)) throw new Error('Use a URL-safe database password');
+  const publicUrl = domain ? 'https://' + domain : 'http://localhost:' + port;
+  const authSecret = crypto.randomBytes(32).toString('hex');
 
   // Generate JWT secret
   const jwtSecret = generateRandomString(32);
@@ -173,17 +136,17 @@ async function main() {
   // Create docker-compose.yml
   const dockerCompose = `services:
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: nodedrop-postgres-${uniqueSuffix}
     environment:
       POSTGRES_DB: node_drop
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${dbPassword}
+      POSTGRES_PASSWORD: "\${POSTGRES_PASSWORD}"
     volumes:
       - postgres_data_${uniqueSuffix}:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d node_drop"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -208,18 +171,24 @@ async function main() {
     environment:
       - NODE_ENV=production
       - DOCKER_ENV=true
-      - DATABASE_URL=postgresql://postgres:${dbPassword}@postgres:5432/node_drop
+      - DATABASE_URL=postgresql://postgres:\${POSTGRES_PASSWORD}@postgres:5432/node_drop
       - REDIS_URL=redis://redis:6379
-      - JWT_SECRET=${jwtSecret}
-      - CREDENTIAL_ENCRYPTION_KEY=${credentialEncryptionKey}
+      - JWT_SECRET=\${JWT_SECRET}
+      - BETTER_AUTH_SECRET=\${BETTER_AUTH_SECRET}
+      - FRONTEND_URL=\${PUBLIC_URL}
+      - BETTER_AUTH_URL=\${PUBLIC_URL}
+      - CREDENTIAL_ENCRYPTION_KEY=\${CREDENTIAL_ENCRYPTION_KEY}
+      - SMTP_HOST=\${SMTP_HOST:-}
+      - SMTP_PORT=\${SMTP_PORT:-587}
+      - SMTP_USER=\${SMTP_USER:-}
+      - SMTP_PASSWORD=\${SMTP_PASSWORD:-}
+      - SMTP_FROM=\${SMTP_FROM:-}
       - PORT=5678
-      - CORS_ORIGIN=http://localhost:${port},http://127.0.0.1:${port}${domain ? `\n      - DOMAIN=${domain}` : ''}
+      - CORS_ORIGIN=\${PUBLIC_URL}
+      - DISABLE_REGISTRATION=\${DISABLE_REGISTRATION:-false}
       - CONTAINER_NAME=nodedrop-${uniqueSuffix}
       - IMAGE_NAME=ghcr.io/node-drop/nodedrop:latest
-      - INSTALL_DIR=/host-compose
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${installDir}:/host-compose:ro
+    user: "1001:1001"
     depends_on:
       postgres:
         condition: service_healthy
@@ -232,16 +201,17 @@ volumes:
   redis_data_${uniqueSuffix}:
 `;
 
-  fs.writeFileSync(path.join(installDir, 'docker-compose.yml'), dockerCompose);
+  fs.writeFileSync(path.join(installDir, 'docker-compose.yml'), dockerCompose, { flag: 'wx' });
   log.success('Created docker-compose.yml');
 
-  // Create .env file for reference
+  // The Compose file resolves secrets from the protected env file at runtime.
   const envFile = `# Node-Drop Configuration
 # Generated by installation wizard
 
 PORT=${port}
 POSTGRES_PASSWORD=${dbPassword}
 JWT_SECRET=${jwtSecret}
+BETTER_AUTH_SECRET=${authSecret}
 CREDENTIAL_ENCRYPTION_KEY=${credentialEncryptionKey}${domain ? `\nDOMAIN=${domain}` : ''}
 
 # Database URL
@@ -254,11 +224,11 @@ REDIS_URL=redis://redis:6379
 ${domain ? `PUBLIC_URL=https://${domain}` : `PUBLIC_URL=http://localhost:${port}`}
 `;
 
-  fs.writeFileSync(path.join(installDir, '.env'), envFile);
+  fs.writeFileSync(path.join(installDir, '.env'), envFile, { mode: 0o600, flag: "wx" });
   log.success('Created .env file');
 
   // Detect platform
-  const accessUrl = domain ? `https://${domain}` : `http://localhost:${port}`;
+  const accessUrl = publicUrl;
 
   // Create README
   const readme = `# Node-Drop Installation
@@ -267,17 +237,17 @@ ${domain ? `PUBLIC_URL=https://${domain}` : `PUBLIC_URL=http://localhost:${port}
 
 ### Start Node-Drop
 \`\`\`bash
-docker-compose up -d
+docker compose up -d
 \`\`\`
 
 ### Stop Node-Drop
 \`\`\`bash
-docker-compose down
+docker compose down
 \`\`\`
 
 ### View Logs
 \`\`\`bash
-docker-compose logs -f
+docker compose logs -f
 \`\`\`
 
 ## Access
@@ -295,46 +265,37 @@ Your configuration is stored in:
 
 ## Backup
 
-Your data is stored in Docker volumes:
-- postgres_data (database)
-- redis_data (cache)
-
-To backup:
-\`\`\`
-docker-compose down
-docker run --rm -v nodedrop_postgres_data:/data -v $(pwd):/backup alpine tar czf /backup/backup.tar.gz /data
-\`\`\`
+Use docker compose exec -T postgres pg_dump -U postgres -d node_drop -Fc
+to save a database archive using a binary-safe output stream. Protect the archive
+and store the .env secrets separately. Test restores before upgrading.
 
 ## Update
 
-### In-App Updates (Recommended)
-1. Log into Node-Drop
-2. Click your user menu (bottom left)
-3. Click "Check for Updates"
-4. If available, click "Update Now"
-5. The app will automatically update and restart
-
-### Manual Update
-\`\`\`
-docker-compose pull
-docker-compose up -d
-\`\`\`
+Review the release and take a backup, then run docker compose pull and
+docker compose up -d --wait from this directory. Keep the existing .env file.
 
 ## Support
 
 For issues and documentation, visit:
-https://github.com/your-org/node-drop
+https://github.com/node-drop/nodedrop
 `;
 
-  fs.writeFileSync(path.join(installDir, 'README.md'), readme);
+  if (!fs.existsSync(path.join(installDir, 'README.md'))) fs.writeFileSync(path.join(installDir, 'README.md'), readme, { flag: 'wx' });
   log.success('Created README.md');
 
-  // Automatically pull and start
+  exec('docker compose config --quiet', { cwd: installDir });
+  if (process.argv.includes('--config-only')) {
+    log.info('Configuration verified. Services have not been started.');
+    rl.close();
+    return;
+  }
+
+  // Pull and start only this installation
   log.step(4, 5, 'Pulling Docker image');
   exec('docker pull ghcr.io/node-drop/nodedrop:latest', { cwd: installDir });
 
   log.step(5, 5, 'Starting Node-Drop services');
-  exec('docker-compose up -d', { cwd: installDir });
+  exec('docker compose up -d --wait', { cwd: installDir });
 
   log.blank();
   log.header('✅ Installation Complete');
@@ -357,10 +318,10 @@ https://github.com/your-org/node-drop
   
   log.section('📚 Common Commands');
   log.divider();
-  console.log(`  Start services:    cd ${installDir} && docker-compose up -d`);
-  console.log(`  Stop services:     cd ${installDir} && docker-compose down`);
-  console.log(`  Restart services:  cd ${installDir} && docker-compose restart`);
-  console.log(`  View logs:         cd ${installDir} && docker-compose logs -f`);
+  console.log(`  Start services:    cd ${installDir} && docker compose up -d`);
+  console.log(`  Stop services:     cd ${installDir} && docker compose down`);
+  console.log(`  Restart services:  cd ${installDir} && docker compose restart`);
+  console.log(`  View logs:         cd ${installDir} && docker compose logs -f`);
   log.divider();
   log.blank();
 
@@ -373,7 +334,7 @@ main().catch(error => {
   log.error(error.message);
   log.blank();
   log.info('Please check the error above and try again');
-  log.info('For support, visit: https://github.com/your-org/node-drop/issues');
+  log.info('For support, visit: https://github.com/node-drop/nodedrop/issues');
   log.blank();
   rl.close();
   process.exit(1);

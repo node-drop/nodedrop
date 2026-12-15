@@ -78,7 +78,7 @@ export const OpenAINode: NodeDefinition = {
       type: "credential",
       required: true,
       default: "",
-      description: "Select PostgreSQL credentials to connect to the database",
+      description: "Select an API Key credential to authenticate with OpenAI",
       placeholder: "Select credentials...",
       allowedTypes: ["apiKey"],
     },
@@ -260,11 +260,18 @@ export const OpenAINode: NodeDefinition = {
     const options = (this.getNodeParameter("options") ?? {}) as any;
 
     // Get credentials
-    const credentials = await this.getCredentials("apiKey");
+    let credentials;
+    try {
+      credentials = await this.getCredentials("apiKey");
+    } catch {
+      throw new Error(
+        "OpenAI API key is required. Please select a credential in the 'Authentication' field or create a new API Key credential."
+      );
+    }
 
     if (!credentials || !credentials.apiKey) {
       throw new Error(
-        "OpenAI API key is required. Please configure credentials."
+        "OpenAI API key is required. Please configure credentials with a valid API key."
       );
     }
 

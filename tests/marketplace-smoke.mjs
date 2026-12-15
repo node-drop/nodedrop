@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export async function verifyMarketplace(a, b, origin, enqueue) {
+export async function verifyMarketplace(a, b, origin) {
   const search = async (account, query) => (await account.call('custom-nodes/marketplace/search?query=' + query)).packages
   const activate = (id, version) => a.call('custom-nodes/marketplace/install', { packageId: id, version })
   const pkg = {
@@ -40,7 +40,7 @@ export async function verifyMarketplace(a, b, origin, enqueue) {
       { id: 'transform', type: pkg.name, name: 'Uppercase', parameters: {}, position: { x: 220, y: 0 } }
     ], connections: [{ id: 'edge', sourceNodeId: 'start', targetNodeId: 'transform', sourceOutput: 'main', targetInput: 'main' }]
   })
-  const job = enqueue(a, flow)
+  const job = await a.call('executions', { workflowId: flow.id, triggerNodeId: 'start' })
   let result
   for (let i = 0; i < 50; i++) {
     await delay(250)

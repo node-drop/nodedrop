@@ -20,38 +20,7 @@ import {
 /**
  * Workflow-specific error codes
  */
-export const WorkflowErrorCodes = {
-  ...ErrorCodes,
-  // Workflow validation errors
-  WORKFLOW_EMPTY: "WORKFLOW_EMPTY",
-  WORKFLOW_NO_NODES: "WORKFLOW_NO_NODES",
-  WORKFLOW_ORPHANED_NODES: "WORKFLOW_ORPHANED_NODES",
-  WORKFLOW_CIRCULAR_DEPENDENCY: "WORKFLOW_CIRCULAR_DEPENDENCY",
-  WORKFLOW_INVALID_CONNECTIONS: "WORKFLOW_INVALID_CONNECTIONS",
-  WORKFLOW_MISSING_START_NODE: "WORKFLOW_MISSING_START_NODE",
-
-  // Node-specific errors
-  NODE_INVALID_TYPE: "NODE_INVALID_TYPE",
-  NODE_MISSING_REQUIRED_PARAMS: "NODE_MISSING_REQUIRED_PARAMS",
-  NODE_INVALID_POSITION: "NODE_INVALID_POSITION",
-  NODE_DUPLICATE_ID: "NODE_DUPLICATE_ID",
-
-  // Connection-specific errors
-  CONNECTION_INVALID_SOURCE: "CONNECTION_INVALID_SOURCE",
-  CONNECTION_INVALID_TARGET: "CONNECTION_INVALID_TARGET",
-  CONNECTION_SELF_REFERENCE: "CONNECTION_SELF_REFERENCE",
-  CONNECTION_DUPLICATE: "CONNECTION_DUPLICATE",
-
-  // Import/Export specific errors
-  IMPORT_VERSION_MISMATCH: "IMPORT_VERSION_MISMATCH",
-  IMPORT_CORRUPTED_DATA: "IMPORT_CORRUPTED_DATA",
-  EXPORT_SERIALIZATION_FAILED: "EXPORT_SERIALIZATION_FAILED",
-
-  // Execution specific errors
-  EXECUTION_NODE_TIMEOUT: "EXECUTION_NODE_TIMEOUT",
-  EXECUTION_RESOURCE_LIMIT: "EXECUTION_RESOURCE_LIMIT",
-  EXECUTION_PERMISSION_ERROR: "EXECUTION_PERMISSION_ERROR",
-} as const;
+export const WorkflowErrorCodes = ErrorCodes;
 
 export type WorkflowErrorCode =
   (typeof WorkflowErrorCodes)[keyof typeof WorkflowErrorCodes];
@@ -66,7 +35,7 @@ export function validateWorkflow(workflow: Workflow | null): ValidationError[] {
     errors.push({
       field: "workflow",
       message: "No workflow loaded",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.WORKFLOW_EMPTY,
     });
     return errors;
   }
@@ -82,7 +51,7 @@ export function validateWorkflow(workflow: Workflow | null): ValidationError[] {
     errors.push({
       field: "workflow.nodes",
       message: "Workflow must contain at least one node",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.WORKFLOW_NO_NODES,
     });
   } else {
     const nodeErrors = validateWorkflowNodes(workflow.nodes);
@@ -110,7 +79,7 @@ export function validateWorkflow(workflow: Workflow | null): ValidationError[] {
         message: `Orphaned nodes found: ${orphanedNodes
           .map((n) => n.name)
           .join(", ")}`,
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.WORKFLOW_ORPHANED_NODES,
       });
     }
   }
@@ -120,7 +89,7 @@ export function validateWorkflow(workflow: Workflow | null): ValidationError[] {
     errors.push({
       field: "workflow.connections",
       message: "Circular dependency detected in workflow",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.WORKFLOW_CIRCULAR_DEPENDENCY,
     });
   }
 
@@ -144,7 +113,7 @@ export function validateWorkflowNodes(
       errors.push({
         field: `${fieldPrefix}.id`,
         message: `Duplicate node ID: ${node.id}`,
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.NODE_DUPLICATE_ID,
       });
     } else {
       nodeIds.add(node.id);
@@ -155,7 +124,7 @@ export function validateWorkflowNodes(
       errors.push({
         field: `${fieldPrefix}.id`,
         message: "Node ID is required",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.NODE_MISSING_ID,
       });
     }
 
@@ -163,7 +132,7 @@ export function validateWorkflowNodes(
       errors.push({
         field: `${fieldPrefix}.type`,
         message: "Node type is required",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.NODE_INVALID_TYPE,
       });
     }
 
@@ -171,7 +140,7 @@ export function validateWorkflowNodes(
       errors.push({
         field: `${fieldPrefix}.name`,
         message: "Node name is required",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.NODE_MISSING_REQUIRED_PARAMS,
       });
     }
 
@@ -184,7 +153,7 @@ export function validateWorkflowNodes(
       errors.push({
         field: `${fieldPrefix}.position`,
         message: "Node must have valid position coordinates",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.NODE_INVALID_POSITION,
       });
     }
   });
@@ -207,12 +176,12 @@ export function validateWorkflowConnections(
     const fieldPrefix = `workflow.connections[${index}]`;
 
     // Check for duplicate connections
-    const connectionKey = `${connection.sourceNodeId}->${connection.targetNodeId}`;
+    const connectionKey = JSON.stringify([connection.sourceNodeId, connection.sourceOutput, connection.targetNodeId, connection.targetInput]);
     if (connectionKeys.has(connectionKey)) {
       errors.push({
         field: `${fieldPrefix}`,
         message: `Duplicate connection: ${connectionKey}`,
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.CONNECTION_DUPLICATE,
       });
     } else {
       connectionKeys.add(connectionKey);
@@ -223,7 +192,7 @@ export function validateWorkflowConnections(
       errors.push({
         field: `${fieldPrefix}.sourceNodeId`,
         message: `Source node not found: ${connection.sourceNodeId}`,
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.CONNECTION_INVALID_SOURCE,
       });
     }
 
@@ -232,7 +201,7 @@ export function validateWorkflowConnections(
       errors.push({
         field: `${fieldPrefix}.targetNodeId`,
         message: `Target node not found: ${connection.targetNodeId}`,
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.CONNECTION_INVALID_TARGET,
       });
     }
 
@@ -241,7 +210,7 @@ export function validateWorkflowConnections(
       errors.push({
         field: `${fieldPrefix}`,
         message: "Node cannot connect to itself",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.CONNECTION_SELF_REFERENCE,
       });
     }
   });
@@ -320,7 +289,7 @@ export function hasCircularDependencies(
  * Create workflow operation error with context
  */
 export function createWorkflowError(
-  _code: WorkflowErrorCode,
+  code: WorkflowErrorCode,
   message: string,
   workflowId?: string,
   nodeId?: string,
@@ -332,11 +301,11 @@ export function createWorkflowError(
   if (nodeId) context.nodeId = nodeId;
 
   return createOperationError(
-    ErrorCodes.VALIDATION_ERROR,
+    code,
     message,
     details,
     context,
-    isRecoverableError({ code: ErrorCodes.VALIDATION_ERROR })
+    isRecoverableError({ code })
   );
 }
 
@@ -461,7 +430,7 @@ export function validateWorkflowForExecution(workflow: Workflow | null): {
     errors.push({
       field: "workflow",
       message: "Workflow has no start node (node with no incoming connections)",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.WORKFLOW_MISSING_START_NODE,
     });
   }
 
@@ -512,15 +481,15 @@ export function getWorkflowHealthScore(workflow: Workflow | null): {
     issues.push(error.message);
 
     switch (error.code) {
-      case ErrorCodes.VALIDATION_ERROR:
+      case ErrorCodes.WORKFLOW_NO_NODES:
         score -= 50;
         suggestions.push("Add nodes to your workflow");
         break;
-      case ErrorCodes.VALIDATION_ERROR:
+      case ErrorCodes.WORKFLOW_ORPHANED_NODES:
         score -= 20;
         suggestions.push("Connect all nodes or remove unused ones");
         break;
-      case ErrorCodes.VALIDATION_ERROR:
+      case ErrorCodes.WORKFLOW_CIRCULAR_DEPENDENCY:
         score -= 30;
         suggestions.push("Remove circular dependencies between nodes");
         break;

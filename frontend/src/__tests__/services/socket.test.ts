@@ -36,18 +36,22 @@ describe('SocketService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockAuthStore.getState.mockReturnValue({ token: 'test-token' });
     mockSocket.connected = false;
     
     // Reset environment
-    import.meta.env.VITE_API_URL = 'http://localhost:4000';
+    vi.stubEnv('VITE_API_URL', 'http://localhost:4000/api');
     
     // Import SocketService after mocks are set up
     const module = await import('../../services/socket');
     SocketService = module.SocketService;
     socketService = new SocketService();
+    expect(mockIo).not.toHaveBeenCalled();
+    await socketService.initialize();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (socketService) {
       socketService.disconnect();
     }
@@ -60,14 +64,18 @@ describe('SocketService', () => {
         transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionAttempts: 5,
-        reconnectionDelay: 1000
+        reconnectionDelay: 1000,
+        timeout: 45000,
+        reconnectionDelayMax: 5000,
+        randomizationFactor: 0.5
       });
     });
 
     it('should not connect without token', async () => {
       mockAuthStore.getState.mockReturnValue({ token: null });
       
-      const service = new SocketService();
+      mockIo.mockClear();
+      await new SocketService().initialize();
       
       // Should warn and not attempt connection
       expect(mockIo).not.toHaveBeenCalled();
@@ -89,10 +97,10 @@ describe('SocketService', () => {
       mockSocket.connected = true;
     });
 
-    it('should subscribe to execution', () => {
+    it('should subscribe to execution', async () => {
       const executionId = 'test-execution-id';
       
-      socketService.subscribeToExecution(executionId);
+      await socketService.subscribeToExecution(executionId);
       
       expect(mockSocket.emit).toHaveBeenCalledWith('subscribe-execution', executionId);
     });
@@ -105,10 +113,10 @@ describe('SocketService', () => {
       expect(mockSocket.emit).toHaveBeenCalledWith('unsubscribe-execution', executionId);
     });
 
-    it('should subscribe to workflow', () => {
+    it('should subscribe to workflow', async () => {
       const workflowId = 'test-workflow-id';
       
-      socketService.subscribeToWorkflow(workflowId);
+      await socketService.subscribeToWorkflow(workflowId);
       
       expect(mockSocket.emit).toHaveBeenCalledWith('subscribe-workflow', workflowId);
     });
@@ -121,10 +129,17 @@ describe('SocketService', () => {
       expect(mockSocket.emit).toHaveBeenCalledWith('unsubscribe-workflow', workflowId);
     });
 
-    it('should not emit when socket is disconnected', () => {
+    it('should not emit when socket is disconnected', async () => {
       mockSocket.connected = false;
       
-      socketService.subscribeToExecution('test-id');
+      const pending = socketService.subscribeToExecution('test-id');
+      await vi.waitFor(() => {
+        expect(mockSocket.on.mock.calls.filter(call => call[0] === 'connect_error')).toHaveLength(2);
+      });
+      const failure = mockSocket.on.mock.calls.filter(call => call[0] === 'connect_error').at(-1)?.[1];
+      failure(new Error('offline'));
+      await expect(pending).rejects.toThrow('offline');
+      expect(mockIo).toHaveBeenCalledTimes(1);
       
       expect(mockSocket.emit).not.toHaveBeenCalled();
     });
@@ -172,6 +187,7 @@ describe('SocketService', () => {
         call => call[0] === 'execution-event'
       )?.[1];
       
+      expect(socketHandler).toBeTypeOf('function');
       if (socketHandler) {
         socketHandler(eventData);
         expect(handler).toHaveBeenCalledWith(eventData);
@@ -195,6 +211,7 @@ describe('SocketService', () => {
         call => call[0] === 'execution-progress'
       )?.[1];
       
+      expect(socketHandler).toBeTypeOf('function');
       if (socketHandler) {
         socketHandler(progressData);
         expect(handler).toHaveBeenCalledWith(progressData);
@@ -214,17 +231,17 @@ describe('SocketService', () => {
       expect(status.maxReconnectAttempts).toBe(5);
     });
 
-    it('should handle reconnection', () => {
-      socketService.reconnect();
+    it('should handle reconnection', async () => {
+      await socketService.reconnect();
       
       expect(mockSocket.disconnect).toHaveBeenCalled();
       expect(mockSocket.connect).toHaveBeenCalled();
     });
 
-    it('should update authentication', () => {
+    it('should update authentication', async () => {
       const newToken = 'new-token';
       
-      socketService.updateAuth(newToken);
+      await socketService.updateAuth(newToken);
       
       expect(mockSocket.auth).toEqual({ token: newToken });
       expect(mockSocket.disconnect).toHaveBeenCalled();

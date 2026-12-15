@@ -51,21 +51,18 @@ export function Toast({
   }, [])
 
   useEffect(() => {
-    if (persistent) return
-
-    const timer = setTimeout(() => {
-      handleClose()
-    }, duration)
-
+    if (persistent || isExiting) return
+    const timer = setTimeout(() => setIsExiting(true), duration)
     return () => clearTimeout(timer)
-  }, [duration, persistent])
+  }, [duration, persistent, isExiting])
 
-  const handleClose = () => {
-    setIsExiting(true)
-    setTimeout(() => {
-      onClose(id)
-    }, 300) // Match exit animation duration
-  }
+  useEffect(() => {
+    if (!isExiting) return
+    const exitTimer = setTimeout(() => onClose(id), 300)
+    return () => clearTimeout(exitTimer)
+  }, [id, isExiting, onClose])
+
+  const handleClose = () => setIsExiting(true)
 
   const getIcon = () => {
     switch (type) {

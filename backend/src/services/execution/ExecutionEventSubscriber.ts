@@ -1,3 +1,4 @@
+import { redisUrl as configuredRedisUrl } from "../../config/execution";
 /**
  * ExecutionEventSubscriber - Redis Pub/Sub subscriber for execution events
  *
@@ -84,7 +85,7 @@ export class ExecutionEventSubscriber {
     }
 
     try {
-      const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+      const redisUrl = configuredRedisUrl();
 
       // Create a dedicated client for subscribing (required by Redis)
       this.redisClient = createClient({

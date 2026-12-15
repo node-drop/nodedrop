@@ -199,7 +199,7 @@ export type ExecuteWorkflowRequest = z.infer<typeof ExecuteWorkflowSchema>;
  */
 export const ExecutionQuerySchema = PaginationQuerySchema.extend({
   workflowId: z.string().cuid().optional(),
-  status: z.enum(["RUNNING", "SUCCESS", "ERROR", "CANCELLED"]).optional(),
+  status: z.enum(["QUEUED", "RUNNING", "SUCCESS", "ERROR", "CANCELLED", "PAUSED", "TIMEOUT"]).optional(),
   startedAfter: z.string().datetime().optional(),
   startedBefore: z.string().datetime().optional(),
 });

@@ -3,44 +3,117 @@ import { Input } from '@/components/ui/input'
 import { MonitoringLayout } from '@/components/layouts/MonitoringLayout'
 import { executionService } from '@/services/execution'
 import type { ExecutionDetails } from '@/services/execution'
-import { Activity, AlertCircle, CheckCircle, Clock, Filter, Loader2, Monitor, Search } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import { Activity, AlertCircle, CheckCircle, Clock, Filter, Loader2, Monitor, Search, TrendingUp, Database, Zap, ChevronDown, ChevronUp } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ExecutionMonitor } from '../components/execution/ExecutionMonitor'
 import { ExecutionStatusIndicator } from '../components/execution/ExecutionStatusIndicator'
 import { useExecutionMonitoring } from '../hooks/useExecutionMonitoring'
 
+interface PerformanceSummary {
+  totalExecutions: number
+  avgDuration: number
+  successRate: number
+  avgMemory: number
+}
+
 export const ExecutionsPage: React.FC = () => {
   const navigate = useNavigate()
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [showMonitor, setShowMonitor] = useState(false)
+  const [showSummary, setShowSummary] = useState(true)
   const { isConnected } = useExecutionMonitoring()
   const [executions, setExecutions] = useState<ExecutionDetails[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [currentPage, setCurrentPage] = useState(1)
+  const [summary, setSummary] = useState<PerformanceSummary | null>(null)
   const pageLimit = 10
+  const request = useRef(0)
+  const [pendingAction, setPendingAction] = useState<string | null>(null)
 
   useEffect(() => {
-    loadExecutions()
+    void loadExecutions()
+    return () => { request.current++ }
   }, [currentPage, statusFilter])
 
-  const loadExecutions = async () => {
+  useEffect(() => {
+    if (!executions.some(run => ['queued', 'running'].includes(run.status))) return
+    const poll = setInterval(() => { if (!document.hidden) void loadExecutions(true) }, 3000)
+    return () => clearInterval(poll)
+  }, [currentPage, statusFilter, executions])
+
+  const loadExecutions = async (background = false) => {
+    const sequence = ++request.current
     try {
-      setIsLoading(true)
+      if (!background) setIsLoading(true)
       const result = await executionService.listExecutions({
         page: currentPage,
         limit: pageLimit,
         status: statusFilter || undefined,
       })
-      setExecutions(result)
+
+      if (sequence !== request.current) return
+      // Enhance executions with workflow names
+      const enhancedExecutions = result.map(execution => {
+        // Get workflow name from multiple possible sources
+        const workflowName =
+          (execution as any).workflow?.name ||  // From workflow object (primary)
+          execution.workflowSnapshot?.settings?.name ||  // From snapshot
+          (execution as any).triggerData?.workflowName ||  // From trigger data
+          `Workflow ${execution.workflowId.slice(0, 8)}...`  // Fallback
+
+        return {
+          ...execution,
+          status: execution.status.toLowerCase() as ExecutionDetails["status"],
+          workflowName
+        }
+      })
+
+      setExecutions(enhancedExecutions as any)
+
+      // Calculate summary from executions
+      calculateSummary(enhancedExecutions)
     } catch (error: any) {
-      toast.error(error.message || 'Failed to load executions')
+      if (sequence === request.current && !background) toast.error(error.message || 'Failed to load executions')
     } finally {
-      setIsLoading(false)
+      if (sequence === request.current) setIsLoading(false)
     }
+  }
+
+  const calculateSummary = (executionList: ExecutionDetails[]) => {
+    if (executionList.length === 0) {
+      setSummary(null)
+      return
+    }
+
+    const totalExecutions = executionList.length
+
+    // Calculate average duration
+    const durations = executionList
+      .filter(e => e.finishedAt)
+      .map(e => new Date(e.finishedAt!).getTime() - new Date(e.startedAt).getTime())
+    const avgDuration = durations.length > 0
+      ? durations.reduce((sum, d) => sum + d, 0) / durations.length
+      : 0
+
+    // Calculate success rate
+    const successCount = executionList.filter(e =>
+      e.status.toLowerCase() === 'success'
+    ).length
+    const successRate = (successCount / totalExecutions) * 100
+
+    // Average memory (not tracked yet, so 0)
+    const avgMemory = 0
+
+    setSummary({
+      totalExecutions,
+      avgDuration,
+      successRate,
+      avgMemory,
+    })
   }
 
   const getStatusIcon = (status: string) => {
@@ -92,28 +165,65 @@ export const ExecutionsPage: React.FC = () => {
     }
   }
 
+  const formatBytes = (bytes?: number) => {
+    if (!bytes) return 'N/A'
+    const mb = bytes / (1024 * 1024)
+    if (mb < 1024) {
+      return `${mb.toFixed(1)} MB`
+    }
+    return `${(mb / 1024).toFixed(1)} GB`
+  }
+
+  const formatDurationMs = (ms: number) => {
+    const seconds = ms / 1000
+    if (seconds < 60) {
+      return `${seconds.toFixed(1)}s`
+    } else if (seconds < 3600) {
+      return `${(seconds / 60).toFixed(1)}m`
+    } else {
+      return `${(seconds / 3600).toFixed(1)}h`
+    }
+  }
+
   const handleViewExecution = (executionId: string, workflowId: string) => {
+    if (!workflowId) {
+      toast.error('Workflow ID not found for this execution')
+      return
+    }
     navigate(`/workflows/${workflowId}/executions/${executionId}`)
   }
 
-  const handleRetry = async (executionId: string) => {
+  const handleControl = async (id: string, action: 'cancel' | 'retry') => {
+    if (pendingAction) return
+    if (action === 'retry' && !window.confirm(
+      'Run the saved version again from the beginning? External actions may be repeated.'
+    )) return
+    setPendingAction(id)
     try {
-      await executionService.executeWorkflow({
-        workflowId: executions.find((e) => e.id === executionId)?.workflowId || '',
-      })
-      toast.success('Workflow execution started')
-      loadExecutions()
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to retry execution')
+      if (action === 'retry') {
+        const run = await executionService.retryExecution(id)
+        setSelectedExecutionId(run.executionId)
+        toast.success('Retry accepted')
+      } else {
+        await executionService.cancelExecution(id)
+        toast.success('Execution cancelled')
+      }
+      await loadExecutions(true)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Execution update failed')
+    } finally {
+      setPendingAction(null)
     }
   }
 
   const filteredExecutions = executions.filter((execution) => {
     if (searchQuery) {
       const query = searchQuery.toLowerCase()
+      const workflowName = (execution as any).workflowName || ''
       return (
         execution.id.toLowerCase().includes(query) ||
-        execution.workflowId.toLowerCase().includes(query)
+        execution.workflowId.toLowerCase().includes(query) ||
+        workflowName.toLowerCase().includes(query)
       )
     }
     return true
@@ -122,8 +232,68 @@ export const ExecutionsPage: React.FC = () => {
   return (
     <MonitoringLayout
       title="Executions"
-      subtitle="Monitor your workflow execution history"
+      subtitle="Monitor and analyze workflow execution history and performance"
     >
+      {/* Summary Cards (Collapsible) */}
+      {summary && (
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-medium text-muted-foreground">Performance Summary</h3>
+            <button
+              onClick={() => setShowSummary(!showSummary)}
+              className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1"
+            >
+              {showSummary ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              {showSummary ? 'Hide' : 'Show'}
+            </button>
+          </div>
+
+          {showSummary && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-card rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Total Executions</p>
+                    <p className="text-2xl font-bold text-card-foreground">{summary.totalExecutions}</p>
+                  </div>
+                  <Activity className="w-8 h-8 text-blue-500" />
+                </div>
+              </div>
+
+              <div className="bg-card rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Avg Duration</p>
+                    <p className="text-2xl font-bold text-card-foreground">{formatDurationMs(summary.avgDuration)}</p>
+                  </div>
+                  <Clock className="w-8 h-8 text-purple-500" />
+                </div>
+              </div>
+
+              <div className="bg-card rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Success Rate</p>
+                    <p className="text-2xl font-bold text-card-foreground">{summary.successRate.toFixed(1)}%</p>
+                  </div>
+                  <TrendingUp className="w-8 h-8 text-green-500" />
+                </div>
+              </div>
+
+              <div className="bg-card rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Avg Memory</p>
+                    <p className="text-2xl font-bold text-card-foreground">{formatBytes(summary.avgMemory)}</p>
+                  </div>
+                  <Database className="w-8 h-8 text-orange-500" />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Connection Status and Monitor Toggle */}
       <div className="flex justify-between items-center mb-6">
         <div className="flex items-center space-x-2">
@@ -150,7 +320,7 @@ export const ExecutionsPage: React.FC = () => {
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
           <Input
             type="text"
-            placeholder="Search executions by ID or workflow..."
+            placeholder="Search executions by ID, workflow name, or workflow ID..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10"
@@ -169,7 +339,9 @@ export const ExecutionsPage: React.FC = () => {
             <option value="">All Status</option>
             <option value="success">Success</option>
             <option value="error">Error</option>
+            <option value="queued">Queued</option>
             <option value="running">Running</option>
+            <option value="timeout">Timeout</option>
             <option value="cancelled">Cancelled</option>
             <option value="paused">Paused</option>
           </select>
@@ -220,89 +392,266 @@ export const ExecutionsPage: React.FC = () => {
                       Duration
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Nodes
+                    </th>
+                    {/* Resources column hidden until backend tracking is implemented
+                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Resources
+                    </th>
+                    */}
+                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      Performance
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody className="bg-card divide-y divide-border">
-                  {filteredExecutions.map((execution) => (
-                    <tr
-                      key={execution.id}
-                      className={`hover:bg-accent cursor-pointer ${selectedExecutionId === execution.id ? 'bg-accent border-l-4 border-primary' : ''
-                        }`}
-                      onClick={() => setSelectedExecutionId(execution.id)}
-                    >
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {isConnected && execution.status === 'running' ? (
-                          <ExecutionStatusIndicator
-                            executionId={execution.id}
-                            showProgress={true}
-                            showNodeCount={true}
-                          />
-                        ) : (
+                  {filteredExecutions.map((execution) => {
+                    // Get node execution data
+                    const nodeExecs = execution.nodeExecutions || []
+
+                    // Get total node count from workflow snapshot or trigger data
+                    const workflowSnapshot = execution.workflowSnapshot as any
+                    const triggerData = (execution as any).triggerData || {}
+
+                    // Priority: workflowSnapshot.nodes.length > triggerData.nodeCount > nodeExecs.length
+                    const totalNodesInWorkflow = workflowSnapshot?.nodes?.length || triggerData.nodeCount || 0
+                    const executedNodesCount = nodeExecs.length
+
+                    // Use workflow total if available, otherwise fall back to executed count
+                    const totalNodes = totalNodesInWorkflow > 0 ? totalNodesInWorkflow : executedNodesCount
+
+                    const completedNodes = nodeExecs.filter(n => {
+                      const status = (n.status as string).toLowerCase()
+                      return status === 'success' || status === 'completed'
+                    }).length
+                    const failedNodes = nodeExecs.filter(n => {
+                      const status = (n.status as string).toLowerCase()
+                      return status === 'error' || status === 'failed'
+                    }).length
+
+                    // Calculate durations
+                    const duration = execution.finishedAt
+                      ? new Date(execution.finishedAt).getTime() - new Date(execution.startedAt).getTime()
+                      : Date.now() - new Date(execution.startedAt).getTime()
+
+                    // Calculate average node duration
+                    const nodeDurations = nodeExecs
+                      .filter(n => n.startedAt && n.finishedAt)
+                      .map(n => new Date(n.finishedAt!).getTime() - new Date(n.startedAt!).getTime())
+                    const avgNodeDuration = nodeDurations.length > 0
+                      ? nodeDurations.reduce((a, b) => a + b, 0) / nodeDurations.length
+                      : 0
+
+                    // Calculate performance score
+                    const durationMinutes = duration / 1000 / 60
+                    const durationScore = Math.max(0, 100 - durationMinutes)
+
+                    // Calculate node success rate based on executed nodes vs total nodes
+                    let nodeSuccessRate: number
+                    if (executedNodesCount > 0 && totalNodes > 0) {
+                      // We have node execution data - use completed/total
+                      nodeSuccessRate = (completedNodes / totalNodes) * 100
+                    } else if (totalNodes > 0) {
+                      // We only have node count, use execution status as proxy
+                      const statusLower = execution.status.toLowerCase()
+                      nodeSuccessRate = statusLower === 'success' ? 100 : statusLower === 'error' ? 0 : 50
+                    } else {
+                      // No node data at all, use execution status
+                      const statusLower = execution.status.toLowerCase()
+                      nodeSuccessRate = statusLower === 'success' ? 100 : statusLower === 'error' ? 0 : 50
+                    }
+
+                    const performanceScore = Math.round((durationScore + nodeSuccessRate) / 2)
+                    const scoreColor = performanceScore >= 80 ? 'text-green-500' : performanceScore >= 60 ? 'text-yellow-500' : 'text-red-500'
+
+                    return (
+                      <tr
+                        key={execution.id}
+                        className={`hover:bg-accent cursor-pointer ${selectedExecutionId === execution.id ? 'bg-accent border-l-4 border-primary' : ''
+                          }`}
+                        onClick={() => setSelectedExecutionId(execution.id)}
+                      >
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {isConnected && execution.status === 'running' ? (
+                            <ExecutionStatusIndicator
+                              executionId={execution.id}
+                              showProgress={true}
+                              showNodeCount={true}
+                            />
+                          ) : (
+                            <div className="flex items-center space-x-2">
+                              {getStatusIcon(execution.status)}
+                              <span className={getStatusBadge(execution.status)}>
+                                {execution.status}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="text-sm font-medium text-card-foreground">
+                            {(execution as any).workflowName}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            Workflow ID: {execution.workflowId}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            Execution ID: {execution.id.slice(0, 8)}...
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-muted-foreground">
+                          {new Date(execution.startedAt).toLocaleString()}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
                           <div className="flex items-center space-x-2">
-                            {getStatusIcon(execution.status)}
-                            <span className={getStatusBadge(execution.status)}>
-                              {execution.status}
+                            <Clock className="w-4 h-4 text-muted-foreground" />
+                            <span className="text-sm text-card-foreground">
+                              {formatDuration(execution.startedAt, execution.finishedAt)}
                             </span>
                           </div>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm font-medium text-card-foreground">
-                          {execution.workflowId}
-                        </div>
-                        <div className="text-xs text-muted-foreground">ID: {execution.id.slice(0, 8)}...</div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-muted-foreground">
-                        {new Date(execution.startedAt).toLocaleString()}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-muted-foreground">
-                        {formatDuration(execution.startedAt, execution.finishedAt)}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div className="flex items-center space-x-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleViewExecution(execution.id, execution.workflowId)
-                            }}
-                          >
-                            View Details
-                          </Button>
-                          {execution.status === 'error' && (
+                          {avgNodeDuration > 0 && (
+                            <div className="text-xs text-muted-foreground mt-1">
+                              Avg: {formatDurationMs(avgNodeDuration)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {totalNodes > 0 ? (
+                            <>
+                              {executedNodesCount > 0 ? (
+                                // We have detailed node execution data
+                                <>
+                                  <div className="text-sm text-card-foreground">
+                                    {executedNodesCount}/{totalNodes}
+                                  </div>
+                                  {completedNodes > 0 && completedNodes < executedNodesCount && (
+                                    <div className="text-xs text-muted-foreground mt-1">
+                                      {completedNodes} completed
+                                    </div>
+                                  )}
+                                  {failedNodes > 0 && (
+                                    <div className="text-xs text-red-500 mt-1">
+                                      {failedNodes} failed
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                // We only have node count from workflow/trigger data
+                                // No execution data yet
+                                <>
+                                  <div className="text-sm text-card-foreground">
+                                    0/{totalNodes}
+                                  </div>
+                                  <div className="text-xs text-muted-foreground mt-1">
+                                    {execution.status.toLowerCase() === 'success' ? (
+                                      <span className="text-green-600">Completed</span>
+                                    ) : execution.status.toLowerCase() === 'error' ? (
+                                      <span className="text-red-600">Failed</span>
+                                    ) : execution.status.toLowerCase() === 'running' ? (
+                                      <span className="text-blue-600">Running</span>
+                                    ) : (
+                                      <span>{execution.status}</span>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <div className="text-xs text-muted-foreground">
+                              No data
+                            </div>
+                          )}
+                        </td>
+                        {/* Resources column hidden until backend tracking is implemented
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {memoryUsage ? (
+                            <>
+                              <div className="flex items-center space-x-2 text-sm">
+                                <Database className="w-4 h-4 text-muted-foreground" />
+                                <span className="text-card-foreground">{formatBytes(memoryUsage)}</span>
+                              </div>
+                              {cpuUsage && (
+                                <div className="flex items-center space-x-2 text-xs text-muted-foreground mt-1">
+                                  <Cpu className="w-3 h-3" />
+                                  <span>{cpuUsage}%</span>
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="text-xs text-muted-foreground">
+                              N/A
+                            </div>
+                          )}
+                        </td>
+                        */}
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center space-x-2">
+                            <Zap className={`w-4 h-4 ${scoreColor}`} />
+                            <span className={`text-sm font-medium ${scoreColor}`}>
+                              {performanceScore}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                          <div className="flex items-center space-x-2">
                             <Button
                               variant="ghost"
                               size="sm"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                handleRetry(execution.id)
+                                handleViewExecution(execution.id, execution.workflowId)
                               }}
-                              className="text-green-600 hover:text-green-900"
                             >
-                              Retry
+                              View Details
                             </Button>
-                          )}
-                          {execution.status === 'running' && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setSelectedExecutionId(execution.id)
-                                setShowMonitor(true)
-                              }}
-                              className="text-blue-600 hover:text-blue-900"
-                            >
-                              Monitor
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            {['queued', 'running'].includes(execution.status) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={pendingAction !== null}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  void handleControl(execution.id, 'cancel')
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            )}
+                            {['error', 'cancelled'].includes(execution.status) && execution.workflowSnapshot && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void handleControl(execution.id, 'retry')
+                                }}
+                                disabled={pendingAction !== null}
+                                className="text-green-600 hover:text-green-900"
+                              >
+                                Retry
+                              </Button>
+                            )}
+                            {execution.status === 'running' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setSelectedExecutionId(execution.id)
+                                  setShowMonitor(true)
+                                }}
+                                className="text-blue-600 hover:text-blue-900"
+                              >
+                                Monitor
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

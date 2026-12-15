@@ -40,7 +40,7 @@ import { toast } from 'sonner'
 
 interface CredentialsListProps {}
 
-export function CredentialsList({}: CredentialsListProps) {
+export function CredentialsList(_props: CredentialsListProps) {
   const {
     credentialsData: credentials,
     setCredentialsData: setCredentials,

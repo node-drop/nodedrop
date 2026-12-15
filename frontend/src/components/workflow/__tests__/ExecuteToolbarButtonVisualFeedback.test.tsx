@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { ExecuteToolbarButton } from '../ExecuteToolbarButton'
 import type { ExecuteToolbarButtonProps } from '../types'
@@ -28,7 +28,7 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
 
       const button = screen.getByRole('button', { name: /execution completed successfully/i })
       expect(button).toBeInTheDocument()
-      expect(button).toHaveClass('bg-green-50', 'border-green-200', 'text-green-600')
+      expect(button).toHaveClass('toolbar-button', 'success')
     })
 
     it('should clear success state after 2 seconds', async () => {
@@ -60,7 +60,7 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
       // Should show executing state, not success state
       const button = screen.getByRole('button', { name: /executing/i })
       expect(button).toBeInTheDocument()
-      expect(button).toHaveClass('bg-blue-50', 'border-blue-200', 'text-blue-600')
+      expect(button).toHaveClass('toolbar-button', 'executing')
     })
   })
 
@@ -68,9 +68,9 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
     it('should show error state when hasError is true', () => {
       render(<ExecuteToolbarButton {...defaultProps} hasError={true} />)
 
-      const button = screen.getByRole('button', { name: /execution failed - click to retry/i })
+      const button = screen.getByRole('button', { name: /execution failed - press Enter or Space to retry/i })
       expect(button).toBeInTheDocument()
-      expect(button).toHaveClass('bg-red-50', 'border-red-200', 'text-red-600')
+      expect(button).toHaveClass('toolbar-button', 'error')
     })
 
     it('should prioritize success state over error state', () => {
@@ -79,14 +79,14 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
       // Should show success state, not error state (success has higher priority)
       const button = screen.getByRole('button', { name: /execution completed successfully/i })
       expect(button).toBeInTheDocument()
-      expect(button).toHaveClass('bg-green-50', 'border-green-200', 'text-green-600')
+      expect(button).toHaveClass('toolbar-button', 'success')
     })
 
     it('should allow retry when in error state', () => {
       const mockOnExecute = vi.fn()
       render(<ExecuteToolbarButton {...defaultProps} hasError={true} onExecute={mockOnExecute} />)
 
-      const button = screen.getByRole('button', { name: /execution failed - click to retry/i })
+      const button = screen.getByRole('button', { name: /execution failed - press Enter or Space to retry/i })
       fireEvent.click(button)
 
       expect(mockOnExecute).toHaveBeenCalledWith('test-node-1')
@@ -100,7 +100,7 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
       const button = screen.getByRole('button', { name: /executing/i })
       expect(button).toBeInTheDocument()
       expect(button).toBeDisabled()
-      expect(button).toHaveClass('bg-blue-50', 'border-blue-200', 'text-blue-600', 'cursor-not-allowed')
+      expect(button).toHaveClass('toolbar-button', 'executing', 'cursor-not-allowed')
     })
 
     it('should not execute when in loading state', () => {
@@ -118,17 +118,17 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
     it('should show disabled state when canExecute is false', () => {
       render(<ExecuteToolbarButton {...defaultProps} canExecute={false} />)
 
-      const button = screen.getByRole('button', { name: /cannot execute - workflow is running or node is disabled/i })
+      const button = screen.getByRole('button', { name: /cannot execute manual-trigger - workflow is running or node is disabled/i })
       expect(button).toBeInTheDocument()
       expect(button).toBeDisabled()
-      expect(button).toHaveClass('bg-gray-50', 'border-gray-200', 'text-gray-400', 'cursor-not-allowed')
+      expect(button).toHaveClass('toolbar-button', 'cursor-not-allowed')
     })
 
     it('should not execute when disabled', () => {
       const mockOnExecute = vi.fn()
       render(<ExecuteToolbarButton {...defaultProps} canExecute={false} onExecute={mockOnExecute} />)
 
-      const button = screen.getByRole('button', { name: /cannot execute - workflow is running or node is disabled/i })
+      const button = screen.getByRole('button', { name: /cannot execute manual-trigger - workflow is running or node is disabled/i })
       fireEvent.click(button)
 
       expect(mockOnExecute).not.toHaveBeenCalled()
@@ -136,22 +136,22 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
   })
 
   describe('State Priority', () => {
-    it('should prioritize states in correct order: success > error > executing > disabled > normal', () => {
+    it('should prioritize active execution over stale feedback', () => {
       // Success state (highest priority) - only shows when not executing
       const { rerender } = render(<ExecuteToolbarButton {...defaultProps} hasSuccess={true} hasError={true} isExecuting={false} canExecute={false} />)
       expect(screen.getByRole('button', { name: /execution completed successfully/i })).toBeInTheDocument()
 
-      // Error state (second priority) - when hasSuccess is false, hasError takes precedence
+      // A new run can begin before the previous error has been cleared.
       rerender(<ExecuteToolbarButton {...defaultProps} hasSuccess={false} hasError={true} isExecuting={true} canExecute={false} />)
-      expect(screen.getByRole('button', { name: /execution failed - click to retry/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /executing/i })).toBeDisabled()
 
-      // Executing state (third priority)
+      // Executing state without stale feedback
       rerender(<ExecuteToolbarButton {...defaultProps} hasSuccess={false} hasError={false} isExecuting={true} canExecute={false} />)
       expect(screen.getByRole('button', { name: /executing/i })).toBeInTheDocument()
 
       // Disabled state (fourth priority)
       rerender(<ExecuteToolbarButton {...defaultProps} hasSuccess={false} hasError={false} isExecuting={false} canExecute={false} />)
-      expect(screen.getByRole('button', { name: /cannot execute - workflow is running or node is disabled/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /cannot execute manual-trigger - workflow is running or node is disabled/i })).toBeInTheDocument()
 
       // Normal state (lowest priority)
       rerender(<ExecuteToolbarButton {...defaultProps} hasSuccess={false} hasError={false} isExecuting={false} canExecute={true} />)
@@ -164,30 +164,30 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
       render(<ExecuteToolbarButton {...defaultProps} />)
 
       const button = screen.getByRole('button', { name: /execute manual-trigger/i })
-      expect(button).toHaveClass('hover:bg-gray-50', 'hover:scale-110')
+      expect(button).toHaveClass('toolbar-button', 'hover:bg-accent')
     })
 
     it('should apply correct hover effects for success state', () => {
       render(<ExecuteToolbarButton {...defaultProps} hasSuccess={true} />)
 
       const button = screen.getByRole('button', { name: /execution completed successfully/i })
-      expect(button).toHaveClass('hover:bg-green-100')
+      expect(button).toHaveClass('success', 'hover:bg-accent')
     })
 
     it('should apply correct hover effects for error state', () => {
       render(<ExecuteToolbarButton {...defaultProps} hasError={true} />)
 
-      const button = screen.getByRole('button', { name: /execution failed - click to retry/i })
-      expect(button).toHaveClass('hover:bg-red-100')
+      const button = screen.getByRole('button', { name: /execution failed - press Enter or Space to retry/i })
+      expect(button).toHaveClass('error', 'hover:bg-accent')
     })
 
     it('should have consistent base styling across all states', () => {
       const states = [
         { props: {}, name: /execute manual-trigger/i },
         { props: { hasSuccess: true }, name: /execution completed successfully/i },
-        { props: { hasError: true }, name: /execution failed - click to retry/i },
+        { props: { hasError: true }, name: /execution failed - press Enter or Space to retry/i },
         { props: { isExecuting: true }, name: /executing/i },
-        { props: { canExecute: false }, name: /cannot execute - workflow is running or node is disabled/i }
+        { props: { canExecute: false }, name: /cannot execute manual-trigger - workflow is running or node is disabled/i }
       ]
 
       states.forEach(({ props, name }) => {
@@ -196,11 +196,8 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
         const button = screen.getByRole('button', { name })
         expect(button).toHaveClass(
           'toolbar-button',
-          'w-6', 'h-6', 'rounded-full', 'border',
-          'flex', 'items-center', 'justify-center',
-          'transition-all', 'duration-150', 'ease-in-out',
-          'shadow-sm', 'hover:shadow-md',
-          'focus:outline-none', 'focus:ring-2', 'focus:ring-blue-500', 'focus:ring-offset-1'
+          'w-6', 'h-6', 'inline-flex', 'items-center', 'justify-center',
+          'transition-colors', 'focus-visible:ring-1', 'focus-visible:ring-ring'
         )
         
         unmount()
@@ -211,18 +208,18 @@ describe('ExecuteToolbarButton Visual Feedback', () => {
   describe('Accessibility', () => {
     it('should have proper ARIA labels for all states', () => {
       const states = [
-        { props: {}, expectedLabel: 'Execute manual-trigger' },
-        { props: { hasSuccess: true }, expectedLabel: 'Execution completed successfully' },
-        { props: { hasError: true }, expectedLabel: 'Execution failed - click to retry' },
-        { props: { isExecuting: true }, expectedLabel: 'Executing...' },
-        { props: { canExecute: false }, expectedLabel: 'Cannot execute - workflow is running or node is disabled' }
+        { props: {}, name: 'Execute manual-trigger - press Enter or Space to activate', expectedLabel: 'Execute manual-trigger' },
+        { props: { hasSuccess: true }, name: 'manual-trigger execution completed successfully', expectedLabel: 'Execution completed successfully' },
+        { props: { hasError: true }, name: 'manual-trigger execution failed - press Enter or Space to retry', expectedLabel: 'Execution failed - click to retry' },
+        { props: { isExecuting: true }, name: 'Executing manual-trigger...', expectedLabel: 'Executing...' },
+        { props: { canExecute: false }, name: 'Cannot execute manual-trigger - workflow is running or node is disabled', expectedLabel: 'Cannot execute - workflow is running or node is disabled' }
       ]
 
-      states.forEach(({ props, expectedLabel }) => {
+      states.forEach(({ props, name, expectedLabel }) => {
         const { unmount } = render(<ExecuteToolbarButton {...defaultProps} {...props} />)
         
         const button = screen.getByRole('button')
-        expect(button).toHaveAttribute('aria-label', expectedLabel)
+        expect(button).toHaveAccessibleName(name)
         expect(button).toHaveAttribute('title', expectedLabel)
         
         unmount()

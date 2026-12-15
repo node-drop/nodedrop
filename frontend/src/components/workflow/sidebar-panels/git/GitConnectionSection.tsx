@@ -72,10 +72,10 @@ export const GitConnectionSection = memo(function GitConnectionSection({
       const creds = await gitService.getGitCredentials()
       setCredentials(creds)
       
-      // Auto-select first credential if available
-      if (creds.length > 0 && !selectedCredentialId) {
-        setSelectedCredentialId(creds[0].id)
-      }
+      const usable = creds.filter(credential => !isCredentialExpired(credential))
+      setSelectedCredentialId(current =>
+        usable.some(credential => credential.id === current) ? current : usable[0]?.id ?? ''
+      )
     } catch (error: any) {
       console.error('Failed to fetch credentials:', error)
       setCredentialsError(error.message || 'Failed to load Git credentials')
@@ -95,14 +95,15 @@ export const GitConnectionSection = memo(function GitConnectionSection({
       return
     }
 
-    if (!selectedCredentialId) {
+    if (readOnly || isConnecting || !credentials.some(c => c.id === selectedCredentialId && !isCredentialExpired(c))) {
       setValidationError('Please select a Git credential')
       return
     }
 
     // Validate URL format
     try {
-      new URL(repositoryUrl)
+      const parsed = new URL(repositoryUrl)
+      if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error()
     } catch {
       setValidationError('Invalid repository URL format')
       return
@@ -156,7 +157,7 @@ export const GitConnectionSection = memo(function GitConnectionSection({
     setValidationError(null)
 
     // Validate credential selection
-    if (!selectedCredentialId) {
+    if (readOnly || isConnecting || !credentials.some(c => c.id === selectedCredentialId && !isCredentialExpired(c))) {
       setValidationError('Please select a Git credential')
       return
     }
@@ -669,3 +670,5 @@ export const GitConnectionSection = memo(function GitConnectionSection({
     </div>
   )
 })
+
+GitConnectionSection.displayName = "GitConnectionSection"
