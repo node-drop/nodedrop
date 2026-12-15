@@ -7,6 +7,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { createHttpApp } from "./startup/http-app";
 import helmet from "helmet";
 import path from "path";
 import { createServer } from "http";
@@ -49,7 +50,7 @@ import { logger } from "./utils/logger";
 // Server Setup
 // ============================================================================
 
-const app = express();
+const app = await createHttpApp(process.env.TRUSTED_PROXY_HOST);
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5678;
 

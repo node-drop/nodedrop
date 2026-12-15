@@ -46,6 +46,7 @@ services:
       - "5678"
     environment:
       - NODE_ENV=production
+      - TRUSTED_PROXY_HOST=coolify-proxy
       - DISABLE_REGISTRATION=true
       - GENERATE_NODE_EMBEDDINGS=false
       - FRONTEND_URL=https://demo.nodedrop.app
