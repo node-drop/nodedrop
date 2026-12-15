@@ -97,9 +97,10 @@ export async function workspaceBillingRequest(
       if (workspace?.owner !== user.id) return { code: 403 };
       let [row] = await tx.select().from(billing).where(eq(billing.workspaceId, id));
       if (read) return { code: 200, plan: workspace.plan, amounts, enabled: !!cfg, test: !!cfg && !cfg.live,
+        checkoutEnabled: !!cfg?.checkoutEnabled && workspace.plan !== "enterprise",
         customer: !!row, subscribed: !!row?.subscriptionId, status: row?.status, interval: row?.interval,
         periodEnd: row?.periodEnd, cancelAt: row?.cancelAt };
-      if (!cfg || workspace.plan === "enterprise") return { code: 503 };
+      if (!cfg || (!portal && !cfg.checkoutEnabled) || workspace.plan === "enterprise") return { code: 503 };
       await assertAccount(cfg);
       const { stripe } = cfg;
       const back = origin + "/billing";

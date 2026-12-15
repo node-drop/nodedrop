@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '@/stores'
 type Interval = 'month' | 'year'
 type Billing = {
   enabled: boolean
+  checkoutEnabled: boolean
   test: boolean
   customer: boolean
   subscribed: boolean
@@ -127,7 +128,8 @@ export default function BillingPage() {
                 WORKSPACE_PLANS.pro.maxCredentials + ' credentials',
               ].map(item => <li key={item} className="flex items-center gap-2"><Check className="size-4" />{item}</li>)}
             </ul>
-            <Button disabled={!billing.enabled || busy || waiting || result === 'success'} onClick={() => redirect('checkout/' + interval)}>
+            {billing.enabled && !billing.checkoutEnabled && <p>New subscriptions are currently paused.</p>}
+            <Button disabled={!billing.checkoutEnabled || busy || waiting || result === 'success'} onClick={() => redirect('checkout/' + interval)}>
               {busy && <Loader2 className="size-4 animate-spin" />} Subscribe for {usd(billing.amounts[interval])}/{interval}
             </Button>
             <p className="text-xs text-muted-foreground">Renews automatically. Cancel in the billing portal to stop the next renewal.</p>

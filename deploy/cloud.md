@@ -45,8 +45,10 @@ Store the returned `STRIPE_PORTAL_CONFIGURATION_ID` and `STRIPE_WEBHOOK_SECRET` 
 
 Test from the owner menu under **Billing**. Verify monthly and annual Checkout, delivery of signed events, duplicate clicks, portal returns, price changes, payment recovery and cancellations. A browser redirect cannot grant access. Subscription events re-read the current Stripe state for the workspace customer. Active or trialing subscriptions grant Pro, payment delinquency returns the workspace to Free, and a scheduled cancellation retains access until Stripe ends it. No user data is deleted on downgrade. Usage resets by UTC calendar month.
 
+Live Checkout defaults to closed. With `STRIPE_MODE=live` and valid credentials, leave `STRIPE_LIVE_CHECKOUT_ENABLED=false` while verifying delivery. This keeps signed webhooks and the existing customer portal available. Set it to `true` only when ready to accept new paid subscriptions. The sandbox can run Checkout independently.
+
 Before accepting money, complete Stripe activation, review tax and invoice settings, customer communications, cancellation and refund terms, and verify the public HTTPS webhook. Provision live resources separately with the live account ID, live setup key, `STRIPE_MODE=live` and both `--apply --live`. Keep test and live databases, credentials and webhook destinations isolated. Monitor failed deliveries and replay them from Stripe after recovery.
 
 ## Rollback
 
-Close registration, pause new checkouts and preserve webhook processing for existing subscribers. Retain the database, Redis volumes and encryption key. Restore the earlier proxy and DNS records if needed and redeploy the last verified compatible image. Never delete the stack volumes as part of rollback. Disabling checkout does not cancel existing Stripe subscriptions.
+Close registration, set `STRIPE_LIVE_CHECKOUT_ENABLED=false` and preserve webhook processing for existing subscribers. Retain the database, Redis volumes and encryption key. Restore the earlier proxy and DNS records if needed and redeploy the last verified compatible image. Never delete the stack volumes as part of rollback. Disabling checkout does not cancel existing Stripe subscriptions.

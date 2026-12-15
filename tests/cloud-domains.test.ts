@@ -34,6 +34,16 @@ describe("Stripe provisioning", () => {
     expect(isProPrice({ currency: "eur" } as Stripe.Price, "year")).toBe(false);
   });
 
+  test("requires explicit live checkout activation even with valid restricted credentials", () => {
+    const env = { STRIPE_MODE: "live", STRIPE_SECRET_KEY: "rk_live_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+      STRIPE_PORTAL_CONFIGURATION_ID: "bpc_fixture", STRIPE_ACCOUNT_ID: "acct_fixture" };
+    expect(billingConfig(env)?.checkoutEnabled).toBe(false);
+    for (const flag of ["false", "1", "TRUE", "true"]) {
+      expect(billingConfig({ ...env, STRIPE_LIVE_CHECKOUT_ENABLED: flag })?.checkoutEnabled).toBe(flag === "true");
+    }
+    expect(billingConfig({ ...env, STRIPE_MODE: "test", STRIPE_SECRET_KEY: "rk_test_fixture" })?.checkoutEnabled).toBe(true);
+  });
+
   for (const live of [false, true]) test("validates and reuses the " + (live ? "live" : "sandbox") + " catalog and portal", async () => {
     const products: any[] = [], catalog: any[] = [], portals: any[] = [], hooks: any[] = [];
     const resource = (data: any[], prefix: string) => ({

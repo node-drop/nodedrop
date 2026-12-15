@@ -28,7 +28,9 @@ export function billingConfig(env = process.env) {
       !portal?.startsWith("bpc_") || !account?.startsWith("acct_") ||
       !(live ? /^(sk|rk)_live_/ : /^(sk|rk)_test_/).test(key)) return null;
   const stripe = new Stripe(key, { timeout: 6000, maxNetworkRetries: 1 });
-  return { stripe, secret, portal, live, account };
+  // A verified webhook and working portal do not authorize new live purchases.
+  const checkoutEnabled = !live || env.STRIPE_LIVE_CHECKOUT_ENABLED === "true";
+  return { stripe, secret, portal, live, account, checkoutEnabled };
 }
 
 export type Billing = NonNullable<ReturnType<typeof billingConfig>>;
