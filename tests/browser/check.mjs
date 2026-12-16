@@ -46,6 +46,15 @@ export async function verifyBrowser({ origin, account, flow, job, startWorker, c
     await row.getByRole("cell").first().getByText(/^queued$/i).waitFor();
     assert.equal((await account.call("executions/" + job.executionId)).status, "QUEUED");
 
+    step = "history layout";
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth &&
+        [...document.querySelectorAll("main")].every(panel => panel.scrollWidth <= panel.clientWidth));
+      await row.getByRole("cell").first().getByText(/^queued$/i).waitFor();
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     step = "cancel and retry from history";
     const source = job.executionId;
     await row.getByRole("button", { name: "Cancel", exact: true }).click();

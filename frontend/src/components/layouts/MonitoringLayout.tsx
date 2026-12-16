@@ -40,14 +40,14 @@ export const MonitoringLayout: React.FC<MonitoringLayoutProps> = ({
   const location = useLocation()
 
   return (
-    <div className="flex h-full w-full overflow-hidden">
+    <div className="flex h-full min-w-0 w-full flex-col overflow-hidden md:flex-row">
       {/* Secondary Navigation Sidebar - Fixed */}
-      <aside className="w-64 flex-shrink-0 border-r bg-sidebar overflow-y-auto">
+      <aside className="shrink-0 border-b bg-sidebar overflow-x-auto md:w-48 md:overflow-y-auto md:border-b-0 md:border-r xl:w-56">
         <div className="flex h-full flex-col">
         
           
-          <nav className="flex-1 p-2 mt-10">
-            <div className="space-y-1">
+          <nav className="flex-1 p-2 md:mt-10">
+            <div className="flex gap-1 md:flex-col">
               {navigationItems.map((item) => {
                 const isActive = location.pathname === item.href
                 const Icon = item.icon
@@ -57,7 +57,7 @@ export const MonitoringLayout: React.FC<MonitoringLayoutProps> = ({
                     key={item.href}
                     to={item.href}
                     className={cn(
-                      'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
+                      'flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors',
                       'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
                       isActive && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
                     )}
@@ -73,8 +73,8 @@ export const MonitoringLayout: React.FC<MonitoringLayoutProps> = ({
       </aside>
 
       {/* Main Content - Scrollable */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-7xl mx-auto w-full px-8 py-6">
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        <div className="max-w-7xl mx-auto w-full px-4 py-6 lg:px-6">
           <div className="mb-6">
             <h1 className="text-xl font-semibold">{title}</h1>
             <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>

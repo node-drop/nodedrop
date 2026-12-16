@@ -295,7 +295,7 @@ export const ExecutionsPage: React.FC = () => {
       )}
 
       {/* Connection Status and Monitor Toggle */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <div className="flex items-center space-x-2">
           <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-red-500'}`} />
           <span className="text-sm text-muted-foreground">
@@ -379,30 +379,30 @@ export const ExecutionsPage: React.FC = () => {
               <table className="min-w-full divide-y divide-border">
                 <thead className="bg-muted/50">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Status
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Workflow
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Started
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Duration
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Nodes
                     </th>
                     {/* Resources column hidden until backend tracking is implemented
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Resources
                     </th>
                     */}
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Performance
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
@@ -474,7 +474,7 @@ export const ExecutionsPage: React.FC = () => {
                           }`}
                         onClick={() => setSelectedExecutionId(execution.id)}
                       >
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {isConnected && execution.status === 'running' ? (
                             <ExecutionStatusIndicator
                               executionId={execution.id}
@@ -490,7 +490,7 @@ export const ExecutionsPage: React.FC = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="min-w-40 max-w-60 break-all px-3 py-4">
                           <div className="text-sm font-medium text-card-foreground">
                             {(execution as any).workflowName}
                           </div>
@@ -501,10 +501,10 @@ export const ExecutionsPage: React.FC = () => {
                             Execution ID: {execution.id.slice(0, 8)}...
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-muted-foreground">
+                        <td className="min-w-28 px-3 py-4 text-sm text-muted-foreground">
                           {new Date(execution.startedAt).toLocaleString()}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           <div className="flex items-center space-x-2">
                             <Clock className="w-4 h-4 text-muted-foreground" />
                             <span className="text-sm text-card-foreground">
@@ -517,7 +517,7 @@ export const ExecutionsPage: React.FC = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {totalNodes > 0 ? (
                             <>
                               {executedNodesCount > 0 ? (
@@ -565,7 +565,7 @@ export const ExecutionsPage: React.FC = () => {
                           )}
                         </td>
                         {/* Resources column hidden until backend tracking is implemented
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {memoryUsage ? (
                             <>
                               <div className="flex items-center space-x-2 text-sm">
@@ -586,7 +586,7 @@ export const ExecutionsPage: React.FC = () => {
                           )}
                         </td>
                         */}
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           <div className="flex items-center space-x-2">
                             <Zap className={`w-4 h-4 ${scoreColor}`} />
                             <span className={`text-sm font-medium ${scoreColor}`}>
@@ -594,7 +594,7 @@ export const ExecutionsPage: React.FC = () => {
                             </span>
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                        <td className="px-3 py-4 whitespace-nowrap text-sm font-medium">
                           <div className="flex items-center space-x-2">
                             <Button
                               variant="ghost"
@@ -658,7 +658,7 @@ export const ExecutionsPage: React.FC = () => {
           </div>
 
           {/* Pagination */}
-          <div className="flex items-center justify-between mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-6">
             <div className="text-sm text-muted-foreground">
               Showing {filteredExecutions.length} execution{filteredExecutions.length !== 1 ? 's' : ''}
             </div>
