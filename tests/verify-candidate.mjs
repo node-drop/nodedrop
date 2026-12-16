@@ -18,6 +18,7 @@ export function verifyCandidate(image, release, execute = run) {
   execute(process.execPath, ["tests/installer-smoke.mjs"]);
   execute(process.execPath, ["--test", "tests/ops.test.mjs", "tests/release-gate.test.mjs"]);
   execute(process.execPath, ["tests/database-backup-smoke.mjs"]);
+  execute(process.execPath, ["tests/staging-smoke.mjs", image]);
   const checks = [[], ["--parity"], ["--wait"], ["--triggers"], ["--backup"], ["--provider-cancel"], ["--interrupt"], ["--redis"], ["--schema"],
     ["--isolation"], ["--cloud"], ["--catalog"], ["--alerts"], ["--browser"], ["--marketplace", "--ui"]];
   if (release) checks.push(["--pilot"]);

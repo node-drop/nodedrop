@@ -43,5 +43,6 @@ test("the release runs every pull request drill and the pilot", () => {
   assert.ok(pr.flat().includes("--provider-cancel"));
   assert.ok(pr.flat().includes("tests/installer-smoke.mjs"));
   assert.ok(pr.flat().includes("tests/database-backup-smoke.mjs"));
+  assert.ok(pr.flat().includes("tests/staging-smoke.mjs"));
   assert.deepEqual(collect(true), [...pr, ["tests/production-smoke.mjs", "local", "--pilot"]]);
 });

@@ -1,11 +1,10 @@
 # Private Coolify rehearsal. Leave domains, port mappings and the shared
 # proxy network empty. Coolify generates fresh keys for this resource.
+# Build off-host and load a commit-tagged image into Docker before deployment.
+# Set STAGING_IMAGE to that local tag. Missing images must fail without a build.
 x-app: &app
-  build:
-    context: .
-    dockerfile: Dockerfile
-    args:
-      GIT_SHA: ${SOURCE_COMMIT:-local}
+  image: ${STAGING_IMAGE:?Set STAGING_IMAGE to a preloaded NodeDrop image}
+  pull_policy: never
   labels:
     traefik.enable: "false"
   restart: unless-stopped
