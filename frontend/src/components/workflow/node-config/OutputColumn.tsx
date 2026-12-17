@@ -165,32 +165,28 @@ export function OutputColumn({ node }: OutputColumnProps) {
             {/* Pin/Unpin Button - n8n style (icon only) */}
             {mockDataPinned && mockData ? (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     size="sm"
                     variant="outline"
                     onClick={handleUnpinData}
                     className="h-7 w-7 p-0"
                   >
                     <PinOff className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Unpin data</p>
                 </TooltipContent>
               </Tooltip>
             ) : (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     size="sm"
                     variant="outline"
                     onClick={handleOpenPinEditor}
                     className="h-7 w-7 p-0"
                   >
                     <Pin className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Pin data</p>
                 </TooltipContent>
@@ -200,16 +196,14 @@ export function OutputColumn({ node }: OutputColumnProps) {
             {/* Download Button - Show if data has downloadable content */}
             {hasDownloadableContent(displayData) && !isBranchingNode && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     size="sm"
                     variant="outline"
                     onClick={handleDownload}
                     className="h-7 w-7 p-0"
                   >
                     <Download className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Download</p>
                 </TooltipContent>
@@ -219,8 +213,7 @@ export function OutputColumn({ node }: OutputColumnProps) {
             {/* Copy Button */}
             {displayData && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     size="sm"
                     variant="outline"
                     onClick={() => {
@@ -231,8 +224,7 @@ export function OutputColumn({ node }: OutputColumnProps) {
                     className="h-7 w-7 p-0"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Copy</p>
                 </TooltipContent>
@@ -370,8 +362,7 @@ export function OutputColumn({ node }: OutputColumnProps) {
                           {wait.resumeUrl}
                         </code>
                         <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
+                          <TooltipTrigger render={<Button
                               size="sm"
                               variant="outline"
                               onClick={() => {
@@ -381,23 +372,20 @@ export function OutputColumn({ node }: OutputColumnProps) {
                               className="h-7 w-7 p-0 flex-shrink-0 border-yellow-300 hover:bg-yellow-100"
                             >
                               <Copy className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
+                            </Button>} />
                           <TooltipContent>
                             <p>Copy URL</p>
                           </TooltipContent>
                         </Tooltip>
                         <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
+                          <TooltipTrigger render={<Button
                               size="sm"
                               variant="outline"
                               onClick={() => window.open(wait.resumeUrl, '_blank')}
                               className="h-7 w-7 p-0 flex-shrink-0 border-yellow-300 hover:bg-yellow-100"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
+                            </Button>} />
                           <TooltipContent>
                             <p>Open in new tab</p>
                           </TooltipContent>

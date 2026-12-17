@@ -87,3 +87,44 @@ node tests/production-smoke.mjs nodedrop-candidate:local --upgrade-from nodedrop
 ```
 
 Repeat the recovery drill on the next release candidate, with a follow-up planned for 16 December 2026. A hosted staging run still needs persistent storage and a provider sandbox.
+
+## Isolated code execution
+
+By default the Code node refuses both JavaScript and Python. Leave it disabled for public Cloud and on shared hosts. Custom package approval is independent of this runner. The socket accepts only fixed language runtimes and JSON input.
+
+For opt-in self-hosting, use an isolated Linux amd64 worker host with a separate unprivileged runner account, a [rootless Docker daemon](https://docs.docker.com/engine/security/rootless/) with cgroup limits enforced, and no application secrets in the runner environment. Use a private Unix socket directory, owned by the runner. Grant only the worker's mapped group traversal and socket access. The socket is created with mode 0660. Mount only that directory read-only into the process executing the Code node. Never share Docker credentials or the daemon socket with NodeDrop.
+
+Preload reviewed images on the runner daemon. Verify their digests as part of your own image intake process. Test under the service account before starting the helper.
+
+```sh
+docker pull node:24-bookworm-slim
+docker pull python:3.13-alpine
+node tests/code-runner.mjs
+CODE_RUNNER_SOCKET=/run/nodedrop-code/runner.sock node ops/code-runner.mjs
+```
+
+Set `CODE_RUNNER_SOCKET` to the corresponding absolute path inside the executing worker, or the API for direct execution. Restart the affected process. Keep the helper under service supervision. Remove a stale socket only after stopping its owner. To disable execution, unset the variable and restart the executing processes.
+
+One request per helper can run at a time. Busy requests fail. Each disposable container runs as UID 65534 with no external network, no host mounts, a read-only root filesystem, no Linux capabilities, a 32-process limit, 0.5 CPU and 128 MiB of memory. Check that the host enforces these [Docker limits](https://docs.docker.com/reference/cli/docker/container/run/). The deadline is at most 30 seconds. Each JSON request and response is limited to 1 MiB. JavaScript returns a JSON value and Python prints JSON. The service passes only the code and workflow items into the runtime. Treat those items as sensitive.
+
+Run `node tests/production-smoke.mjs nodedrop-candidate:local --isolation` to verify the default refusal and Bun socket protocol separately from the live runtime tests. Test cancellation on the target worker and check that no `nd-code-` containers remain before enabling the feature.
+
+## Dispatch safety
+
+Use one opaque printable ASCII `Idempotency-Key` of 1–200 characters per logical request to POST /api/executions or an authenticated webhook. Retry the same body, including JSON field order, and the same webhook query. REST scope includes the actor, workspace and workflow. Webhook scope includes the workflow, trigger and test mode. A replay returns the original execution ID for REST or a duplicate acknowledgement for webhooks. It never returns cached provider output. Single-node previews and unkeyed calls are independent requests.
+
+A conflicting payload or pending dispatch returns 409. Inspect history before using a new key. Accepted keys survive at least 24 hours and active runs retain them. If a process disappears during acceptance, unresolved receipts require operator reconciliation with the external system. A busy isolated webhook returns 429 with Retry-After before starting work. Only this rejection releases its key for retry. This is separate from the HTTP Request node, which allows up to three backoff retries only for safe GET, HEAD and OPTIONS calls. A server delay exceeding the retry budget stops automatic retry. Manual retry creates one new run per source snapshot. Interrupted or timed-out work with an uncertain external outcome requires verification before a new run.
+
+Use API-only mode and separate workers for tenant admission. The default worker has five slots. EXECUTION_WORKSPACE_CONCURRENCY defaults to four across replicas. Use a value lower than total slots to reserve capacity for other workspaces. The private single-worker staging stack uses two of three. Direct mode bypasses the queue. NODE_TIMEOUT_MS defaults to 30000 and WORKFLOW_TIMEOUT_MS to 300000 per active segment, excluding queue and durable timer waits. HTTP calls receive an abort signal. A timeout cannot undo a write already made, preempt synchronous in-process code, or force a non-cooperative provider to stop.
+
+Schedules use the saved IANA timezone or UTC. Occurrences use BullMQ job identity. The scheduler skips occurrences older than SCHEDULE_GRACE_MS (300000 by default) and does not synthesize every missed tick. The Amsterdam 02:30 tests expect 03:30 during the spring gap and one occurrence during the autumn fold. On recovery, restore the matching database and installation keys first. Let the API re-register pending waits and schedules. Inspect the worker queue before admitting traffic. Missing durable jobs older than the active budget plus one minute are marked uncertain. Never re-submit old provider writes blindly. Redis persistence determines which jobs survive a hard host loss. The staging service uses AOF. Before enabling AOF on a previously RDB-only host, take a snapshot, enable AOF on the running instance, verify conversion, then persist its settings.
+
+## Operations and privacy
+
+GET /api/system/operations is restricted to installation administrators. Outcomes cover 24 hours. Timing counters accumulate per live process, in milliseconds, and reset at restart. Workers publish every five seconds with a 30-second expiry. CPU is cumulative microseconds. Redis counters cover the Redis server. PostgreSQL reports pool acquisition time and active queries over one second without SQL text. Reserve capacity for migrations, backups and emergency connections. With one API and three workers using 20 maximum connections each, budget 80 application connections and reserve at least 20 additional connections. Size DB_POOL_MAX and DB_POOL_MIN for the actual deployment.
+
+Verified users can opt in under Executions when SMTP is configured. GET and PUT /api/executions/notifications/failures use the signed-in member and current workspace. PUT accepts only an enabled boolean. The newest failure of an owned workflow is linked at most once per 15 minutes. Only active verified members receive mail. An unavailable relay leaves an unconfirmed delivery in the admin metrics. A failed delivery is not automatically repeated. Check SMTP and the history before enabling alerts for real users.
+
+Execution data deletion is opt-in. Set EXECUTION_RETENTION_DAYS after approving a retention period. Cleanup runs each minute and processes at most CLEANUP_BATCH (default 100) terminal runs and their dependent history, plus a batch of webhook logs and stale timestamped extraction directories. Active runs and pending waits are excluded. Queue history defaults to QUEUE_KEEP_COMPLETED=100 and QUEUE_KEEP_FAILED=50. Each file log rotates at LOG_FILE_BYTES=10485760 and retains LOG_FILE_COUNT=5.
+
+The release verifier includes operations, mixed traffic, capacity and local provider recovery. Use an isolated machine and a prebuilt image. Run `node tests/production-smoke.mjs IMAGE --upgrade-from PREVIOUS` with the historical five-migration fixture to exercise a schema upgrade and paired rollback. The release operator owns the stop decision. On failed readiness, login, execution, data comparison, or a growing backlog, halt admission, drain workers, preserve failed volumes, restore the matching previous image and snapshot in an isolated database, then check login and a full workflow before resuming.

@@ -61,8 +61,8 @@ export function TemplatesPage() {
   }
 
   const renderGridCard = (template: Template) => (
-    <Card 
-      key={template.id} 
+    <Card
+      key={template.id}
       className="group hover:bg-muted/50 transition-colors cursor-pointer overflow-hidden shadow-none bg-sidebar"
       onClick={() => handleViewTemplate(template)}
     >

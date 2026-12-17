@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { CustomNodesPage } from '@/pages/CustomNodesPage'
@@ -40,7 +41,7 @@ describe('CustomNodesPage', () => {
   it('keeps installation disabled when validation fails', async () => {
     api.post.mockRejectedValueOnce(Error('Invalid transform'))
     render(<CustomNodesPage />)
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Create Node' }), { button: 0 })
+    await userEvent.click(screen.getByRole('tab', { name: 'Create Node' }))
     fireEvent.click(screen.getByRole('button', { name: 'Validate Package' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid transform')
     expect(screen.getByText('Install in workspace')).toBeDisabled()

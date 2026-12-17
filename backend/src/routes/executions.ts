@@ -1,3 +1,6 @@
+import { db } from "../db/client";
+import { sql } from "drizzle-orm";
+import { claimDispatch } from "../services/execution/DispatchReceipt";
 import { authorizedWorkflow } from "../services/execution/ExecutionAccess";
 import { queueRequired } from "../config/execution";
 import { Response, Router } from "express";
@@ -19,6 +22,30 @@ const router = Router();
 const getExecutionService = () => {
   return getExecutionServiceInstance();
 };
+
+router.get("/notifications/failures", requireAuth, requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const row = (await db.execute(sql`SELECT enabled FROM failure_subscriptions
+      WHERE workspace_id=${req.workspace!.workspaceId} AND user_id=${req.user!.id}`)).rows[0];
+    res.set("Cache-Control", "no-store").json({ success: true, data: {
+      enabled: row?.enabled === true, configured: Boolean(process.env.SMTP_HOST?.trim()),
+    } });
+  }));
+
+router.put("/notifications/failures", requireAuth, requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean" || Object.keys(req.body).length !== 1) throw new AppError("Provide enabled only", 400);
+    if (enabled && !process.env.SMTP_HOST?.trim()) throw new AppError("Email delivery is unavailable", 503);
+    if (enabled && !(await db.execute(sql`SELECT FROM users WHERE id=${req.user!.id} AND email_verified AND active`)).rowCount) {
+      throw new AppError("Verify your email address first", 403);
+    }
+    await db.execute(sql`INSERT INTO failure_subscriptions (workspace_id,user_id,enabled)
+      VALUES (${req.workspace!.workspaceId},${req.user!.id},${enabled})
+      ON CONFLICT (workspace_id,user_id) DO UPDATE SET enabled=excluded.enabled,changed_at=now()
+      WHERE failure_subscriptions.enabled IS DISTINCT FROM excluded.enabled`);
+    res.json({ success: true, data: { enabled } });
+  }));
 
 /**
  * @swagger
@@ -112,6 +139,7 @@ router.post(
     }
 
     let result;
+    let receipt: Awaited<ReturnType<typeof claimDispatch>>;
 
     // Handle single node execution if nodeId is provided
     if (nodeId) {
@@ -134,6 +162,17 @@ router.post(
         { workspaceId }
       );
     } else {
+      const key = req.get("Idempotency-Key");
+      if (key !== undefined) {
+        if (!workspaceId || !await authorizedWorkflow(workflowId, req.user!.id, true, workspaceId)) {
+          throw new AppError("Workflow not found", 404);
+        }
+        receipt = await claimDispatch(["api", workspaceId, req.user!.id, workflowId], key, req.body);
+        if (receipt?.previous) {
+          res.set("Idempotency-Replayed", "true").status(200).json({ success: true, data: receipt.previous });
+          return;
+        }
+      }
       // Handle regular workflow execution
       result = await getExecutionService().executeWorkflow(
         workflowId,
@@ -145,12 +184,14 @@ router.post(
       );
     }
 
-    if (!result.data) {
+    if (!result.data?.executionId) {
+      await receipt?.reject?.();
       if (queueRequired(options?.useQueue) && !getExecutionService().isQueueAvailable()) {
         throw new AppError("Execution queue temporarily unavailable", 503, "QUEUE_UNAVAILABLE");
       }
       throw new AppError("Execution could not be started", 422, result.error?.code || "EXECUTION_START_FAILED");
     }
+    await receipt?.accept?.(result.data.executionId, result.data.status);
     const response: ApiResponse = {
       success: true,
       data: result.data,
@@ -578,7 +619,7 @@ router.get(
       data: progress,
     };
 
-    res.json(response);
+    res.set("Cache-Control", "private, no-store").json(response);
   })
 );
 

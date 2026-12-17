@@ -1,3 +1,4 @@
+import { cloudRouting, openWorkspace } from '@/config/edition'
 /**
  * LoginForm Component
  * 
@@ -94,7 +95,8 @@ export const LoginForm: React.FC = () => {
       clearError()
       setIsSubmitting(true)
       await handleSignIn(data.email, data.password)
-      navigate('/workflows')
+      if (cloudRouting()) openWorkspace()
+      else navigate('/workflows')
     } catch (err) {
       if (err instanceof SignInError && err.status === 429) {
         setRetryAt(Date.now() + err.retryAfter * 1000)
@@ -141,7 +143,7 @@ export const LoginForm: React.FC = () => {
           {registrationEnabled === false && <CardDescription className="text-center">Registration is closed. Contact the administrator for access.</CardDescription>}
           {registrationEnabled && <CardDescription className="text-center">
             Or{' '}
-            <Link to="/register" className="text-primary hover:underline">
+            <Link to="/register" className="text-primary underline-offset-4 hover:underline dark:text-indigo-300">
               create a new account
             </Link>
           </CardDescription>}
@@ -232,7 +234,7 @@ export const LoginForm: React.FC = () => {
               <div className="flex items-center justify-end">
                 <Link
                   to="/forgot-password"
-                  className="text-sm text-primary hover:underline"
+                  className="text-sm text-primary underline-offset-4 hover:underline dark:text-indigo-300"
                 >
                   Forgot your password?
                 </Link>

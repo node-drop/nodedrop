@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const folder = mkdtempSync(join(tmpdir(), "nodedrop-installer-"));
@@ -31,6 +33,7 @@ try {
   const config = read("docker-compose.yml");
   assert.match(config, /pg_isready -h 127\.0\.0\.1 -U postgres -d node_drop/);
   assert.doesNotMatch(config, /docker\.sock|host-compose/);
+  assert.match(config, /REDIS_HOST=redis/);
   assert.match(config, /pgvector\/pgvector:pg15/);
   {
     const env = {
@@ -74,11 +77,47 @@ try {
   assert.equal(new Set(secrets).size, secrets.length);
   assert.ok(/^[a-f0-9]{64}$/.test(get("CREDENTIAL_ENCRYPTION_KEY")));
   assert.equal(get("PUBLIC_URL"), "https://workflow.example.com");
+  // Optional live exercise of the published and generated configurations.
+  // Never run either against a persistent installation or an unpinned tag.
+  const image = process.argv[2];
+  if (image) {
+    assert.match(image, /^(?:ghcr\.io\/node-drop\/nodedrop@sha256:[a-f0-9]{64}|nodedrop-candidate:[a-z0-9.-]+)$/);
+    const override = join(folder, "smoke.yml");
+    for (const file of ["docker-compose.published.yml", join(folder, "docker-compose.yml")]) {
+      const project = "ndinstall" + randomBytes(8).toString("hex");
+      writeFileSync(override, [
+        "services:", "  postgres:", "    container_name: " + project + "-pg", "    healthcheck:", "      interval: 3s",
+        "  redis:", "    container_name: " + project + "-redis", "    healthcheck:", "      interval: 3s",
+        "  nodedrop:", "    container_name: " + project + "-api",
+        "    ports: !override []", "    image: " + image, "    pull_policy: never",
+        "    environment:", "      GENERATE_NODE_EMBEDDINGS: 'false'",
+        "    healthcheck:", "      interval: 3s",
+        "networks:", "  default:", "    internal: true", "",
+      ].join("\n"));
+      const args = ["compose", "--env-file", join(folder, ".env"), "-p", project, "-f", file, "-f", override];
+      const compose = (...cmd) => execFileSync("docker", [...args, ...cmd], {
+        timeout: 160000, encoding: "utf8", stdio: ["ignore","pipe","inherit"],
+        env: { ...process.env, PUBLIC_URL: get("PUBLIC_URL"), DISABLE_REGISTRATION: "true",
+          ...Object.fromEntries(["POSTGRES_PASSWORD","BETTER_AUTH_SECRET","CREDENTIAL_ENCRYPTION_KEY","JWT_SECRET"].map(k => [k,get(k)])) },
+      });
+      try {
+        compose("up","--no-build","--wait","--wait-timeout","120");
+        const health = JSON.parse(compose("exec","-T","nodedrop","curl","-fsS","http://127.0.0.1:5678/health"));
+        assert.equal(health.status,"ok");
+        assert.ok(health.nodes.registered_count > 0);
+        assert.equal(health.queue?.status,"ok");
+        assert.equal(health.worker?.status,"running");
+        console.log("PASS hybrid boot", file === "docker-compose.published.yml" ? "published" : "generated", health.revision, health.nodes.registered_count);
+      } finally {
+        compose("down","--volumes","--timeout","15");
+      }
+    }
+  }
   assert.equal((await generate()).code, 1);
   assert.ok(read(".env") === env);
   console.log("PASS installer configuration, unique secrets and overwrite protection");
 } finally {
-  for (const file of ["README.md", ".env", "docker-compose.yml"]) {
+  for (const file of ["README.md", ".env", "docker-compose.yml", "smoke.yml"]) {
     try { unlinkSync(join(folder, file)); } catch (error) { if (error.code !== "ENOENT") throw error; }
   }
   rmdirSync(folder);

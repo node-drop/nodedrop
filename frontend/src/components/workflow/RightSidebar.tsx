@@ -84,42 +84,42 @@ export const RightSidebar = memo(function RightSidebar({
           <TabsList className="h-8 bg-transparent p-0 gap-1">
             <TabsTrigger
               value="settings"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Quick Settings"
             >
               <Settings className="h-3.5 w-3.5" />
             </TabsTrigger>
             <TabsTrigger
               value="copilot"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Copilot"
             >
               <Bot className="h-3.5 w-3.5" />
             </TabsTrigger>
             <TabsTrigger
               value="code"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Code View"
             >
               <Code2 className="h-3.5 w-3.5" />
             </TabsTrigger>
             <TabsTrigger
               value="workflow"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Workflow Settings"
             >
               <Sliders className="h-3.5 w-3.5" />
             </TabsTrigger>
             <TabsTrigger
               value="executions"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Executions"
             >
               <Activity className="h-3.5 w-3.5" />
             </TabsTrigger>
             <TabsTrigger
               value="template"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Create Custom Node"
               disabled={selectedNodes.length === 0}
             >
@@ -127,7 +127,7 @@ export const RightSidebar = memo(function RightSidebar({
             </TabsTrigger>
             <TabsTrigger
               value="git"
-              className="h-7 px-2 data-[state=active]:bg-muted rounded-md"
+              className="h-7 px-2 data-active:bg-muted rounded-md"
               title="Git Version Control"
             >
               <GitBranch className="h-3.5 w-3.5" />

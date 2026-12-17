@@ -32,19 +32,19 @@ export function NodesHeader({
           <TabsList className="grid grid-cols-3 h-6 p-0 bg-muted">
             <TabsTrigger 
               value="available" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Installed
             </TabsTrigger>
             <TabsTrigger 
               value="marketplace" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Marketplace
             </TabsTrigger>
             <TabsTrigger 
               value="upload" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Upload
             </TabsTrigger>

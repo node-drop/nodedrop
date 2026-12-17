@@ -1,3 +1,5 @@
+import { audit, recentAudit } from "../services/WorkspaceAudit";
+import { requireWorkspaceRole } from "../middleware/workspace";
 /**
  * Workspace Routes
  * 
@@ -19,6 +21,13 @@ import { AppError } from "../middleware/errorHandler";
 import { isFeatureEnabled } from "../config/edition";
 
 const router = Router();
+
+router.get("/:workspaceId/audit", requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER", "ADMIN"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data: await recentAudit(req.workspace!.workspaceId) });
+  })
+);
 
 // Legacy clients send lowercase values. Never turn a misspelled or read-only
 // role into a write-capable membership by falling back to MEMBER.
@@ -193,6 +202,7 @@ router.patch(
       req.user!.id,
       { name, slug, description, settings }
     );
+    await audit(req.params.workspaceId, req.user!.id, "workspace.update");
 
     res.json({ success: true, data: workspace });
   })
@@ -207,6 +217,7 @@ router.delete(
   requireAuth,
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     await WorkspaceService.deleteWorkspace(req.params.workspaceId, req.user!.id);
+    await audit(req.params.workspaceId, req.user!.id, "workspace.delete");
     res.json({ success: true });
   })
 );
@@ -256,6 +267,7 @@ router.post(
       memberRole
     );
 
+    await audit(req.params.workspaceId, req.user!.id, "member.invite");
     res.status(201).json({ success: true, data: invitation });
   })
 );
@@ -298,6 +310,7 @@ router.patch(
       req.params.userId,
       assignableRole(role)
     );
+    await audit(req.params.workspaceId, req.user!.id, "member.role." + member.role, req.params.userId);
 
     res.json({ success: true, data: member });
   })
@@ -316,6 +329,7 @@ router.delete(
       req.user!.id,
       req.params.userId
     );
+    await audit(req.params.workspaceId, req.user!.id, "member.remove", req.params.userId);
     res.json({ success: true });
   })
 );

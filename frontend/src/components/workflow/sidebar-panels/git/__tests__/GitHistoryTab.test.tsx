@@ -14,6 +14,7 @@ import { useGlobalToast } from '@/hooks/useToast'
 import { GitCommit } from '@/services/git.service'
 
 // Mock dependencies
+vi.mock('@/services/git.service', () => ({ gitService: { getWorkflowFromGit: vi.fn().mockResolvedValue({ nodes: [], connections: [] }) } }))
 vi.mock('@/stores/git')
 vi.mock('@/hooks/useToast')
 

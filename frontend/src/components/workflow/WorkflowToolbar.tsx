@@ -320,8 +320,7 @@ export function WorkflowToolbar({
       <div className="flex items-center space-x-2 flex-1 justify-end">
         {/* Workflow Activation Toggle */}
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
+          <TooltipTrigger render={<Button
               onClick={() => {
                 if (workflow) {
                   updateWorkflow({ active: !isWorkflowActive })
@@ -342,8 +341,7 @@ export function WorkflowToolbar({
                 isWorkflowActive ? "bg-green-200" : "bg-muted-foreground"
               )} />
               {isWorkflowActive ? 'Active' : 'Inactive'}
-            </Button>
-          </TooltipTrigger>
+            </Button>} />
           <TooltipContent>
             <p>{isWorkflowActive ? "Deactivate workflow (disable execution)" : "Activate workflow (enable execution)"}</p>
           </TooltipContent>
@@ -353,8 +351,7 @@ export function WorkflowToolbar({
         {/* Save Button with Dropdown */}
         <div className="flex items-center">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={handleSave}
                 disabled={isSaving || (!isDirty && !mainTitleDirty) || selectedEnvironment !== null}
                 variant={(isDirty || mainTitleDirty) && !isSaving ? "default" : "secondary"}
@@ -376,8 +373,7 @@ export function WorkflowToolbar({
                 {(isDirty || mainTitleDirty) && !isSaving && autoSaveStatus !== 'error' && (
                   <Badge variant="destructive" className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 p-0" />
                 )}
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>
                 {selectedEnvironment
@@ -392,8 +388,7 @@ export function WorkflowToolbar({
           </Tooltip>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
+            <DropdownMenuTrigger render={<Button
                 aria-label="Save options"
                 disabled={isSaving}
                 variant={(isDirty || mainTitleDirty) && !isSaving ? "default" : "secondary"}
@@ -401,8 +396,7 @@ export function WorkflowToolbar({
                 className="h-7 px-1.5 rounded-l-none border-l border-l-background/10"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
+              </Button>} />
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem
                 onClick={handleSave}
@@ -451,11 +445,9 @@ export function WorkflowToolbar({
 
         {/* Settings Dropdown Menu */}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button aria-label="Workflow actions" variant="ghost" size="sm" className="h-7 w-7 p-0">
+          <DropdownMenuTrigger render={<Button aria-label="Workflow actions" variant="ghost" size="sm" className="h-7 w-7 p-0">
               <MoreHorizontal className="h-3.5 w-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem onClick={() => openRightSidebar('workflow')} className="text-xs">
               <Settings className="mr-2 h-3.5 w-3.5" />

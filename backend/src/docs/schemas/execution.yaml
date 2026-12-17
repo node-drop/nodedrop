@@ -3,7 +3,7 @@ components:
     # ============================================================================
     # Execution Schemas
     # ============================================================================
-    
+
     Execution:
       type: object
       required:
@@ -95,7 +95,7 @@ components:
         updatedAt:
           type: string
           format: date-time
-    
+
     ExecutionProgress:
       type: object
       properties:
@@ -123,7 +123,7 @@ components:
           type: string
           example: node_123
           nullable: true
-    
+
     ExecutionStats:
       type: object
       properties:
@@ -153,7 +153,7 @@ components:
           format: float
           description: Average execution duration in seconds
           example: 45.5
-    
+
     ScheduledExecution:
       type: object
       properties:
@@ -178,7 +178,7 @@ components:
               triggerType:
                 type: string
                 example: schedule
-    
+
     PausedExecution:
       type: object
       properties:
@@ -215,7 +215,7 @@ components:
         reason:
           type: string
           example: Waiting for webhook
-    
+
     QueueStats:
       type: object
       properties:
@@ -239,11 +239,11 @@ components:
           type: integer
           description: Delayed jobs
           example: 3
-    
+
     # ============================================================================
     # Request/Response Schemas
     # ============================================================================
-    
+
     ExecuteWorkflowRequest:
       type: object
       required:
@@ -293,7 +293,7 @@ components:
           enum: [workflow, single]
           default: workflow
           description: Execution mode
-    
+
     ExecutionListResponse:
       type: object
       properties:
@@ -306,7 +306,7 @@ components:
             $ref: '#/components/schemas/Execution'
         pagination:
           $ref: '#/components/schemas/PaginationMeta'
-    
+
     ExecutionResponse:
       type: object
       properties:

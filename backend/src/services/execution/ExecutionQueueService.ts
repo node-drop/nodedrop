@@ -1,7 +1,10 @@
+import { positiveSetting } from "./Limits";
 import { durableNode } from "./DurableNodes";
 import { trace } from "../../utils/diagnostics";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
+import { getRedisClient } from "../../config/redis";
 import { assertQueueGraph, EXECUTION_QUEUE_NAME, redisConnection } from "../../config/execution";
+import { cloud } from "../../cloud/domains";
 /**
  * ExecutionQueueService - BullMQ-based job queue for workflow executions
  *
@@ -115,8 +118,8 @@ export interface ExecutionJobData {
  * Default job options for execution queue
  */
 const DEFAULT_JOB_OPTIONS: JobsOptions = {
-  removeOnComplete: 100, // Keep last 100 completed jobs
-  removeOnFail: 50, // Keep last 50 failed jobs
+  removeOnComplete: positiveSetting("QUEUE_KEEP_COMPLETED", 100, 10000),
+  removeOnFail: positiveSetting("QUEUE_KEEP_FAILED", 50, 10000),
   attempts: 1, // Retry explicitly until provider side effects have idempotency keys.
   backoff: {
     type: "exponential",
@@ -271,14 +274,15 @@ export class ExecutionQueueService {
     if (nodes.some(n => durableNode(n.type)) && (!saveToDatabase || singleNodeMode || !options.captureSnapshot)) {
       throw new Error("Wait requires a saved workflow execution");
     }
+    let releaseQuota: (() => Promise<void>) | undefined;
     // Generate execution ID
     const executionId = params.triggerExecutionId ?? uuidv4();
     let insertedRun = false;
 
     try {
-      // Create database execution record if requested
-      if (saveToDatabase) {
-        const inserted = await db.insert(executions).values({
+      // Resolve the retry uniqueness constraint and reserve quota atomically.
+      const insert = async (client: Pick<typeof db, "insert">) => {
+        const inserted = await client.insert(executions).values({
           id: executionId,
           workflowId,
           workspaceId,
@@ -292,13 +296,17 @@ export class ExecutionQueueService {
           startedAt: new Date(),
         }).onConflictDoNothing({ target: executions.retryOf }).returning({ id: executions.id });
         if (!inserted.length) throw new DuplicateRetryError();
-        insertedRun = true;
-
-        logger.info("[ExecutionQueueService] Created execution record", {
-          executionId,
-          workflowId,
+      };
+      if (cloud) {
+        const { reserveCloudRun } = await import("../../cloud/quota");
+        releaseQuota = await db.transaction(async tx => {
+          if (saveToDatabase) await insert(tx);
+          return reserveCloudRun(workspaceId, userId, tx);
         });
+      } else if (saveToDatabase) {
+        await insert(db);
       }
+      insertedRun = saveToDatabase;
 
       // Build nodeIdToName mapping
       const nodeIdToName: Record<string, string> = {};
@@ -357,6 +365,7 @@ export class ExecutionQueueService {
       return executionId;
     } catch (error) {
       if (error instanceof DuplicateRetryError) throw error;
+      if (releaseQuota) await releaseQuota().catch(() => logger.error("Quota rollback failed", { executionId }));
       // Clean up on failure
       logger.error("[ExecutionQueueService] Failed to create execution job", {
         executionId,
@@ -592,6 +601,23 @@ export class ExecutionQueueService {
    */
   getQueue(): Queue<ExecutionJobData> | null {
     return this.executionQueue;
+  }
+
+  // A worker can disappear without closing its Redis connection cleanly.
+  // Expire old heartbeats and report only the count, never host identities.
+  async updateWorkerHeartbeat(id: string, running: boolean) {
+    const queue = await this.ensureQueue();
+    const client = await getRedisClient();
+    const key = queue.toKey("dedicated-heartbeats");
+    if (!running) return client.zRem(key, id);
+    const now = Date.now();
+    await client.multi().zRemRangeByScore(key, "-inf", now - 30000)
+      .zAdd(key, { score: now, value: id }).expire(key, 60).exec();
+  }
+
+  async dedicatedWorkerCount() {
+    const queue = await this.ensureQueue();
+    return (await getRedisClient()).zCount(queue.toKey("dedicated-heartbeats"), Date.now() - 30000, "+inf");
   }
 
   /**

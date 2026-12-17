@@ -1,0 +1,101 @@
+# A separate Compose project for NodeDrop Cloud on the existing Coolify proxy.
+# A certificate covering *.nodedrop.app must already be loaded in Traefik.
+name: nodedrop-cloud
+x-runtime: &runtime
+  NODE_ENV: production
+  # Select the existing local Docker database profile for the private Compose network.
+  CONTAINER_NAME: node-drop
+  NODEDROP_EDITION: cloud
+  CLOUD_BASE_DOMAIN: nodedrop.app
+  # Mailroom owns the updates subdomain. The app already reserves auth.
+  CLOUD_RESERVED_SLUGS: "updates,${CLOUD_RESERVED_SLUGS:-}"
+  FRONTEND_URL: https://cloud.nodedrop.app
+  BETTER_AUTH_URL: https://cloud.nodedrop.app
+  CORS_ORIGIN: https://cloud.nodedrop.app
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set a unique secret}
+  JWT_SECRET: ${JWT_SECRET:?Set a unique secret}
+  CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a persistent encryption key}
+  GENERATE_NODE_EMBEDDINGS: "false"
+  DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set a random hex password}@ndcloud-postgres:5432/node_drop
+  REDIS_HOST: ndcloud-redis
+  REDIS_URL: redis://ndcloud-redis:6379
+services:
+  # The API also joins Coolify, where generic service names can resolve to unrelated containers.
+  ndcloud-postgres:
+    mem_limit: 512m
+    image: pgvector/pgvector:pg15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: node_drop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex password}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "node_drop"]
+      interval: 5s
+      retries: 20
+  ndcloud-redis:
+    mem_limit: 192m
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes: [queue:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+  ndcloud-api:
+    stop_grace_period: 50s
+    mem_limit: 768m
+    cpus: 0.75
+    image: ${NODEDROP_IMAGE:?Set the tested image}
+    restart: unless-stopped
+    env_file:
+      - path: ./mailroom.env
+        required: false
+    environment:
+      <<: *runtime
+      WORKER_MODE: api-only
+      TRUSTED_PROXY_HOST: coolify-proxy
+      STRIPE_MODE: ${STRIPE_MODE:-off}
+      STRIPE_LIVE_CHECKOUT_ENABLED: ${STRIPE_LIVE_CHECKOUT_ENABLED:-false}
+      STRIPE_ACCOUNT_ID: ${STRIPE_ACCOUNT_ID:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PORTAL_CONFIGURATION_ID: ${STRIPE_PORTAL_CONFIGURATION_ID:-}
+    networks: [default, coolify]
+    depends_on:
+      ndcloud-postgres: {condition: service_healthy}
+      ndcloud-redis: {condition: service_healthy}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.ndcloud.entrypoints: https
+      traefik.http.routers.ndcloud.tls: "true"
+      # Keep existing service hosts outside the wildcard even if their own router stops.
+      traefik.http.routers.ndcloud.priority: "1"
+      traefik.http.routers.ndcloud.rule: 'HostRegexp(`^[a-z0-9][a-z0-9-]*\.nodedrop\.app$$`) && !HostRegexp(`^(auth|updates|demo|demoapi|doc|docs|playground|www|staging)\.nodedrop\.app$$`)'
+      traefik.http.routers.ndcloud.service: ndcloud
+      traefik.http.services.ndcloud.loadbalancer.server.port: "5678"
+  ndcloud-worker:
+    stop_grace_period: 50s
+    mem_limit: 768m
+    cpus: 0.75
+    image: ${NODEDROP_IMAGE:?Set the tested image}
+    restart: unless-stopped
+    command: ["bun", "src/worker.ts"]
+    environment:
+      <<: *runtime
+      WORKER_MODE: worker-only
+    depends_on:
+      ndcloud-api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "if (Date.now() - require('node:fs').statSync('/tmp/worker-heartbeat').mtimeMs > 30000) process.exit(1)"]
+      interval: 10s
+      retries: 12
+volumes:
+  database:
+  queue:
+networks:
+  coolify:
+    external: true

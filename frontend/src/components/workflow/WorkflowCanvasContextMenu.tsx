@@ -155,9 +155,7 @@ export const WorkflowCanvasContextMenu = memo(function WorkflowCanvasContextMenu
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div className="h-full">{children}</div>
-      </ContextMenuTrigger>
+      <ContextMenuTrigger render={<div className="h-full">{children}</div>} />
       <ContextMenuContent className="w-56">
         {/* File Operations */}
         <ContextMenuItem

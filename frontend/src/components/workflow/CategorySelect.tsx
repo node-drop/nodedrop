@@ -92,15 +92,13 @@ export function CategorySelect({
           onCategoryCreated={handleCategoryCreated}
         />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" className={`justify-between ${className}`}>
+          <DropdownMenuTrigger render={<Button variant="outline" className={`justify-between ${className}`}>
               <div className="flex items-center gap-2">
                 <FolderOpen className="w-4 h-4" />
                 <span>{value || placeholder}</span>
               </div>
               <ChevronDown className="w-4 h-4" />
-            </Button>
-          </DropdownMenuTrigger>
+            </Button>} />
           <DropdownMenuContent align="start" className="min-w-[200px]">
             {isLoadingCategories ? (
               <DropdownMenuItem disabled>Loading categories...</DropdownMenuItem>
@@ -126,11 +124,11 @@ export function CategorySelect({
                   <DropdownMenuItem
                     key={cat}
                     className={`group ${value === cat ? 'bg-accent' : ''}`}
-                    onSelect={(e) => showDeleteOption ? e.preventDefault() : undefined}
+                    closeOnClick={!showDeleteOption}
+                    onClick={() => onValueChange(cat)}
                   >
                     <div 
                       className="flex items-center flex-1 cursor-pointer"
-                      onClick={() => onValueChange(cat)}
                     >
                       <FolderOpen className="w-4 h-4 mr-2" />
                       {cat}

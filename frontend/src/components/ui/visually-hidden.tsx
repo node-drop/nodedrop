@@ -1,13 +1,6 @@
-import * as VisuallyHiddenPrimitive from "@radix-ui/react-visually-hidden"
 import * as React from "react"
+import { cn } from "@/lib/utils"
 
-const VisuallyHidden = React.forwardRef<
-  React.ElementRef<typeof VisuallyHiddenPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof VisuallyHiddenPrimitive.Root>
->(({ ...props }, ref) => (
-  <VisuallyHiddenPrimitive.Root ref={ref} {...props} />
-))
-VisuallyHidden.displayName = VisuallyHiddenPrimitive.Root.displayName
-
-export { VisuallyHidden }
-
+export function VisuallyHidden({ className, ...props }: React.ComponentProps<"span">) {
+  return <span className={cn("sr-only", className)} {...props} />
+}

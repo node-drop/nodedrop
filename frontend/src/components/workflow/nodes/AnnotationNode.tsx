@@ -173,8 +173,8 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
     if (currentStyle === 'text') {
       return {
         backgroundColor: 'transparent',
-        borderColor: selected ? 'hsl(var(--border))' : 'transparent',
-        color: 'hsl(var(--foreground))',
+        borderColor: selected ? 'var(--border)' : 'transparent',
+        color: 'var(--foreground)',
       }
     }
     return {
@@ -195,9 +195,8 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
         onResize={handleResize}
         onResizeEnd={handleResizeEnd}
       />
-      <ContextMenu>
-        <ContextMenuTrigger asChild disabled={isEditing}>
-          <div 
+      <ContextMenu onOpenChange={(open, details) => { if (open && isEditing) details.cancel() }}>
+        <ContextMenuTrigger render={<div
             className={`annotation-wrapper ${currentStyle === 'text' ? 'annotation-text-style' : ''}`}
             style={getWrapperStyle()}
             onContextMenu={isEditing ? stopPropagation : undefined}
@@ -249,8 +248,7 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
                 </ReactMarkdown>
               </div>
             )}
-          </div>
-        </ContextMenuTrigger>
+          </div>} />
         
         <ContextMenuContent className="w-48">
           <ContextMenuItem onClick={handleCopy} className="cursor-pointer">

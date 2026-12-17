@@ -44,7 +44,7 @@ export const WorkflowNodeSchema = z.object({
   type: z.string(),
   name: z.string(),
   description: z.string().optional(),
-  parameters: z.record(z.any()),
+  parameters: z.record(z.string(), z.any()),
   position: z.object({ x: z.number(), y: z.number() }),
   credentials: z.array(z.string()).optional(),
   disabled: z.boolean(),
@@ -138,7 +138,7 @@ export const WorkflowMetadataSchema = z.object({
   version: z.number().optional(),
   schemaVersion: z.string().optional(),
   tags: z.array(z.string()).optional(),
-  customProperties: z.record(z.any()).optional(),
+  customProperties: z.record(z.string(), z.any()).optional(),
 });
 export type WorkflowMetadata = z.infer<typeof WorkflowMetadataSchema>;
 
@@ -312,7 +312,7 @@ import { TriggerTypeSchema as NodeTriggerTypeSchema } from "./node.schemas";
 export const WorkflowTriggerSchema = z.object({
   id: z.string(),
   type: NodeTriggerTypeSchema,
-  settings: z.record(z.any()),
+  settings: z.record(z.string(), z.any()),
   active: z.boolean(),
   nodeId: z.string().optional(),
   description: z.string().optional(),
@@ -327,7 +327,7 @@ export const TriggerOptionSchema = z.object({
   type: NodeTriggerTypeSchema,
   nodeId: z.string(),
   description: z.string().optional(),
-  settings: z.record(z.any()).optional(),
+  settings: z.record(z.string(), z.any()).optional(),
 });
 export type TriggerOption = z.infer<typeof TriggerOptionSchema>;
 

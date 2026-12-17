@@ -1,3 +1,5 @@
+import { measure } from "../../utils/timings";
+import { bounded, DeadlineError, nodeTimeout } from "../execution/Limits";
 import type { LoadedPackage } from './OfficialCatalog'
 import { workflows } from '../../db/schema/workflows'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
@@ -77,6 +79,15 @@ export class NodeService {
     return (await db.query.workflows.findFirst({
       where: eq(workflows.id, workflowId), columns: { workspaceId: true },
     }))?.workspaceId ?? undefined
+  }
+
+  async executionDefinition(name: string, workspaceId?: string) {
+    const node = await this.installedDefinition(name, workspaceId);
+    if (!node) return undefined;
+    return {
+      name, inputs: node.inputs, properties: this.resolveProperties(node.properties || []),
+      executionCapability: node.executionCapability || this.getExecutionCapability(node),
+    };
   }
 
   private async installedDefinition(name: string, workspaceId?: string, workflowId?: string) {
@@ -866,8 +877,8 @@ export class NodeService {
       Object.assign(context, baseContext);
 
       context.signal = options?.signal;
-      if (nodeType === "nodedrop") context.workspaceId = workspaceId;
-      if (nodeType.startsWith("community-")) context.isCancelled = options?.isCancelled;
+      if (nodeType === "nodedrop" || nodeType === "workflow-trigger") context.workspaceId = workspaceId;
+      if (nodeType === "code" || nodeType.startsWith("community-")) context.isCancelled = options?.isCancelled;
       context._executionId = execId;
       context._nodeId = options?.nodeId;
       context._serviceNodeId = options?.nodeId;
@@ -889,10 +900,11 @@ export class NodeService {
         }
       }
 
-      const result = await nodeDefinition.execute.call(
-        context,
-        inputValidation.sanitizedData!
-      );
+      const runStarted = performance.now();
+      const result = await bounded(async signal => {
+        context.signal = signal;
+        return nodeDefinition.execute.call(context, inputValidation.sanitizedData!);
+      }, Math.min(nodeTimeout, options?.timeout ?? nodeTimeout), options?.signal).finally(() => measure("node", performance.now() - runStarted));
 
       const outputValidation =
         this.secureExecutionService.validateOutputData(result);
@@ -936,6 +948,7 @@ export class NodeService {
 
       await this.secureExecutionService.cleanupExecution(execId);
 
+      if (error instanceof DeadlineError) throw error;
       const continueOnFail = settings?.continueOnFail === true;
       const alwaysOutputData = settings?.alwaysOutputData === true;
 

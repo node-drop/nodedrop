@@ -37,6 +37,8 @@ backend/coverage
 backend/logs
 backend/temp
 
+deploy/*.env
+deploy/*.env.*
 **/.env*
 **/*.ndpg
 **/*.ndpg.*.partial

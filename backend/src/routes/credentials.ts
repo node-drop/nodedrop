@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { 
@@ -48,7 +47,7 @@ const memberTarget = asyncHandler(async (req: WorkspaceRequest, _res: Response, 
 });
 
 // Use global credential service instance (shared with NodeLoader)
-const getCredentialService = () => {
+const getCredentialService = (): import("../services/CredentialService.factory").ICredentialService => {
   if (!global.credentialService) {
     throw new Error("CredentialService not initialized");
   }
@@ -110,7 +109,8 @@ router.get(
         try {
           const shares = await getCredentialService().getCredentialShares(
             cred.id,
-            req.user!.id
+            req.user!.id,
+            req.workspace!.workspaceId
           );
           return {
             ...cred,
@@ -174,7 +174,7 @@ router.get(
     // Serialize credential types to evaluate getter functions
     const serializedTypes = credentialTypes.map(type => ({
       ...type,
-      properties: type.properties.map(prop => {
+      properties: type.properties.map((prop: Record<string, unknown>) => {
         const serializedProp: any = { ...prop };
 
         // Evaluate getter functions for placeholder and default
@@ -253,7 +253,7 @@ router.get(
     // Serialize credential type to evaluate getter functions
     const serializedType = {
       ...contextualCredentialType,
-      properties: contextualCredentialType.properties.map(prop => {
+      properties: contextualCredentialType.properties.map((prop: Record<string, unknown>) => {
         const serializedProp: any = { ...prop };
 
         // Evaluate getter functions for placeholder and default
@@ -549,7 +549,7 @@ router.put(
         name: validatedData.name,
         data: validatedData.data,
         expiresAt: validatedData.expiresAt,
-      }
+      }, req.workspace!.workspaceId
     );
 
     // Don't return decrypted data
@@ -605,7 +605,7 @@ router.delete(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
 
-    await getCredentialService().deleteCredential(id, req.user!.id);
+    await getCredentialService().deleteCredential(id, req.user!.id, req.workspace!.workspaceId);
 
     res.json({
       success: true,
@@ -738,7 +738,7 @@ router.post(
     const rotatedCredential = await getCredentialService().rotateCredential(
       id,
       req.user!.id,
-      data
+      data, req.workspace!.workspaceId
     );
 
     // Don't return decrypted data
@@ -770,7 +770,8 @@ router.get(
 
     const shares = await getCredentialService().getCredentialShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({
@@ -858,9 +859,9 @@ router.post(
     const share = await getCredentialService().shareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
-      permission,
-      req.user!.id
+      permission
     );
 
     res.status(201).json({
@@ -890,6 +891,7 @@ router.put(
     const updatedShare = await getCredentialService().updateSharePermission(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
       permission
     );
@@ -915,6 +917,7 @@ router.delete(
     await getCredentialService().unshareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId
     );
 
@@ -943,7 +946,8 @@ router.get(
 
     const shares = await TeamService.getCredentialTeamShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({

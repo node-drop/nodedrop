@@ -1,6 +1,6 @@
 /**
  * Swagger Documentation Helper Utilities
- * 
+ *
  * Provides reusable constants and helper functions for API documentation
  * to reduce repetition and maintain consistency across route documentation.
  */
@@ -358,17 +358,17 @@ export const generateDeleteDoc = (
 
 /**
  * Example usage in route files:
- * 
+ *
  * import { SwaggerTags, SwaggerResponses, SwaggerParameters } from '@/utils/swagger-helpers';
- * 
+ *
  * // In your route documentation:
  * tags: [SwaggerTags.WORKFLOWS]
- * 
+ *
  * responses: {
  *   200: SwaggerResponses.success('Workflow retrieved'),
  *   ...SwaggerResponses.standardErrors
  * }
- * 
+ *
  * parameters: [
  *   SwaggerParameters.workspaceId,
  *   ...SwaggerParameters.pagination

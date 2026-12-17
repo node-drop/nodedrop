@@ -86,66 +86,42 @@ export async function applyMigrations(): Promise<MigrationResult> {
   }
 }
 
-/**
- * Get list of all migration files
- */
-export async function getMigrationFiles(): Promise<string[]> {
-  try {
-    const migrationsPath = path.join(__dirname, 'migrations');
-
-    if (!fs.existsSync(migrationsPath)) {
-      logger.warn('Migrations directory does not exist');
-      return [];
+function migrationJournal(): Array<{ tag: string; when: number }> {
+  const root = path.join(__dirname, "migrations");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(root, "meta", "_journal.json"), "utf8"));
+  for (const [i, entry] of entries.entries()) {
+    if (entry.idx !== i || !Number.isSafeInteger(entry.when) || (i && entry.when <= entries[i - 1].when)
+      || !fs.existsSync(path.join(root, entry.tag + ".sql"))) {
+      throw new Error("Missing or out-of-order migration at index " + i);
     }
-
-    const files = fs.readdirSync(migrationsPath);
-    const migrationFiles = files
-      .filter((file) => file.endsWith('.sql'))
-      .sort();
-
-    logger.info(`Found ${migrationFiles.length} migration files`);
-    return migrationFiles;
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.error('Error reading migration files:', errorMessage);
-    return [];
   }
+  if (!entries.length) throw new Error("Empty migration journal");
+  return entries;
 }
 
-/**
- * Get migration status from the database
- * This queries the __drizzle_migrations table to see which migrations have been applied
- */
+// Auxiliary SQL scripts in the same directory are not Drizzle migrations.
+export async function getMigrationFiles(): Promise<string[]> {
+  return migrationJournal().map(entry => entry.tag + ".sql");
+}
+
 export async function getMigrationStatus(): Promise<MigrationStatus[]> {
-  try {
-    const pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-    });
-
-    try {
-      // Query the Drizzle migrations table
-      const result = await pool.query(
-        `SELECT name, hash, created_at FROM __drizzle_migrations ORDER BY created_at ASC`
-      );
-
-      const statuses: MigrationStatus[] = result.rows.map((row) => ({
-        name: row.name,
-        hash: row.hash,
-        applied: true,
-        appliedAt: row.created_at,
-      }));
-
-      logger.info(`Retrieved status for ${statuses.length} applied migrations`);
-      return statuses;
-    } finally {
-      await pool.end();
-    }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.warn('Could not retrieve migration status from database:', errorMessage);
-    // Return empty array if migrations table doesn't exist yet
-    return [];
-  }
+  const journal = migrationJournal();
+  const result = await db.execute(sql`
+    SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at
+  `);
+  // Drizzle stores journal timestamps, not filenames. The original staging
+  // retry and template automation entries can coexist with canonical replays.
+  const legacy = new Map([[1766759615642, "0005_execution_retry"], [1766759615643, "0006_automation"]]);
+  return result.rows.map(row => {
+    const timestamp = Number(row.created_at);
+    const entry = journal.find(item => item.when === timestamp);
+    return {
+      name: entry?.tag ?? legacy.get(timestamp) ?? "unknown",
+      hash: String(row.hash),
+      applied: true,
+      appliedAt: new Date(timestamp),
+    };
+  });
 }
 
 /**
@@ -161,20 +137,16 @@ export async function verifyMigrations(): Promise<{
     const appliedMigrations = await getMigrationStatus();
     const migrationFiles = await getMigrationFiles();
 
-    const appliedCount = appliedMigrations.length;
+    const names = new Set(appliedMigrations.map(item => item.name + ".sql"));
+    const appliedCount = migrationFiles.filter(file => names.has(file)).length;
     const fileCount = migrationFiles.length;
-
-    // Check if all migration files have been applied
-    const allApplied = appliedCount === fileCount;
-
+    const allApplied = appliedCount === fileCount && !names.has("unknown.sql");
     const message = allApplied
-      ? `All ${fileCount} migrations have been applied`
-      : `${appliedCount} of ${fileCount} migrations have been applied. ${fileCount - appliedCount} pending.`;
-
-    logger.info(`Migration verification: ${message}`);
+      ? `All ${fileCount} journal migrations have been applied`
+      : `Migration history differs from the journal (${appliedCount} of ${fileCount} matched)`;
 
     return {
-      valid: true,
+      valid: allApplied,
       appliedCount,
       fileCount,
       message,

@@ -201,8 +201,7 @@ export function EdgeButton({
         onMouseLeave={onMouseLeave}
       >
         <Popover open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
-          <PopoverTrigger asChild>
-            <button
+          <PopoverTrigger render={<button
               onClick={(_e) => {
                 // Prevent default behavior if any
               }}
@@ -210,21 +209,12 @@ export function EdgeButton({
               title="Add node"
             >
               <Plus className="h-2 w-2" />
-            </button>
-          </PopoverTrigger>
+            </button>} />
           <PopoverContent 
             className="w-[320px] p-0" 
             align="center" 
             side="top"
             sideOffset={10}
-            onPointerDownOutside={() => {
-              // Close popover when clicking outside (including canvas)
-              setIsPopoverOpen(false)
-            }}
-            onEscapeKeyDown={() => {
-              // Close popover on Escape key
-              setIsPopoverOpen(false)
-            }}
           >
             <NodeSelectorContent 
               onSelectNode={handleSelectNode} 

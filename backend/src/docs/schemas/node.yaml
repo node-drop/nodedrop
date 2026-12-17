@@ -3,7 +3,7 @@ components:
     # ============================================================================
     # Node Schemas
     # ============================================================================
-    
+
     NodeType:
       type: object
       required:
@@ -74,7 +74,7 @@ components:
           type: string
           description: Workspace ID for custom nodes
           nullable: true
-    
+
     NodeProperty:
       type: object
       required:
@@ -119,7 +119,7 @@ components:
           type: object
           description: Conditional display rules
           additionalProperties: true
-    
+
     NodeCategory:
       type: object
       properties:
@@ -135,7 +135,7 @@ components:
           type: integer
           description: Number of nodes in category
           example: 15
-    
+
     NodeExecutionResult:
       type: object
       properties:
@@ -164,7 +164,7 @@ components:
               type: string
             code:
               type: string
-    
+
     NodeLoadOptionsResult:
       type: object
       properties:
@@ -183,11 +183,11 @@ components:
               value:
                 type: string
                 description: Option value
-    
+
     # ============================================================================
     # Request/Response Schemas
     # ============================================================================
-    
+
     NodeExecuteRequest:
       type: object
       properties:
@@ -214,7 +214,7 @@ components:
           type: object
           description: Credentials for the node
           additionalProperties: true
-    
+
     NodeLoadOptionsRequest:
       type: object
       required:
@@ -232,7 +232,7 @@ components:
           type: object
           description: Credentials for loading options
           additionalProperties: true
-    
+
     NodeListResponse:
       type: object
       properties:
@@ -245,7 +245,7 @@ components:
             $ref: '#/components/schemas/NodeType'
         pagination:
           $ref: '#/components/schemas/PaginationMeta'
-    
+
     NodeCategoriesResponse:
       type: object
       properties:

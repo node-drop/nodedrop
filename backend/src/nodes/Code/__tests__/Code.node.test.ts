@@ -1,6 +1,24 @@
-import { describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest, mock } from 'bun:test';
 import { CodeNode } from "../Code.node";
 import { NodeInputData } from "../../../types/node.types";
+
+// Only execute the fixed source snippets below in this isolated unit test.
+// The Docker tests exercise the production transport and sandbox.
+mock.module("../../../services/execution/CodeRunner", () => ({
+  runIsolated: async ({ language, code, items }: { language: string; code: string; items: unknown[] }) => {
+    if (language === "javascript") {
+      const { getBunVMService } = await import("../../../services/execution/BunVMService");
+      const vm = getBunVMService();
+      const result = await vm.execute(code, { timeout: 5000, context: vm.createSafeContext({ items }) });
+      if (!result.success) throw new Error(result.error);
+      return result.result;
+    }
+    const { execFileSync } = await import("node:child_process");
+    return JSON.parse(execFileSync("python3", ["-I", "-B", "-c", "import sys,json;items=json.load(sys.stdin)\n" + code], {
+      input: JSON.stringify(items), encoding: "utf8", timeout: 5000,
+    }));
+  },
+}));
 
 describe("CodeNode", () => {
   describe("Node Definition", () => {

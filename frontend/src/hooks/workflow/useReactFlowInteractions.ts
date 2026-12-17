@@ -333,7 +333,7 @@ export function useReactFlowInteractions() {
 
   // Handle node drag - check for group intersections and highlight
   const handleNodeDrag = useCallback(
-    (event: React.MouseEvent, node: any, nodes: any[]) => {
+    (event: MouseEvent | TouchEvent, node: any, nodes: any[]) => {
       // Call the group drag handler to check for intersections
       onNodeDragGroup(event, node, nodes);
     },
@@ -342,7 +342,7 @@ export function useReactFlowInteractions() {
 
   // Handle node drag stop
   const handleNodeDragStop = useCallback(
-    (event: React.MouseEvent, node: any, nodes: any[]) => {
+    (event: MouseEvent | TouchEvent, node: any, nodes: any[]) => {
       // First, call the group drag stop handler to attach to group if needed
       onNodeDragStopGroup(event, node, nodes);
 

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 
@@ -266,56 +265,24 @@ router.post(
         submittedAt: timestamp,
       };
 
-      // Build workflowData structure
-      const workflowData = {
-        nodes: workflowNodes,
-        connections:
-          typeof targetWorkflow.connections === "string"
-            ? JSON.parse(targetWorkflow.connections as string)
-            : (targetWorkflow.connections as any[]) || [],
-        settings:
-          typeof targetWorkflow.settings === "string"
-            ? JSON.parse(targetWorkflow.settings as string)
-            : (targetWorkflow.settings as any) || {},
-      };
-
-      // Update the chat node parameters with submitted message
-      const updatedNodes = workflowData.nodes.map((node: any) => {
-        if (node.id === chatNode.id) {
-          return {
-            ...node,
-            parameters: {
-              ...node.parameters,
-              userMessage: message,
-              lastMessage: message,
-              submittedAt: timestamp,
-            },
-          };
-        }
-        return node;
-      });
-
-      workflowData.nodes = updatedNodes;
-
-      // Execute workflow using ExecutionService
       const executionResult = await getExecutionService().executeWorkflow(
         targetWorkflow.id,
         targetWorkflow.userId, // Use actual workflow owner's user ID
         triggerData,
         {
+          workspaceId: targetWorkflow.workspaceId ?? undefined,
           timeout: 300000, // 5 minutes timeout
           manual: true, // Mark as manual-like execution
         },
-        chatNode.id, // triggerNodeId
-        workflowData // Pass the workflow data with updated node parameters
+        chatNode.id
       );
 
       // Check execution result
-      if (!executionResult.success) {
+      if (!executionResult.data?.executionId) {
         return res.status(500).json({
           success: false,
           error: "Failed to process message",
-          message: executionResult.error?.message || "Unknown error",
+          message: 'Execution could not be started',
         });
       }
 

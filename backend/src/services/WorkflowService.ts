@@ -26,17 +26,17 @@ interface WorkspaceQueryOptions {
 }
 
 // Type definitions for the service interface
-export interface IWorkflowService {
+export interface IWorkflowService extends Pick<WorkflowServiceDrizzle, "getAllActiveWorkflows" | "getWorkflowById"> {
   createWorkflow(userId: string, data: CreateWorkflowRequest, options?: WorkspaceQueryOptions): Promise<any>;
-  getWorkflow(id: string, userId?: string, options?: WorkspaceQueryOptions): Promise<any>;
+  getWorkflow(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<any>;
   updateWorkflow(id: string, userId: string, data: UpdateWorkflowRequest, options?: WorkspaceQueryOptions): Promise<any>;
   deleteWorkflow(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<any>;
   listWorkflows(userId: string, query: WorkflowQueryRequest, options?: WorkspaceQueryOptions): Promise<any>;
   searchWorkflows(userId: string, filters: any, options?: WorkspaceQueryOptions): Promise<any>;
   duplicateWorkflow(id: string, userId: string, newName?: string, options?: WorkspaceQueryOptions): Promise<any>;
   getWorkflowStats(userId: string, options?: WorkspaceQueryOptions): Promise<any>;
-  bulkUpdateWorkflows(userId: string, workflowIds: string[], updates: Partial<UpdateWorkflowRequest>): Promise<any>;
-  bulkDeleteWorkflows(userId: string, workflowIds: string[]): Promise<any>;
+  bulkUpdateWorkflows(userId: string, workflowIds: string[], updates: Partial<UpdateWorkflowRequest>, workspaceId: string): Promise<any>;
+  bulkDeleteWorkflows(userId: string, workflowIds: string[], workspaceId: string): Promise<any>;
   getUpcomingExecutions(workflow: any, limit?: number): Promise<any>;
 }
 

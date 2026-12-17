@@ -173,6 +173,9 @@ async function main() {
       - DOCKER_ENV=true
       - DATABASE_URL=postgresql://postgres:\${POSTGRES_PASSWORD}@postgres:5432/node_drop
       - REDIS_URL=redis://redis:6379
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - WORKER_MODE=hybrid
       - JWT_SECRET=\${JWT_SECRET}
       - BETTER_AUTH_SECRET=\${BETTER_AUTH_SECRET}
       - FRONTEND_URL=\${PUBLIC_URL}

@@ -148,5 +148,9 @@ export async function verifyBackup({ a, b, sql, literal, providerKey, compose })
   assert.ok(!Object.hasOwn(unbound.nodes[0].parameters, "credentialId"));
   assert.ok(!Object.hasOwn(unbound.nodes[1].parameters, "authentication"));
   assert.equal(unbound.active, false);
+  const journal = await b.call("workspaces/" + b.ws + "/audit");
+  for (const route of ["/import", "/export"]) {
+    assert.ok(journal.some(e => e.actor_id === b.user && e.action === "backup.POST " + route), route);
+  }
   console.log("PASS portable backup, scoped bindings, reference mapping, interruption rollback, repeat rejection and partial import");
 }

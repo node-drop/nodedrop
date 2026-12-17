@@ -1,3 +1,5 @@
+import { apiClient } from '@/services/api'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MonitoringLayout } from '@/components/layouts/MonitoringLayout'
@@ -18,8 +20,43 @@ interface PerformanceSummary {
   avgMemory: number
 }
 
+function FailureAlerts() {
+  const [settings, setSettings] = useState<{ enabled: boolean, configured: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const path = '/executions/notifications/failures'
+  useEffect(() => {
+    let current = true
+    apiClient.get<{ enabled: boolean, configured: boolean }>(path)
+      .then(result => { if (current) setSettings(result.data) })
+      .catch(() => { if (current) toast.error('Could not load email preferences') })
+    return () => { current = false }
+  }, [])
+
+  if (!settings || (!settings.configured && !settings.enabled)) return null
+  const toggle = async () => {
+    setBusy(true)
+    try {
+      const result = await apiClient.put<{ enabled: boolean }>(path, { enabled: !settings.enabled })
+      if (!result.data) throw new Error('Could not save your preference')
+      setSettings({ ...settings, enabled: result.data.enabled })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save your preference')
+    } finally { setBusy(false) }
+  }
+  return <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h3 className="text-sm font-medium">Workflow failure emails</h3>
+      <p className="text-xs text-muted-foreground">For workflows you own in this workspace. At most one email every 15 minutes.</p>
+    </div>
+    <Button size="sm" variant="outline" aria-pressed={settings.enabled} disabled={busy} onClick={toggle}>
+      {settings.enabled ? 'Disable failure emails' : 'Enable failure emails'}
+    </Button>
+  </div>
+}
+
 export const ExecutionsPage: React.FC = () => {
   const navigate = useNavigate()
+  const workspaceId = useWorkspaceStore(state => state.currentWorkspaceId)
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [showMonitor, setShowMonitor] = useState(false)
   const [showSummary, setShowSummary] = useState(true)
@@ -54,26 +91,26 @@ export const ExecutionsPage: React.FC = () => {
         limit: pageLimit,
         status: statusFilter || undefined,
       })
-      
+
       if (sequence !== request.current) return
       // Enhance executions with workflow names
       const enhancedExecutions = result.map(execution => {
         // Get workflow name from multiple possible sources
-        const workflowName = 
+        const workflowName =
           (execution as any).workflow?.name ||  // From workflow object (primary)
           execution.workflowSnapshot?.settings?.name ||  // From snapshot
           (execution as any).triggerData?.workflowName ||  // From trigger data
           `Workflow ${execution.workflowId.slice(0, 8)}...`  // Fallback
-        
+
         return {
           ...execution,
           status: execution.status.toLowerCase() as ExecutionDetails["status"],
           workflowName
         }
       })
-      
+
       setExecutions(enhancedExecutions as any)
-      
+
       // Calculate summary from executions
       calculateSummary(enhancedExecutions)
     } catch (error: any) {
@@ -88,26 +125,26 @@ export const ExecutionsPage: React.FC = () => {
       setSummary(null)
       return
     }
-    
+
     const totalExecutions = executionList.length
-    
+
     // Calculate average duration
     const durations = executionList
       .filter(e => e.finishedAt)
       .map(e => new Date(e.finishedAt!).getTime() - new Date(e.startedAt).getTime())
-    const avgDuration = durations.length > 0 
-      ? durations.reduce((sum, d) => sum + d, 0) / durations.length 
+    const avgDuration = durations.length > 0
+      ? durations.reduce((sum, d) => sum + d, 0) / durations.length
       : 0
-    
+
     // Calculate success rate
-    const successCount = executionList.filter(e => 
+    const successCount = executionList.filter(e =>
       e.status.toLowerCase() === 'success'
     ).length
     const successRate = (successCount / totalExecutions) * 100
-    
+
     // Average memory (not tracked yet, so 0)
     const avgMemory = 0
-    
+
     setSummary({
       totalExecutions,
       avgDuration,
@@ -234,6 +271,7 @@ export const ExecutionsPage: React.FC = () => {
       title="Executions"
       subtitle="Monitor and analyze workflow execution history and performance"
     >
+      {workspaceId && <FailureAlerts key={workspaceId} />}
       {/* Summary Cards (Collapsible) */}
       {summary && (
         <div className="mb-6">
@@ -247,7 +285,7 @@ export const ExecutionsPage: React.FC = () => {
               {showSummary ? 'Hide' : 'Show'}
             </button>
           </div>
-          
+
           {showSummary && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-card rounded-lg border border-border p-4">
@@ -295,7 +333,7 @@ export const ExecutionsPage: React.FC = () => {
       )}
 
       {/* Connection Status and Monitor Toggle */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <div className="flex items-center space-x-2">
           <div className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-red-500'}`} />
           <span className="text-sm text-muted-foreground">
@@ -379,30 +417,30 @@ export const ExecutionsPage: React.FC = () => {
               <table className="min-w-full divide-y divide-border">
                 <thead className="bg-muted/50">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Status
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Workflow
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Started
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Duration
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Nodes
                     </th>
                     {/* Resources column hidden until backend tracking is implemented
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Resources
                     </th>
                     */}
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Performance
                     </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
@@ -411,18 +449,18 @@ export const ExecutionsPage: React.FC = () => {
                   {filteredExecutions.map((execution) => {
                     // Get node execution data
                     const nodeExecs = execution.nodeExecutions || []
-                    
+
                     // Get total node count from workflow snapshot or trigger data
                     const workflowSnapshot = execution.workflowSnapshot as any
                     const triggerData = (execution as any).triggerData || {}
-                    
+
                     // Priority: workflowSnapshot.nodes.length > triggerData.nodeCount > nodeExecs.length
                     const totalNodesInWorkflow = workflowSnapshot?.nodes?.length || triggerData.nodeCount || 0
                     const executedNodesCount = nodeExecs.length
-                    
+
                     // Use workflow total if available, otherwise fall back to executed count
                     const totalNodes = totalNodesInWorkflow > 0 ? totalNodesInWorkflow : executedNodesCount
-                    
+
                     const completedNodes = nodeExecs.filter(n => {
                       const status = (n.status as string).toLowerCase()
                       return status === 'success' || status === 'completed'
@@ -431,12 +469,12 @@ export const ExecutionsPage: React.FC = () => {
                       const status = (n.status as string).toLowerCase()
                       return status === 'error' || status === 'failed'
                     }).length
-                    
+
                     // Calculate durations
-                    const duration = execution.finishedAt 
+                    const duration = execution.finishedAt
                       ? new Date(execution.finishedAt).getTime() - new Date(execution.startedAt).getTime()
                       : Date.now() - new Date(execution.startedAt).getTime()
-                    
+
                     // Calculate average node duration
                     const nodeDurations = nodeExecs
                       .filter(n => n.startedAt && n.finishedAt)
@@ -444,11 +482,11 @@ export const ExecutionsPage: React.FC = () => {
                     const avgNodeDuration = nodeDurations.length > 0
                       ? nodeDurations.reduce((a, b) => a + b, 0) / nodeDurations.length
                       : 0
-                    
+
                     // Calculate performance score
                     const durationMinutes = duration / 1000 / 60
                     const durationScore = Math.max(0, 100 - durationMinutes)
-                    
+
                     // Calculate node success rate based on executed nodes vs total nodes
                     let nodeSuccessRate: number
                     if (executedNodesCount > 0 && totalNodes > 0) {
@@ -463,10 +501,10 @@ export const ExecutionsPage: React.FC = () => {
                       const statusLower = execution.status.toLowerCase()
                       nodeSuccessRate = statusLower === 'success' ? 100 : statusLower === 'error' ? 0 : 50
                     }
-                    
+
                     const performanceScore = Math.round((durationScore + nodeSuccessRate) / 2)
                     const scoreColor = performanceScore >= 80 ? 'text-green-500' : performanceScore >= 60 ? 'text-yellow-500' : 'text-red-500'
-                    
+
                     return (
                       <tr
                         key={execution.id}
@@ -474,7 +512,7 @@ export const ExecutionsPage: React.FC = () => {
                           }`}
                         onClick={() => setSelectedExecutionId(execution.id)}
                       >
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {isConnected && execution.status === 'running' ? (
                             <ExecutionStatusIndicator
                               executionId={execution.id}
@@ -490,7 +528,7 @@ export const ExecutionsPage: React.FC = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="min-w-40 max-w-60 break-all px-3 py-4">
                           <div className="text-sm font-medium text-card-foreground">
                             {(execution as any).workflowName}
                           </div>
@@ -501,10 +539,10 @@ export const ExecutionsPage: React.FC = () => {
                             Execution ID: {execution.id.slice(0, 8)}...
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-muted-foreground">
+                        <td className="min-w-28 px-3 py-4 text-sm text-muted-foreground">
                           {new Date(execution.startedAt).toLocaleString()}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           <div className="flex items-center space-x-2">
                             <Clock className="w-4 h-4 text-muted-foreground" />
                             <span className="text-sm text-card-foreground">
@@ -517,7 +555,7 @@ export const ExecutionsPage: React.FC = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {totalNodes > 0 ? (
                             <>
                               {executedNodesCount > 0 ? (
@@ -565,7 +603,7 @@ export const ExecutionsPage: React.FC = () => {
                           )}
                         </td>
                         {/* Resources column hidden until backend tracking is implemented
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           {memoryUsage ? (
                             <>
                               <div className="flex items-center space-x-2 text-sm">
@@ -586,7 +624,7 @@ export const ExecutionsPage: React.FC = () => {
                           )}
                         </td>
                         */}
-                        <td className="px-6 py-4 whitespace-nowrap">
+                        <td className="px-3 py-4 whitespace-nowrap">
                           <div className="flex items-center space-x-2">
                             <Zap className={`w-4 h-4 ${scoreColor}`} />
                             <span className={`text-sm font-medium ${scoreColor}`}>
@@ -594,7 +632,7 @@ export const ExecutionsPage: React.FC = () => {
                             </span>
                           </div>
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                        <td className="px-3 py-4 whitespace-nowrap text-sm font-medium">
                           <div className="flex items-center space-x-2">
                             <Button
                               variant="ghost"
@@ -658,7 +696,7 @@ export const ExecutionsPage: React.FC = () => {
           </div>
 
           {/* Pagination */}
-          <div className="flex items-center justify-between mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-6">
             <div className="text-sm text-muted-foreground">
               Showing {filteredExecutions.length} execution{filteredExecutions.length !== 1 ? 's' : ''}
             </div>

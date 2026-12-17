@@ -46,10 +46,11 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   await a.call("variables", { key: "example", scope: "LOCAL", workflowId: web.id, value: "hook-local" });
   await a.call("workflows/" + web.id, { active: true }, [200], a.ws, "PUT");
   await delay(1000);
-  const response = await fetch(base + "/webhook/" + webhook + "?private=" + secret, {
-    method: "POST", headers: { "content-type": "application/json", "x-fixture": secret },
-    body: JSON.stringify({ private: secret }), signal: AbortSignal.timeout(35000),
+  const deliver = (value = secret) => fetch(base + "/webhook/" + webhook + "?private=" + secret, {
+    method: "POST", headers: { "content-type": "application/json", "x-fixture": secret, "idempotency-key": marker },
+    body: JSON.stringify({ private: value }), signal: AbortSignal.timeout(35000),
   });
+  const response = await deliver();
   const data = await response.json();
   assert.equal(response.status, 200);
   assert.equal(data.last, marker);
@@ -62,6 +63,11 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   assert.equal(records[0].workspaceId, a.ws);
   assert.ok(!JSON.stringify(records).includes(secret));
   assert.ok(!sql("select row_to_json(l)::text from webhook_request_logs l").includes(secret), "Marker in stored logs");
+  const replay = await deliver();
+  assert.equal((await replay.json()).duplicate, true);
+  assert.equal(sql("select count(*) from executions where workflow_id='" + web.id + "'"), "1");
+  const conflict = await deliver("different");
+  assert.equal(conflict.status,409);
   const opLogs = compose(["logs", "--no-color", "nodedrop", "nodedrop-worker"]) +
     compose(["exec", "-T", "nodedrop", "cat", "logs/combined.log"]);
   assert.ok(!opLogs.includes(secret), "Private marker in runtime logs");
@@ -88,6 +94,13 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   const single = await a.call("executions", { workflowId: draft.id, nodeId: "last", mode: "single",
     inputData: { text: "single" }, options: { useQueue: false } });
   assert.equal(single.status, "queued");
+  const progress = "executions/" + single.executionId + "/progress";
+  assert.equal((await a.call(progress)).status, "queued");
+  const stopped = await a.call("executions", { workflowId: draft.id, nodeId: "last", mode: "single" });
+  const transient = "executions/" + stopped.executionId;
+  await a.call(transient + "/cancel", {});
+  assert.equal((await a.call(transient + "/progress")).singleNodeResult.status, "cancelled");
+  await a.call(transient + "/cancel", {}, [409]);
   const editor = await flow("manual-trigger", {});
   const payload = { workflowId: editor.id, triggerNodeId: "start", workflowData: {
     nodes: editor.nodes, connections: editor.connections,
@@ -125,10 +138,26 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   await until(socketResult, "done");
   const output = compose(["exec", "-T", "redis", "redis-cli", "--raw", "hget", "execution:" + single.executionId + ":outputs", "last"]);
   assert.equal(JSON.parse(output).main[0].json.last, marker);
+  const singleProgress = await a.call(progress);
+  assert.equal(singleProgress.status, "success");
+  assert.equal(singleProgress.singleNodeResult.nodeExecutions[0].outputData.main[0].json.last, marker);
+  assert.equal(singleProgress.singleNodeResult.executionId, single.executionId);
+  await a.call("executions/" + single.executionId + "/cancel", {}, [409]);
   workerTrace(single.executionId);
   console.log("PASS editor and single-node jobs queued despite direct override and delivered both socket completions");
   assert.equal(queued(), 0);
   console.log("PASS scheduled occurrence and standalone preview stayed queued until worker restart");
+  const unavailable = await flow("code", { language: "javascript", code: "return items;" });
+  const failed = await a.call("executions", { workflowId: unavailable.id, nodeId: "start", mode: "single" });
+  let outcome;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    outcome = await a.call("executions/" + failed.executionId + "/progress");
+    if (outcome.singleNodeResult) break;
+    await delay(250);
+  }
+  assert.equal(outcome.status, "error");
+  assert.equal(outcome.singleNodeResult.hasFailures, true);
+  assert.deepEqual(outcome.singleNodeResult.failedNodes, ["start"]);
   // Drive the internal polling callback with a deterministic Set node. A
   // real queue and worker perform the check. Stub only the downstream launch.
   const source = await flow("set", parameters);
@@ -152,6 +181,8 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   workerTrace(poll.executionId);
   console.log("PASS polling callback read worker output before dispatch");
   const b = await account();
+  await b.call(progress, null, [404]);
+  console.log("PASS private preview output, queued progress, cancellation and terminal status");
   sql("insert into workspace_members (workspace_id,user_id,role) values (" +
     literal(b.ws) + "," + literal(a.user) + ",'member')");
   const list = "triggers/active-triggers";
@@ -162,7 +193,7 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   assert.equal((await a.call(logsPath, null, [200], b.ws)).logs.length, 0);
   await a.call("webhook-logs/" + records[0].id, null, [404], b.ws);
   await a.call(logsPath, null, [200], b.ws, "DELETE");
-  assert.equal((await a.call(logsPath)).logs.length, 1);
+  assert.equal((await a.call(logsPath)).logs.length, 2);
   await a.call(list + "/" + triggerId, null, [200], a.ws, "DELETE");
   await until(schedulers, "0");
   const persisted = await a.call("workflows/" + schedule.id);

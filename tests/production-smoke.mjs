@@ -12,6 +12,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const image = process.argv[2] || "nodedrop-candidate:local";
 assert.match(image, /^[a-z0-9._:/-]+$/i);
+if (process.argv.includes("--cloud")) {
+  await import("./cloud-smoke.mjs");
+  process.exit(0);
+}
 const project = "ndtest" + randomBytes(6).toString("hex");
 const directory = mkdtempSync(join(tmpdir(), project));
 const override = join(directory, "test.yml");
@@ -61,22 +65,23 @@ let base;
 async function account() {
   let cookie = "", ws = "", requestId;
   const email = randomUUID() + "@example.com", password = secret();
-  async function call(path, body, expected = [200, 201, 202], workspace = ws, method = body ? "POST" : "GET") {
+  async function call(path, body, expected = [200, 201, 202], workspace = ws, method = body ? "POST" : "GET", headers = {}) {
     const send = () => fetch(base + "/api/" + path, {
       method, signal: AbortSignal.timeout(15000),
-      headers: { origin, cookie, "content-type": "application/json",
+      headers: { ...headers, origin, cookie, "content-type": "application/json",
         ...(workspace ? { "x-workspace-id": workspace } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     let response = await send();
     // Several synthetic accounts share the same loopback IP. On fast runners
     // the recovery drill can hit Better Auth's three sign-ins per ten seconds.
-    if (path === "auth/sign-in/email" && response.status === 429 && !expected.includes(429)) {
+    for (let retry = 0; retry < 2 && path === "auth/sign-in/email" && response.status === 429 && !expected.includes(429); retry++) {
       const seconds = Number(response.headers.get("x-retry-after"));
       assert.ok(Number.isInteger(seconds) && seconds >= 1 && seconds <= 10,
         "Expected a bounded Better Auth cooldown");
       await response.body?.cancel();
-      await delay(seconds * 1000 + 100);
+      // The header is rounded to whole seconds. Allow the last fractional second to expire.
+      await delay(seconds * 1000 + 1050);
       response = await send();
     }
     requestId = response.headers.get("x-request-id");
@@ -137,6 +142,9 @@ async function verifyRecovery(account) {
   await call("auth/sign-in/email", { email, password }, [401]);
   await call("auth/sign-in/email", { email, password: newPassword });
   assert.ok((await call("workspaces")).some(w => w.id === account.ws));
+  await call("auth/sign-out", {});
+  await call("workspaces", null, [401]);
+  await call("auth/sign-in/email", { email, password: newPassword });
   assert.equal((await mailbox("messages")).total, 2);
   const logs = compose(["logs", "--no-color", "nodedrop"]);
   assert.ok(![first.token, second.token, password, newPassword].some(secret => logs.includes(secret)),
@@ -250,7 +258,7 @@ async function verifyUpgrade(previous) {
   writeFileSync(override, targetConfig);
   start();
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.equal(count(), 6);
+  assert.equal(count(), 11);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal((await owner.call("workflows/" + flow.id)).name, flow.name);
   const record = await owner.call("executions/" + id);
@@ -261,7 +269,7 @@ async function verifyUpgrade(previous) {
   await checkFixture();
   const afterUpgrade = await completeJob();
   assert.notEqual(afterUpgrade, id);
-  console.log("PASS migration 0005 and replay preserved login, workspace, workflow, history and new execution");
+  console.log("PASS migrations through 0010 and replay preserved login, workspace, workflow, history and new execution");
 
   // A cloned, interrupted migration already created the column, but contains
   // two synthetic rows claiming the same retry parent. The index must fail.
@@ -281,7 +289,7 @@ async function verifyUpgrade(previous) {
   sql("update executions set retry_of=null where retry_of='synthetic-parent'");
   assert.match(partial(), /UPGRADED/);
   assert.match(partial(), /UPGRADED/);
-  assert.equal(count(), 6);
+  assert.equal(count(), 11);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal(fingerprint(), baseline);
   database = sourceDb;
@@ -395,7 +403,21 @@ async function cancellationFixture(a) {
   });
 }
 
+async function checkDirectNodeFailure(a, workflowId) {
+  const preview = { workflowId, nodeId: "missing", mode: "single" };
+  await a.call("executions", preview, [422]);
+  const failure = await a.call("executions", { ...preview, nodeId: "blocked", workflowData: {
+    nodes: [{ id: "blocked", name: "Blocked", type: "code", parameters: { language: "javascript", code: "return items;" } }],
+    connections: [],
+  } });
+  assert.ok(failure.executionId && failure.hasFailures);
+  assert.equal(failure.status, "failed");
+  assert.deepEqual(failure.failedNodes, ["blocked"]);
+  console.log("PASS direct node failure retained its run ID and invalid start returned no acceptance");
+}
+
 async function checkActiveCancellation(a, chain, queued) {
+  if (!queued) await checkDirectNodeFailure(a, chain.id);
   // Keep the first node in flight until the other process has cancelled.
   compose(["exec", "-d", "-T", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
     "-U", "postgres", "-d", "node_drop", "-c",
@@ -444,12 +466,20 @@ async function run() {
   assert.ok(Date.now() - heartbeat.timestamp < 30000);
   exec("nodedrop-worker", "sh", "-ec", "test -w temp && test -w logs && test -w custom-nodes && ! grep -qi ':162E ' /proc/net/tcp /proc/net/tcp6");
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 6);
+  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 11);
+  assert.equal(sql("select to_regclass('automation_jobs')"), "automation_jobs");
   // Package definitions in memory are not global installations in the database.
   const coreCount = health.nodes.core_count ?? health.nodes.registered_count;
   assert.ok(coreCount > 0 && coreCount <= health.nodes.registered_count);
   assert.equal(Number(sql("select count(*) from nodes where workspace_id is null")), coreCount);
   if (process.argv.includes("--schema")) {
+    const history = readFileSync(new URL("./branch-upgrade.mjs", import.meta.url), "utf8");
+    for (const [variant, database] of [["billing", "nd_cloud_history"], ["retry", "nd_retry_history"], ["automation", "nd_automation_history"]]) {
+      exec("postgres", "createdb", "-U", "postgres", database);
+      const output = compose(["exec", "-T", "nodedrop", "bun", "-", variant], history);
+      assert.ok(output.includes("PASS migration and replay from " + ({billing: "0005_workspace_billing", retry: "0005_execution_retry", automation: "0006_automation"})[variant]));
+      console.log(output);
+    }
     exec("postgres", "createdb", "-U", "postgres", "nd_schema_drill");
     const script = readFileSync(new URL("./schema-drill.mjs", import.meta.url), "utf8");
     console.log(compose(["exec", "-T", "nodedrop", "bun", "-"], script));
@@ -617,10 +647,18 @@ async function run() {
     sync("syncWorkflowJobs", flow.id);
     assert.deepEqual(schedules(), [key(second.id)]);
     cli(8, "set", "bull:schedule-jobs:sentinel", "preserved");
+    compose(["stop","nodedrop-worker"]);
+    const pending = await a.call("executions",{workflowId: flow.id,triggerNodeId:"start"});
+    assert.equal(pending.status,"queued");
+    cli(8, "save");
+    compose(["restart", "redis"]);
     compose(["restart", "nodedrop"]);
     compose(["up", "--wait", "--wait-timeout", "110", "--no-build", "-d"]);
     assert.equal(cli(8, "get", "bull:schedule-jobs:sentinel"), "preserved");
     assert.deepEqual(schedules(), [key(second.id)]);
+    for (let i=0;i<60 && sql("select status from executions where id="+literal(pending.executionId))!=="SUCCESS";i++) await delay(250);
+    assert.equal(sql("select count(*) from node_executions where execution_id="+literal(pending.executionId)+" AND status='SUCCESS'"),"1");
+    console.log("PASS queued job survived Redis and API restart exactly once");
     console.log("PASS independent schedule updates, deactivation and API restart");
     console.log("PASS authenticated Redis, DB 8 queues, execution, event and socket channels, empty DB 0");
     return;
@@ -634,13 +672,15 @@ async function run() {
       if (existsSync(stateFile)) unlinkSync(stateFile);
     }
   }
-  if (process.argv.includes("--capacity")) {
+  if (process.argv.includes("--capacity") || process.argv.includes("--mixed")) {
     const { capacity } = await import("./capacity.mjs");
-    return capacity({ account: a, sql, compose, providerKey, startHybrid });
+    sql("UPDATE users SET role='admin' WHERE id="+literal(a.user));
+    await a.call("auth/sign-in/email",{email:a.email,password:a.password});
+    return capacity({ account: a, sql, compose, providerKey, startHybrid, base, literal });
   }
   if (process.argv.includes("--pilot")) {
     const { pilot } = await import("./pilot.mjs");
-    return pilot({ account: a, sql, compose, restore: restorePilot, startHybrid });
+    return pilot({ account: a, sql, compose, restore: restorePilot, startHybrid, providerKey });
   }
   if (process.argv.includes("--parity")) return verifyParity(a);
   if (browserCheck) {
@@ -677,7 +717,15 @@ async function run() {
     console.log("Browser recovery worker", exec("nodedrop-worker", "hostname"));
     return;
   }
+  if (process.argv.includes("--retention")) {
+    const { retention } = await import("./retention.mjs");
+    return retention({ a, sql, exec });
+  }
   const b = await account();
+  if (process.argv.includes("--operations")) {
+    const { operations } = await import("./operations-drill.mjs");
+    return operations({ a, b, sql, literal, providerKey, compose });
+  }
   if (process.argv.includes("--backup")) {
     const { verifyBackup } = await import("./backup-drill.mjs");
     return verifyBackup({ a, b, sql, literal, providerKey, compose });
@@ -722,6 +770,8 @@ async function run() {
     return;
   }
   if (process.argv.includes("--isolation")) {
+    console.log(compose(["exec", "-T", "nodedrop", "bun", "-"],
+      readFileSync(new URL("./runner-ipc.mjs", import.meta.url), "utf8")));
     const { verifyIsolation } = await import("./isolation.mjs");
     return verifyIsolation({ a, b, sql, literal, compose });
   }
@@ -786,11 +836,13 @@ async function run() {
   assert.equal((await b.call("execution-history/search/errors?pattern=test")).count, 0);
   for (const kind of ["logs", "debug", "export"]) {
     const target = "execution-history/" + job.executionId + "/" + kind;
-    await a.call(target);
+    await a.call(target, null, kind === "logs" ? [200] : [404]);
     await b.call(target, null, [404]);
     await b.call(target, null, [404], a.ws);
   }
-  console.log("History, analytics and debug access isolated");
+  await a.call("node-types/DEBUG/registry", null, [404]);
+  await a.call("debug/oauth-sessions", null, [404]);
+  console.log("History and analytics isolated, production diagnostics unavailable");
   // A retry must survive a changed draft and must have at most one child.
   const retryPath = "executions/" + cancelled.executionId + "/retry";
   await b.call(retryPath, {}, [404]);
@@ -938,13 +990,22 @@ async function run() {
 
 const checkRedis = process.argv.includes("--redis");
 const redisPassword = secret() + "%41:@/";
-const redisEnv = checkRedis ? {
+const redisEnv = process.argv.length <= 3 || process.argv.includes("--capacity") ? {
+  // Exercise physical pool saturation separately from the fairness drill.
+  EXECUTION_WORKSPACE_CONCURRENCY: "10", METRICS_INTERVAL_MS: "250",
+} : process.argv.includes("--operations") ? {
+  EXECUTION_WORKSPACE_CONCURRENCY: "2", NODE_TIMEOUT_MS: "3200", WORKFLOW_TIMEOUT_MS: "4500",
+  OPERATIONS_INTERVAL_MS: "2000", CLEANUP_BATCH: "2", EXECUTION_RETENTION_DAYS: "30",
+} : process.argv.includes("--retention") ? {
+  OPERATIONS_INTERVAL_MS: "600", CLEANUP_BATCH: "4", EXECUTION_RETENTION_DAYS: "30",
+  EXECUTION_COMPLETION_TTL: "2", QUEUE_KEEP_COMPLETED: "12", LOG_FILE_BYTES: "131072", LOG_FILE_COUNT: "2",
+} : checkRedis ? {
   REDIS_URL: "redis://default:" + encodeURIComponent(redisPassword) + "@redis:6382/8",
   ENABLE_SOCKET_REDIS_ADAPTER: "true",
 } : {};
 writeFileSync(override + ".env", "");
 writeFileSync(override, JSON.stringify({ services: {
-  ...(["--backup", "--interrupt", "--provider-cancel", "--parity", "--triggers", "--capacity"].some(flag => process.argv.includes(flag)) ? {
+  ...(["--backup", "--interrupt", "--provider-cancel", "--parity", "--triggers", "--operations", "--capacity", "--mixed", "--pilot"].some(flag => process.argv.includes(flag)) ? {
     "test-provider": {
       image: "oven/bun:1.3.14-slim",
       environment: { FIXTURE_KEY: providerKey },
@@ -953,7 +1014,7 @@ writeFileSync(override, JSON.stringify({ services: {
         'const seen = new Set(); Bun.serve({ port: 8080, async fetch(request) {',
         'if (request.headers.get("authorization") !== expected) return new Response(null, {status:401});',
         'const path = new URL(request.url).pathname;',
-        'if (path.startsWith("/latency/")) { await Bun.sleep(100); return Response.json({step:path.split("/").pop()}); }',
+        'if(path === "/slow") await Bun.sleep(1800); if (path.startsWith("/latency/")) { await Bun.sleep(100); return Response.json({step:path.split("/").pop()}); }',
         'if (path.startsWith("/once-") && !seen.has(path)) { seen.add(path); return new Response(null, {status:400}); }',
         'if (path === "/effect" && request.method === "POST") { console.log("effect-accepted"); return Response.json({ok:true}); }',
         'if (request.method === "POST") { console.log("write-accepted"); await Bun.sleep(6000); }',
@@ -971,7 +1032,7 @@ writeFileSync(override, JSON.stringify({ services: {
       healthcheck: { interval: "3s", test: ["CMD", "redis-cli", "-p", "6382", "ping"] },
     } : {}),
   },
-  nodedrop: { image, environment: { ...redisEnv, SMTP_REQUIRE_TLS: "false", GENERATE_NODE_EMBEDDINGS: "false" }, container_name: project + "-api", ports: ["127.0.0.1:" + localPort + ":5678"], healthcheck: { interval: "5s" } },
+  nodedrop: { image, environment: { ...redisEnv, ...(process.argv.includes("--isolation") ? { ENABLE_SOCKET_REDIS_ADAPTER: "true" } : {}), SMTP_REQUIRE_TLS: "false", GENERATE_NODE_EMBEDDINGS: "false" }, container_name: project + "-api", ports: ["127.0.0.1:" + localPort + ":5678"], healthcheck: { interval: "5s" } },
   "nodedrop-worker": { image, environment: redisEnv, healthcheck: { interval: "5s" } },
 } }, null, 2).replaceAll('"ports": [', '"ports": !override ['));
 try {

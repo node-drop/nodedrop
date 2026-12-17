@@ -1,3 +1,5 @@
+import { measure } from "../../utils/timings";
+import { DeadlineError, workflowTimeout, positiveSetting } from "./Limits";
 import { durableNode } from "./DurableNodes";
 import { drainWorker } from "../../utils/drainWorker";
 import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
@@ -24,7 +26,7 @@ import { EXECUTION_QUEUE_NAME, redisConnection, workerConcurrency } from "../../
  * @module services/ExecutionWorker
  */
 
-import { Worker, Job, Queue, ConnectionOptions } from "bullmq";
+import { DelayedError, Worker, Job, Queue, ConnectionOptions } from "bullmq";
 import { db } from "../../db/client";
 import { executions, nodeExecutions } from "../../db/schema/executions";
 import { eq, and } from "drizzle-orm";
@@ -171,12 +173,12 @@ export class ExecutionWorker {
       // Create BullMQ Worker instance
       this.worker = new Worker<ExecutionJobData>(
         EXECUTION_QUEUE_NAME,
-        async (job: Job<ExecutionJobData>) => {
+        async (job: Job<ExecutionJobData>, token) => {
           return trace.run({
             requestId: job.data.requestId,
             executionId: job.data.executionId,
             workerId: process.env.HOSTNAME || String(process.pid),
-          }, () => this.processJob(job));
+          }, () => this.admit(job, token));
         },
         {
           connection, drainDelay: 1,
@@ -260,13 +262,53 @@ export class ExecutionWorker {
   }
 
 
-  /**
-   * Process a job from the queue
-   *
-   * @private
-   * @param {Job<ExecutionJobData>} job - The job to process
-   * @returns {Promise<any>} The execution result
-   */
+  private leaseClient?: object;
+  private readonly workspaceLimit = positiveSetting("EXECUTION_WORKSPACE_CONCURRENCY", 4, 100);
+
+  // Count live BullMQ locks across all replicas. A stalled worker loses its
+  // slot with its job lock, even if it dies before the finally block.
+  private async admit(job: Job<ExecutionJobData>, token?: string) {
+    const workspace = job.data.options?.workspaceId;
+    if (!workspace || !job.id || !token) throw new Error("Missing execution lease");
+    const queue = this.queue!;
+    const redis = await queue.client;
+    const slots = queue.toKey("slots:" + workspace);
+    const lock = queue.toKey(job.id + ":lock");
+    if (this.leaseClient !== redis) {
+      redis.defineCommand("claimWorkspace", { numberOfKeys: 2, lua: `
+      local leases = redis.call('HGETALL', KEYS[1])
+      for i=1,#leases,2 do
+        if redis.call('GET', leases[i]) ~= leases[i+1] then
+          redis.call('HDEL', KEYS[1], leases[i])
+        end
+      end
+      if redis.call('GET', KEYS[2]) ~= ARGV[1] then return -1 end
+      if redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
+      redis.call('HSET', KEYS[1], KEYS[2], ARGV[1])
+      redis.call('EXPIRE', KEYS[1], 172800)
+      return 1` });
+      redis.defineCommand("releaseWorkspace", { numberOfKeys: 1, lua: `
+        if redis.call('HGET',KEYS[1],ARGV[1]) == ARGV[2] then
+          redis.call('HDEL',KEYS[1],ARGV[1])
+        end` });
+      this.leaseClient = redis;
+    }
+    const granted = await redis.runCommand("claimWorkspace", [slots, lock, token, this.workspaceLimit]);
+    if (granted === -1) throw new Error("Lost execution lease");
+    if (!granted) {
+      const data = job.data as ExecutionJobData & { deferrals?: number };
+      await job.updateData(Object.assign({}, data, { deferrals: (data.deferrals ?? 0) + 1 }));
+      await job.moveToDelayed(Date.now() + 200 + Math.floor(Math.random() * 100), token);
+      throw new DelayedError();
+    }
+    try {
+      measure("queueWait", Date.now() - job.timestamp);
+      return await this.processJob(job);
+    } finally {
+      await redis.runCommand("releaseWorkspace", [slots, lock, token]).catch(() => logger.warn("Execution lease cleanup deferred"));
+    }
+  }
+
   private async processJob(job: Job<ExecutionJobData>): Promise<any> {
     const { executionId, workflowId, singleNodeMode } = {
       ...job.data,
@@ -286,7 +328,7 @@ export class ExecutionWorker {
 
     // After losing a lock the first worker may have committed an external
     // effect. Only an unclaimed QUEUED row is safe to start automatically.
-    const redelivery = job.id === executionId && job.attemptsStarted > 1;
+    const redelivery = job.id === executionId && job.attemptsStarted > 1 + ((job.data as ExecutionJobData & { deferrals?: number }).deferrals ?? 0);
     let interrupted = false;
     try {
       if (job.name === "preview-node" || job.name === "poll-node") {
@@ -321,7 +363,7 @@ export class ExecutionWorker {
         } catch {
           logger.warn("Node preview failed", { executionId });
         }
-        await redis.set(key, JSON.stringify(response), "EX", 45);
+        await redis.set(key, JSON.stringify(response), { EX: 45 });
         return { success: response.success };
       }
       if (job.data.resumeWaitId) {
@@ -349,7 +391,7 @@ export class ExecutionWorker {
         const context: QueueExecutionContext = {
           executionId, workflowId, userId: pause.userId, workspaceId: pause.workspaceId,
           nodes: pause.snapshot.nodes, connections: pause.snapshot.connections, triggerNodeId: pause.snapshot.triggerNodeId,
-          triggerData: pause.run.triggerData, status: "running", startTime: restored.startTime,
+          triggerData: pause.run.triggerData, status: "running", startTime: Date.now(),
           singleNodeMode: false, saveToDatabase: true, nodeIdToName: Object.fromEntries(restored.nodeIdToName),
         };
         await this.stateStore.createState(executionId, context);
@@ -395,7 +437,7 @@ export class ExecutionWorker {
           if (!running) return { skipped: true };
           interrupted = true;
         }
-      } else if (redelivery) {
+      } else if (redelivery && context.status !== "pending") {
         if (context.status === "completed" || context.status === "failed") return { skipped: true };
         interrupted = true;
       }
@@ -405,6 +447,7 @@ export class ExecutionWorker {
       }
       await this.stateStore.updateStatus(executionId, "running");
 
+      context.startTime = Date.now();
       // Handle single node mode
       if (singleNodeMode) {
         return await this.executeSingleNode(job.data, context);
@@ -414,8 +457,11 @@ export class ExecutionWorker {
       return await this.executeWorkflow(job.data, context);
     } catch (error: any) {
       if (ExecutionPauseError.isExecutionPauseError(error)) return { paused: true };
+      if (error instanceof DeadlineError) interrupted = true;
       this.failedJobs++;
-      const failure = new Error(interrupted
+      const failure = new Error(error instanceof DeadlineError
+        ? "Execution deadline exceeded. Verify external changes before starting a new run."
+        : interrupted
         ? "Worker interrupted. Provider outcome unknown. Verify external changes before starting a new run."
         : error?.message === "Workflow execution access revoked"
         ? "Workflow execution access revoked" : "Workflow execution failed");
@@ -513,7 +559,7 @@ export class ExecutionWorker {
         }
 
         // Check if node is a service node (no inputs)
-        const isServiceNode = await this.isServiceNode(node.type);
+        const isServiceNode = await this.isServiceNode(node.type, context.workspaceId ?? undefined);
         if (isServiceNode) {
           logger.info("[ExecutionWorker] Skipping service node", {
             executionId,
@@ -549,14 +595,13 @@ export class ExecutionWorker {
    * @param {string} nodeType - The node type identifier
    * @returns {Promise<boolean>} True if service node
    */
-  private async isServiceNode(nodeType: string): Promise<boolean> {
+  private async isServiceNode(nodeType: string, workspaceId?: string): Promise<boolean> {
     if (!this.nodeService) {
       return false;
     }
 
     try {
-      const allNodeTypes = await this.nodeService.getNodeTypes();
-      const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === nodeType);
+      const nodeTypeInfo = await this.nodeService.executionDefinition(nodeType, workspaceId);
 
       if (!nodeTypeInfo) {
         return false;
@@ -661,7 +706,7 @@ export class ExecutionWorker {
       // Build credentials mapping
       const credentialsMapping = await this.buildNodeCredentialsMapping(
         node,
-        context.userId
+        context.userId, context.workspaceId ?? undefined
       );
 
       // Convert nodeIdToName to Map for NodeService
@@ -676,7 +721,7 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { workspaceId: context.workspaceId ?? undefined, timeout: 30000, nodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
+        { workspaceId: context.workspaceId ?? undefined, timeout: workflowTimeout - (Date.now() - context.startTime), nodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         node.settings,
         nodeOutputs,
@@ -690,6 +735,7 @@ export class ExecutionWorker {
         throw new Error(result.error?.message || "Node execution failed");
       }
 
+      const stateStarted = performance.now();
       // Store output in Redis
       await this.stateStore.setNodeOutput(executionId, nodeId, result.data);
       nodeOutputs.set(nodeId, result.data);
@@ -697,7 +743,8 @@ export class ExecutionWorker {
       // Update last completed node for retry support
       await this.stateStore.updateLastCompletedNode(executionId, nodeId);
 
-      // Update node execution record
+      measure("redisState", performance.now() - stateStarted);
+      const saveStarted = performance.now();
       if (context.saveToDatabase && nodeExecution) {
         await db
           .update(nodeExecutions)
@@ -709,6 +756,7 @@ export class ExecutionWorker {
           .where(and(eq(nodeExecutions.id, nodeExecution.id), eq(nodeExecutions.status, NodeExecutionStatus.RUNNING)));
       }
 
+      measure("persistence", performance.now() - saveStarted);
       // Find active connections for this node
       const activeConnections = this.getActiveConnections(
         nodeId,
@@ -716,7 +764,7 @@ export class ExecutionWorker {
         result.data
       );
 
-      // Publish node completed event
+      const publishStarted = performance.now();
       await this.eventPublisher.publishNodeCompleted(
         executionId,
         nodeId,
@@ -725,6 +773,7 @@ export class ExecutionWorker {
         activeConnections
       );
 
+      measure("publish", performance.now() - publishStarted);
       logger.info("[ExecutionWorker] Node completed", {
         executionId,
         nodeId,
@@ -897,7 +946,7 @@ export class ExecutionWorker {
    */
   private async buildNodeCredentialsMapping(
     node: WorkflowNode,
-    userId: string
+    userId: string, workspaceId?: string
   ): Promise<Record<string, string>> {
     if (!this.nodeService) {
       return {};
@@ -905,8 +954,7 @@ export class ExecutionWorker {
 
     let nodeTypeProperties: any[] = [];
     try {
-      const allNodeTypes = await this.nodeService.getNodeTypes();
-      const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === node.type);
+      const nodeTypeInfo = await this.nodeService.executionDefinition(node.type, workspaceId);
       nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
     } catch (error) {
       logger.error("[ExecutionWorker] Failed to get node type definition", {
@@ -1098,13 +1146,13 @@ export class ExecutionWorker {
       // Build credentials mapping
       const credentialsMapping = await this.buildNodeCredentialsMapping(
         targetNode,
-        context.userId
+        context.userId, context.workspaceId ?? undefined
       );
 
       // Prepare input data from trigger data
-      const inputData = context.triggerData
-        ? { main: [[{ json: context.triggerData }]] }
-        : { main: [[]] };
+      const inputData = Array.isArray(context.triggerData?.main)
+        ? context.triggerData
+        : { main: [[{ json: context.triggerData ?? {} }]] };
 
       // Convert nodeIdToName to Map
       const nodeIdToNameMap = new Map(Object.entries(context.nodeIdToName));
@@ -1117,7 +1165,7 @@ export class ExecutionWorker {
         credentialsMapping,
         executionId,
         context.userId,
-        { workspaceId: context.workspaceId ?? undefined, timeout: 30000, nodeId: triggerNodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
+        { workspaceId: context.workspaceId ?? undefined, timeout: workflowTimeout - (Date.now() - context.startTime), nodeId: triggerNodeId, isCancelled: async () => await this.stateStore.getStatus(executionId) === "cancelled" },
         context.workflowId,
         targetNode.settings,
         new Map(),

@@ -329,7 +329,7 @@ export function TimelineTabContent({
                 })}
 
                 {/* Timeline Bars */}
-                <TooltipProvider delayDuration={200}>
+                <TooltipProvider delay={200}>
                   {events.map((event) => {
                     const y = events.indexOf(event) * rowHeight
                     const x =
@@ -354,8 +354,7 @@ export function TimelineTabContent({
                         <div className="relative h-full flex items-center">
                           {/* Timeline Bar with Tooltip */}
                           <Tooltip>
-                            <TooltipTrigger asChild>
-                              <div
+                            <TooltipTrigger render={<div
                                 className={cn(
                                   'absolute rounded border-2 transition-all cursor-pointer',
                                   getStatusColor(event.status),
@@ -377,8 +376,7 @@ export function TimelineTabContent({
                                     </span>
                                   </div>
                                 )}
-                              </div>
-                            </TooltipTrigger>
+                              </div>} />
                             <TooltipContent side="top" className="max-w-[300px] bg-white dark:bg-white text-gray-900 dark:text-gray-900 border-gray-200">
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2">

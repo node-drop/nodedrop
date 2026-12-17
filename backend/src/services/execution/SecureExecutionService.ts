@@ -654,11 +654,12 @@ export class SecureExecutionService {
     workspaceId?: string
   ): Promise<any> {
     try {
+      if (!workspaceId) throw new Error("Missing execution workspace");
       // Get the full credential from database to access the type
       const credential = await this.credentialService.getCredential(
         credentialId,
         userId,
-        workspaceId ? { workspaceId } : undefined
+        { workspaceId }
       );
       
       if (!credential) {
@@ -699,7 +700,7 @@ export class SecureExecutionService {
           expiresIn: tokens.expiresIn,
           tokenObtainedAt: new Date().toISOString(),
         },
-      });
+      }, workspaceId);
 
       // Return updated credential data
       return {

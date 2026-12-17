@@ -101,42 +101,39 @@ function WorkflowPreviewInner({ template, height = 180, showZoomControls = false
       {showZoomControls && (
         <div className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-md border bg-card px-1 py-1 shadow-md">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={() => zoomOut()}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-label="Zoom Out"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
+            <TooltipTrigger
+              render={<button type="button" />}
+              onClick={() => zoomOut()}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top">
               <p>Zoom Out</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={() => zoomIn()}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-label="Zoom In"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
+            <TooltipTrigger
+              render={<button type="button" />}
+              onClick={() => zoomIn()}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top">
               <p>Zoom In</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={() => fitView({ padding: 0.1 })}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-label="Fit View"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
+            <TooltipTrigger
+              render={<button type="button" />}
+              onClick={() => fitView({ padding: 0.1 })}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              aria-label="Fit View"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top">
               <p>Fit View</p>

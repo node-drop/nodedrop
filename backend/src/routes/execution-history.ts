@@ -9,6 +9,10 @@ import { requireWorkspace, requireWorkspaceRole, WorkspaceRequest } from "../mid
 const router = express.Router();
 const historyService = new ExecutionHistoryService();
 router.use(requireAuth, requireWorkspace);
+if (process.env.NODE_ENV === "production") {
+  router.get(["/:executionId/debug", "/:executionId/export"], (_req, res) => res.sendStatus(404));
+  router.post("/:executionId/logs", (_req, res) => res.sendStatus(404));
+}
 
 /**
  * Query execution history with filtering

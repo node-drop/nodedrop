@@ -1,6 +1,8 @@
 name: Release checks
 
 on:
+  push:
+    branches: [codex/readiness-staging, codex/cloud-readiness]
   pull_request:
   workflow_call:
 
@@ -9,7 +11,7 @@ permissions:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +29,8 @@ jobs:
       - run: bun run ${{ matrix.script }}
 
   integration:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/codex/readiness-staging' || github.ref == 'refs/heads/codex/cloud-readiness'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

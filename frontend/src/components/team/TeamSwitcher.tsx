@@ -49,8 +49,7 @@ export function TeamSwitcher({ className, onTeamChange, onCreateTeam }: TeamSwit
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
+      <PopoverTrigger render={<Button
           variant="outline"
           role="combobox"
           aria-expanded={open}
@@ -71,8 +70,7 @@ export function TeamSwitcher({ className, onTeamChange, onCreateTeam }: TeamSwit
             </span>
           </div>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
+        </Button>} />
       <PopoverContent className="w-[320px] p-0" align="start">
         <Command>
           <CommandInput placeholder="Search teams..." />

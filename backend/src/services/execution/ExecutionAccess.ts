@@ -7,13 +7,16 @@ import { users } from '../../db/schema/auth';
 
 // Shared by HTTP, sockets and headless workers. Always resolve roles from the DB.
 // A workflow belongs to its creator even when several users share the workspace.
-export function workflowScope(userId: string, workspaceId?: string, write = false) {
-  const memberships = db.select({ id: workspaceMembers.workspaceId })
+export function membershipsFor(userId: string, write = false) {
+  return db.select({ id: workspaceMembers.workspaceId })
     .from(workspaceMembers).innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(and(eq(workspaceMembers.userId, userId), eq(users.active, true),
       write ? sql`upper(${workspaceMembers.role}) in ('OWNER','ADMIN','MEMBER')`
             : sql`upper(${workspaceMembers.role}) in ('OWNER','ADMIN','MEMBER','VIEWER')`));
-  return and(eq(workflows.userId, userId), inArray(workflows.workspaceId, memberships),
+}
+
+export function workflowScope(userId: string, workspaceId?: string, write = false) {
+  return and(eq(workflows.userId, userId), inArray(workflows.workspaceId, membershipsFor(userId, write)),
     workspaceId ? eq(workflows.workspaceId, workspaceId) : undefined);
 }
 

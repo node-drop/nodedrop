@@ -3,7 +3,7 @@ import path from "path";
 import { defineConfig } from "vite";
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     react({
       babel: {
@@ -21,13 +21,14 @@ export default defineConfig({
     port: 3000,
     host: true,
   },
+  esbuild: command === "build" ? { drop: ["console", "debugger"] } : undefined,
   build: {
     outDir: "dist",
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: undefined,
       },
     },
   },
-});
+}));

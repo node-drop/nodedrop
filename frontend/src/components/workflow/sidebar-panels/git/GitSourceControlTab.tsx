@@ -283,8 +283,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
           </Button>
           {!readOnly && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="ghost"
                   size="sm"
                   className="h-7 px-2"
@@ -293,11 +292,10 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
                   title="More actions"
                 >
                   <MoreHorizontal className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem
-                  onSelect={handlePush}
+                  onClick={handlePush}
                   disabled={!canPush}
                   className="text-xs"
                 >
@@ -314,7 +312,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onSelect={handlePull}
+                  onClick={handlePull}
                   disabled={!canPull}
                   className="text-xs"
                 >
@@ -331,7 +329,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onSelect={handleSync}
+                  onClick={handleSync}
                   disabled={!canSync}
                   className="text-xs"
                 >

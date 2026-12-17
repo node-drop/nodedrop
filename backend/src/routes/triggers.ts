@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import { body, param, validationResult } from "express-validator";
 import { asyncHandler } from "../middleware/asyncHandler";

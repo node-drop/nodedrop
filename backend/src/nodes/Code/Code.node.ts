@@ -1,16 +1,9 @@
-import { exec } from "child_process";
-import { promises as fsPromises } from "fs";
-import * as os from "os";
-import * as path from "path";
-import { promisify } from "util";
-// Using BunVMService for secure JavaScript execution (Bun-compatible)
+import { runIsolated } from "../../services/execution/CodeRunner";
 import {
     NodeDefinition,
     NodeInputData,
     NodeOutputData,
 } from "../../types/node.types";
-
-const execAsync = promisify(exec);
 
 export const CodeNode: NodeDefinition = {
   displayName: "Code",
@@ -73,7 +66,7 @@ export const CodeNode: NodeDefinition = {
 
 // Example: Add a new field to each item
 const results = items.map(item => ({
-  ...item.json,
+  ...item,
   processedAt: new Date().toISOString(),
   customField: 'Hello from Code node!'
 }));
@@ -142,9 +135,6 @@ print(json.dumps(results))`,
   execute: async function (
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("Code execution is disabled until an isolated runner is configured");
-    }
     const language = (await this.getNodeParameter("language")) as string;
     const code = (await this.getNodeParameter("code")) as string;
     const timeout = (await this.getNodeParameter("timeout")) as number;
@@ -167,20 +157,8 @@ print(json.dumps(results))`,
     });
 
     try {
-      let results: any[];
-
-      if (language === "javascript") {
-        results = await executeJavaScript(code, processedItems, timeout);
-      } else if (language === "python") {
-        results = await executePython(code, processedItems, timeout);
-      } else {
-        throw new Error(`Unsupported language: ${language}`);
-      }
-
-      // Ensure results is an array
-      if (!Array.isArray(results)) {
-        results = [results];
-      }
+      const output = await runIsolated({ language, code, items: processedItems, timeout }, this);
+      const results = Array.isArray(output) ? output : [output];
 
       // Wrap results in the expected format
       const outputItems = results.map((item) => ({ json: item }));
@@ -207,131 +185,3 @@ print(json.dumps(results))`,
     }
   },
 };
-
-/**
- * Execute JavaScript code using Bun VM
- */
-async function executeJavaScript(
-  code: string,
-  items: any[],
-  timeout: number
-): Promise<any[]> {
-  try {
-    // Import BunVMService
-    const { getBunVMService } = await import("../../services/execution/BunVMService");
-    const vmService = getBunVMService();
-
-    // Validate user code first (before wrapping)
-    vmService.validateCode(code);
-
-    // Create safe context
-    const context = vmService.createSafeContext({
-      items: items,
-    });
-
-    // User code will be wrapped by BunVMService in an async function
-    // Just pass it through directly
-    const wrappedCode = code;
-
-    // Execute the code (skip validation since we already validated)
-    const result = await vmService.execute(wrappedCode, {
-      timeout,
-      context,
-      skipValidation: true, // Already validated the user code
-    });
-
-    if (!result.success) {
-      throw new Error(result.error || 'Execution failed');
-    }
-
-    return result.result;
-  } catch (error) {
-    throw new Error(
-      `JavaScript execution failed: ${
-        error instanceof Error ? error.message : "Unknown error"
-      }`
-    );
-  }
-}
-
-/**
- * Execute Python code using child process
- */
-async function executePython(
-  code: string,
-  items: any[],
-  timeout: number
-): Promise<any[]> {
-  let tempFile: string | null = null;
-
-  try {
-    // Create a temporary file for the Python script
-    const tempDir = os.tmpdir();
-    tempFile = path.join(
-      tempDir,
-      `code_node_${Date.now()}_${Math.random().toString(36).slice(2)}.py`
-    );
-
-    // Prepare the items as JSON string
-    const itemsJson = JSON.stringify(items);
-
-    // Wrap the user code with items input
-    const wrappedCode = `
-import json
-import sys
-
-# Parse input items
-items_json = '''${itemsJson.replace(/'/g, "\\'")}'''
-items = json.loads(items_json)
-
-# User code
-${code}
-`;
-
-    // Write the code to the temporary file
-    await fsPromises.writeFile(tempFile, wrappedCode, "utf8");
-
-    // Execute the Python script
-    const { stdout, stderr: _stderr } = await execAsync(`python3 "${tempFile}"`, {
-      timeout: timeout,
-      maxBuffer: 10 * 1024 * 1024, // 10MB max buffer
-    });
-
-    // Parse the output as JSON
-    let results: any[];
-    try {
-      // Try to parse the entire output as JSON
-      results = JSON.parse(stdout.trim());
-    } catch {
-      // If parsing fails, try to find JSON in the output
-      const jsonMatch = stdout.match(/\[[\s\S]*\]|\{[\s\S]*\}/);
-      if (jsonMatch) {
-        results = JSON.parse(jsonMatch[0]);
-      } else {
-        throw new Error(
-          `Python code must output valid JSON. Got: ${stdout.substring(0, 200)}`
-        );
-      }
-    }
-
-    return results;
-  } catch (error) {
-    if ((error as any).killed) {
-      throw new Error(`Python execution timed out after ${timeout}ms`);
-    }
-    throw new Error(
-      `Python execution failed: ${
-        error instanceof Error ? error.message : "Unknown error"
-      }`
-    );
-  } finally {
-    // Clean up the temporary file
-    if (tempFile) {
-      try {
-        await fsPromises.unlink(tempFile);
-      } catch (cleanupError) {
-        console.warn("[Code Node] Failed to clean up temp file:", cleanupError);
-      }
-    }
-  }
-}

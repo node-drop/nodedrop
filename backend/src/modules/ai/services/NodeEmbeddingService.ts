@@ -68,14 +68,12 @@ export class NodeEmbeddingService {
       try {
         logger.info('Initializing gte-small embedding model...');
         
-        // Dynamic import of transformers.js
-        // @ts-ignore - transformers.js doesn't have official types
-        const { pipeline } = await import('@xenova/transformers');
+        const { pipeline } = await import('@huggingface/transformers');
         
         // Load the embedding pipeline
         embeddingPipeline = await pipeline('feature-extraction', this.MODEL_NAME, {
           cache_dir: process.env.NODEDROP_MODEL_CACHE || join(homedir(), '.cache', 'nodedrop', 'transformers'),
-          quantized: true, // Use quantized model for faster inference
+          dtype: 'q8',
         });
         
         this.initialized = true;

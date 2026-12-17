@@ -3,7 +3,7 @@ components:
     # ============================================================================
     # Common Response Wrappers
     # ============================================================================
-    
+
     SuccessResponse:
       type: object
       required:
@@ -16,7 +16,7 @@ components:
         data:
           type: object
           description: Response data (varies by endpoint)
-    
+
     ErrorResponse:
       type: object
       required:
@@ -44,11 +44,11 @@ components:
               type: object
               description: Additional error details
               additionalProperties: true
-    
+
     # ============================================================================
     # Pagination
     # ============================================================================
-    
+
     PaginationMeta:
       type: object
       required:
@@ -78,7 +78,7 @@ components:
           description: Total number of pages
           minimum: 0
           example: 3
-    
+
     PaginatedResponse:
       type: object
       required:
@@ -95,11 +95,11 @@ components:
             type: object
         pagination:
           $ref: '#/components/schemas/PaginationMeta'
-    
+
     # ============================================================================
     # Common Fields
     # ============================================================================
-    
+
     Timestamps:
       type: object
       properties:
@@ -113,7 +113,7 @@ components:
           format: date-time
           description: Last update timestamp
           example: "2024-01-20T14:45:00Z"
-    
+
     UserReference:
       type: object
       properties:
@@ -130,7 +130,7 @@ components:
           format: email
           description: User email
           example: john@example.com
-    
+
     WorkspaceReference:
       type: object
       properties:
@@ -144,7 +144,7 @@ components:
           description: Workspace name
           example: My Workspace
           nullable: true
-    
+
     TeamReference:
       type: object
       properties:
@@ -158,32 +158,32 @@ components:
           description: Team name
           example: Engineering Team
           nullable: true
-    
+
     # ============================================================================
     # Common Enums
     # ============================================================================
-    
+
     SortOrder:
       type: string
       enum: [asc, desc]
       default: desc
       description: Sort order
-    
+
     Environment:
       type: string
       enum: [DEVELOPMENT, STAGING, PRODUCTION]
       default: DEVELOPMENT
       description: Environment type
-    
+
     Status:
       type: string
       enum: [active, inactive, archived]
       description: Resource status
-    
+
     # ============================================================================
     # Common Query Parameters
     # ============================================================================
-    
+
     ListQueryParams:
       type: object
       properties:
@@ -206,11 +206,11 @@ components:
         search:
           type: string
           description: Search query
-    
+
     # ============================================================================
     # Common Request/Response Types
     # ============================================================================
-    
+
     IdResponse:
       type: object
       required:
@@ -228,7 +228,7 @@ components:
             id:
               type: string
               example: res_abc123
-    
+
     MessageResponse:
       type: object
       required:
@@ -241,7 +241,7 @@ components:
         message:
           type: string
           example: Operation completed successfully
-    
+
     BulkOperationResponse:
       type: object
       required:
@@ -280,11 +280,11 @@ components:
                     type: string
                   error:
                     type: string
-    
+
     # ============================================================================
     # File Upload
     # ============================================================================
-    
+
     FileUploadResponse:
       type: object
       required:
@@ -318,11 +318,11 @@ components:
               type: string
               format: uri
               example: https://example.com/files/abc123
-    
+
     # ============================================================================
     # Health Check
     # ============================================================================
-    
+
     HealthCheckResponse:
       type: object
       required:

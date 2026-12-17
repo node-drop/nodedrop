@@ -1,5 +1,5 @@
-import { authorizedWorkflow } from './execution/ExecutionAccess';
-import { ne, eq, and, or, ilike, isNull } from 'drizzle-orm';
+import { authorizedWorkflow, membershipsFor, canRunInWorkspace } from './execution/ExecutionAccess';
+import { ne, inArray, eq, and, or, ilike, isNull } from 'drizzle-orm';
 import { db } from '../db/client';
 import { variables } from '../db/schema/variables';
 import { AppError } from '../utils/errors';
@@ -49,6 +49,10 @@ export class VariableServiceDrizzle {
     workflowId?: string,
     options?: WorkspaceQueryOptions
   ): Promise<Variable> {
+    if (!options?.workspaceId || !await canRunInWorkspace(userId, options.workspaceId)) {
+      throw new AppError("Workspace access denied", 403);
+    }
+
     // Validate variable key format (alphanumeric, underscore, dot allowed)
     if (!this.isValidVariableKey(key)) {
       throw new AppError(
@@ -133,7 +137,8 @@ export class VariableServiceDrizzle {
     userId: string,
     options?: WorkspaceQueryOptions
   ): Promise<Variable | null> {
-    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId)];
+    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId),
+      inArray(variables.workspaceId, membershipsFor(userId))];
 
     if (options?.workspaceId) {
       whereConditions.push(eq(variables.workspaceId, options.workspaceId));
@@ -154,6 +159,7 @@ export class VariableServiceDrizzle {
   ): Promise<Variable | null> {
     const variable = await db.query.variables.findFirst({
       where: and(eq(variables.key, key), eq(variables.userId, userId),
+        inArray(variables.workspaceId, membershipsFor(userId)),
         eq(variables.scope, "GLOBAL"), isNull(variables.workflowId),
         options?.workspaceId ? eq(variables.workspaceId, options.workspaceId) : isNull(variables.workspaceId)),
     });
@@ -171,7 +177,8 @@ export class VariableServiceDrizzle {
     workflowId?: string,
     options?: WorkspaceQueryOptions
   ): Promise<Variable[]> {
-    const whereConditions = [eq(variables.userId, userId)];
+    const whereConditions = [eq(variables.userId, userId),
+      inArray(variables.workspaceId, membershipsFor(userId))];
 
     // Filter by workspace if provided
     if (options?.workspaceId) {
@@ -219,7 +226,8 @@ export class VariableServiceDrizzle {
     },
     options?: WorkspaceQueryOptions
   ): Promise<Variable> {
-    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId)];
+    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId),
+      inArray(variables.workspaceId, membershipsFor(userId, true))];
     if (options?.workspaceId) {
       whereConditions.push(eq(variables.workspaceId, options.workspaceId));
     }
@@ -277,6 +285,7 @@ export class VariableServiceDrizzle {
       .where(and(...whereConditions))
       .returning();
 
+    if (!variable) throw new AppError("Variable not found", 404);
     logger.info(`Variable updated: ${variable.key} for user ${userId}`);
 
     return variable;
@@ -290,7 +299,8 @@ export class VariableServiceDrizzle {
     userId: string,
     options?: WorkspaceQueryOptions
   ): Promise<void> {
-    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId)];
+    const whereConditions = [eq(variables.id, id), eq(variables.userId, userId),
+      inArray(variables.workspaceId, membershipsFor(userId, true))];
     if (options?.workspaceId) {
       whereConditions.push(eq(variables.workspaceId, options.workspaceId));
     }
@@ -303,7 +313,8 @@ export class VariableServiceDrizzle {
       throw new AppError("Variable not found", 404);
     }
 
-    await db.delete(variables).where(and(...whereConditions));
+    const [deleted] = await db.delete(variables).where(and(...whereConditions)).returning({ id: variables.id });
+    if (!deleted) throw new AppError("Variable not found", 404);
 
     logger.info(`Variable deleted: ${variable.key} for user ${userId}`);
   }

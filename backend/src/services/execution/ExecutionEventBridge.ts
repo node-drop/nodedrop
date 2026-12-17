@@ -117,7 +117,7 @@ export class ExecutionEventBridge {
       // Broadcast via SocketService
       this.socketService.broadcastExecutionEvent(
         event.executionId,
-        socketEvent
+        socketEvent, undefined, true
       );
 
       logger.debug("[ExecutionEventBridge] Forwarded event to WebSocket", {

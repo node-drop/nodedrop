@@ -166,10 +166,9 @@ export const NodeHandles = memo(function NodeHandles({
                 )}
 
                 {/* Handle at bottom edge with interactive behavior */}
-                <TooltipProvider key={`input-bottom-${input}-${index}`} delayDuration={200}>
+                <TooltipProvider key={`input-bottom-${input}-${index}`} delay={200}>
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <div
+                    <TooltipTrigger render={<div
                         className="absolute"
                         style={{
                           bottom: '-6px',
@@ -212,8 +211,7 @@ export const NodeHandles = memo(function NodeHandles({
                             </div>
                           )}
                         </div>
-                      </div>
-                    </TooltipTrigger>
+                      </div>} />
                     {compactMode && (
                       <TooltipContent side="top" className="text-xs">
                         {inputLabel}

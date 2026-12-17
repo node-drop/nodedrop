@@ -1,6 +1,6 @@
 /**
  * Swagger/OpenAPI Configuration
- * 
+ *
  * Generates interactive API documentation using swagger-jsdoc
  */
 

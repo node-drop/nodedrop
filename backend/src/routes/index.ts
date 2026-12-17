@@ -82,7 +82,7 @@ export function setupRoutes(app: Express): void {
   app.use("/api/ai", aiRoutes);
 
   // Backup & Git
-  app.use("/api/backup", backupRoutes);
+  if (!process.env.CLOUD_BASE_DOMAIN) app.use("/api/backup", backupRoutes);
   app.use("/api", webhookLogsRoutes);
   app.use("/api/git", gitRouter);
 

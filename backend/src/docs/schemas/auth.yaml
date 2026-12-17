@@ -3,7 +3,7 @@ components:
     # ============================================================================
     # Authentication Schemas
     # ============================================================================
-    
+
     User:
       type: object
       required:
@@ -47,7 +47,7 @@ components:
         updatedAt:
           type: string
           format: date-time
-    
+
     Session:
       type: object
       properties:
@@ -66,7 +66,7 @@ components:
         createdAt:
           type: string
           format: date-time
-    
+
     SetupStatus:
       type: object
       properties:
@@ -82,11 +82,11 @@ components:
           type: string
           description: Status message
           example: System is ready
-    
+
     # ============================================================================
     # Request/Response Schemas
     # ============================================================================
-    
+
     LoginRequest:
       type: object
       required:
@@ -108,7 +108,7 @@ components:
           type: boolean
           description: Keep session active longer
           default: false
-    
+
     RegisterRequest:
       type: object
       required:
@@ -134,7 +134,7 @@ components:
           minLength: 1
           maxLength: 255
           example: John Doe
-    
+
     ForgotPasswordRequest:
       type: object
       required:
@@ -145,7 +145,7 @@ components:
           format: email
           description: User email to send reset link
           example: user@example.com
-    
+
     ResetPasswordRequest:
       type: object
       required:
@@ -169,7 +169,7 @@ components:
           minLength: 8
           maxLength: 128
           example: mynewpassword123
-    
+
     ValidateResetTokenRequest:
       type: object
       required:
@@ -184,7 +184,7 @@ components:
           type: string
           description: Reset token to validate
           example: abc123xyz789
-    
+
     AuthResponse:
       type: object
       properties:
@@ -198,7 +198,7 @@ components:
               $ref: '#/components/schemas/User'
             session:
               $ref: '#/components/schemas/Session'
-    
+
     MessageResponse:
       type: object
       properties:
@@ -211,7 +211,7 @@ components:
             message:
               type: string
               example: Operation completed successfully
-    
+
     RevokeSessionsResponse:
       type: object
       properties:
@@ -233,7 +233,7 @@ components:
             userEmail:
               type: string
               example: user@example.com
-    
+
     DeactivateUserResponse:
       type: object
       properties:

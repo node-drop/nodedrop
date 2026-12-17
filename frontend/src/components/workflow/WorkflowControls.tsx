@@ -445,8 +445,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
         <>
           {pinnedNodeTypes.map((nodeType) => (
             <ContextMenu key={nodeType.name}>
-              <ContextMenuTrigger asChild>
-                <div
+              <ContextMenuTrigger render={<div
                   draggable
                   onDragStart={(e) => handleDragStart(e, nodeType.name)}
                   onDragEnd={handleDragEnd}
@@ -460,8 +459,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
                   )}
                 >
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
+                    <TooltipTrigger render={<button
                         onClick={() => handleAddPinnedNode(nodeType)}
                         className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                         aria-label={`Add ${nodeType.displayName}`}
@@ -477,15 +475,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
                           }}
                           size="sm"
                         />
-                      </button>
-                    </TooltipTrigger>
+                      </button>} />
                     <TooltipContent side="top">
                       <p>Add {nodeType.displayName}</p>
                       <p className="text-xs text-muted-foreground">Drag to reorder</p>
                     </TooltipContent>
                   </Tooltip>
-                </div>
-              </ContextMenuTrigger>
+                </div>} />
               <ContextMenuContent className="w-32">
                 <ContextMenuItem 
                   onClick={() => handleMovePinnedNodeLeft(nodeType.name)}
@@ -535,32 +531,28 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
           {/* Group Selected Nodes / Add Group */}
           {selectedNodeCount >= 2 ? (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <button
+              <TooltipTrigger render={<button
                   onClick={handleGroupSelectedNodes}
                   className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   aria-label={`Group ${selectedNodeCount} selected nodes`}
                 >
                   <Box className="h-4 w-4" />
                   <span className="text-xs font-medium">{selectedNodeCount}</span>
-                </button>
-              </TooltipTrigger>
+                </button>} />
               <TooltipContent side="top">
                 <p>Group {selectedNodeCount} selected nodes</p>
               </TooltipContent>
             </Tooltip>
           ) : (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <button
+              <TooltipTrigger render={<button
                   onClick={handleAddGroup}
                   disabled={true}
                   className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   aria-label="Add Group (Select at least 2 nodes)"
                 >
                   <Box className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
+                </button>} />
               <TooltipContent side="top">
                 <p>Select at least 2 nodes to group</p>
               </TooltipContent>
@@ -569,15 +561,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
           {/* Add Annotation */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={handleAddAnnotation}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Add Annotation"
               >
                 <MessageSquare className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Add Annotation</p>
             </TooltipContent>
@@ -592,15 +582,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Zoom Out */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => zoomOut()}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Zoom Out"
           >
             <ZoomOut className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Zoom Out</p>
         </TooltipContent>
@@ -608,15 +596,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Zoom In */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => zoomIn()}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Zoom In"
           >
             <ZoomIn className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Zoom In</p>
         </TooltipContent>
@@ -624,15 +610,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Fit View */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => fitView({ padding: 0.1 })}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Fit View"
           >
             <Maximize2 className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Fit View</p>
         </TooltipContent>
@@ -645,16 +629,14 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
           
           {/* Undo */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={undo}
                 disabled={!canUndo()}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Undo"
               >
                 <Undo className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Undo (Ctrl+Z)</p>
             </TooltipContent>
@@ -662,16 +644,14 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
           {/* Redo */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={redo}
                 disabled={!canRedo()}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Redo"
               >
                 <Redo className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Redo (Ctrl+Y)</p>
             </TooltipContent>

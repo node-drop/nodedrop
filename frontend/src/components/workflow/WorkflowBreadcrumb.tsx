@@ -194,11 +194,10 @@ export function WorkflowBreadcrumb({
                       <DropdownMenuItem
                         key={cat}
                         className={`group ${category === cat ? 'bg-accent' : ''}`}
-                        onSelect={(e) => e.preventDefault()}
+                        closeOnClick={false} onClick={() => handleCategorySelect(cat)}
                       >
                         <div 
                           className="flex items-center flex-1 cursor-pointer"
-                          onClick={() => handleCategorySelect(cat)}
                         >
                           <FolderOpen className="w-4 h-4 mr-2" />
                           {cat}
@@ -322,11 +321,10 @@ export function WorkflowBreadcrumb({
                             <DropdownMenuItem
                               key={cat}
                               className={`group ${category === cat ? 'bg-accent' : ''}`}
-                              onSelect={(e) => e.preventDefault()}
+                              closeOnClick={false} onClick={() => handleCategorySelect(cat)}
                             >
                               <div 
                                 className="flex items-center flex-1 cursor-pointer"
-                                onClick={() => handleCategorySelect(cat)}
                               >
                                 <FolderOpen className="w-4 h-4 mr-2" />
                                 {cat}

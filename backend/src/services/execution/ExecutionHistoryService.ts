@@ -1,3 +1,4 @@
+import { executionScope } from "./ExecutionAccess";
 import { db } from "../../config/database";
 import { eq, and, gte, lte, inArray, count, desc, asc } from "drizzle-orm";
 import * as schema from "../../db/schema";
@@ -8,14 +9,7 @@ type HistoryScope = { userId: string; workspaceId: string };
 // History and debugging include workflow internals. Keep the owner check
 // as well as the active workspace, including when a user belongs to both.
 function historyFilter(scope: HistoryScope) {
-  return and(
-    eq(schema.executions.workspaceId, scope.workspaceId),
-    inArray(schema.executions.workflowId, db.select({ id: schema.workflows.id })
-      .from(schema.workflows).where(and(
-        eq(schema.workflows.workspaceId, scope.workspaceId),
-        eq(schema.workflows.userId, scope.userId)
-      )))
-  );
+  return executionScope(scope.userId, scope.workspaceId)!;
 }
 
 export interface ExecutionHistoryQuery extends HistoryScope {

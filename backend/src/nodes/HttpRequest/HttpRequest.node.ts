@@ -1,3 +1,4 @@
+import { measure } from "../../utils/timings";
 import {
   NodeDefinition,
   NodeInputData,
@@ -361,11 +362,15 @@ export const HttpRequestNode: NodeDefinition = {
         async () => {
           // Import node-fetch dynamically
           const fetch = (await import("node-fetch")).default;
-          const { AbortController } = await import("abort-controller");
+          const started = performance.now();
+          const parent = this.signal;
 
           // Create abort controller for timeout handling
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), timeout);
+          const cancel = () => controller.abort();
+          if (parent?.aborted) cancel();
+          parent?.addEventListener("abort", cancel, { once: true });
+          const timeoutId = setTimeout(cancel, timeout);
 
           try {
             // Make the actual HTTP request
@@ -379,8 +384,7 @@ export const HttpRequestNode: NodeDefinition = {
               follow: followRedirects ? maxRedirects : 0,
             });
 
-            // Clear timeout
-            clearTimeout(timeoutId);
+
 
             const responseTime = Date.now() - startTime;
 
@@ -453,7 +457,6 @@ export const HttpRequestNode: NodeDefinition = {
             // Return only data if dataOnly format is selected
             return responseFormat === "dataOnly" ? responseData : fullResponse;
           } catch (fetchError) {
-            clearTimeout(timeoutId);
 
             // Create structured error
             const httpError = HttpExecutionErrorFactory.createFromError(
@@ -462,6 +465,10 @@ export const HttpRequestNode: NodeDefinition = {
               method
             );
             throw httpError;
+          } finally {
+            measure("provider", performance.now() - started);
+            clearTimeout(timeoutId);
+            parent?.removeEventListener("abort", cancel);
           }
         },
         {
@@ -470,7 +477,7 @@ export const HttpRequestNode: NodeDefinition = {
           backoffMultiplier: 2,
           maxRetryDelay: 10000,
         },
-        { url: sanitizedUrl, method }
+        { url: sanitizedUrl, method, signal: this.signal }
       );
 
       this.logger.info("HTTP Request completed", {

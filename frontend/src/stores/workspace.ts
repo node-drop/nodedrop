@@ -1,3 +1,4 @@
+import { cloudRouting, openWorkspace } from '@/config/edition'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { workspaceService } from '@/services/workspace'
@@ -61,6 +62,12 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           const workspaces = await workspaceService.getWorkspaces()
           set({ workspaces, isLoading: false })
 
+          const address = cloudRouting()
+          if (address) {
+            const active = workspaces.find(w => w.slug === address.slug)
+            set({ currentWorkspace: active ?? null, currentWorkspaceId: active?.id ?? null })
+            return
+          }
           const { currentWorkspaceId } = get()
           
           // If we have a currentWorkspaceId, verify it's still valid
@@ -126,6 +133,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setCurrentWorkspace: (workspaceId: string | null) => {
         const { workspaces } = get()
         const workspace = workspaceId ? workspaces.find(w => w.id === workspaceId) : null
+        const address = cloudRouting()
+        if (address && workspace && workspace.slug !== address.slug) {
+          openWorkspace(workspace.slug)
+          return
+        }
         set({ currentWorkspaceId: workspaceId, currentWorkspace: workspace })
       },
 

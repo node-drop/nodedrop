@@ -2,7 +2,7 @@
 
 The API serves the Vite frontend and HTTP endpoints on **5678**. Source Compose starts PostgreSQL 15 with pgvector and Redis 7 on the private Compose network. By default the API also runs an embedded execution worker. The optional worker override creates one separate, headless process.
 
-The [verification record](PRODUCTION-VERIFICATION.md) distinguishes this source candidate from the closed Coolify demo. The current build and publish workflow targets Linux amd64. Other architectures and a published upgrade still need verification.
+The current build and publish workflow targets Linux amd64. Other architectures and a published upgrade still need verification.
 
 ## Prepare a fresh installation
 
@@ -20,6 +20,7 @@ Put the following settings in a private, untracked `.env` file or supply them th
 | `DISABLE_REGISTRATION` | Set to `true` for closed access. Provision an owner in a private environment before exposing the service. |
 | `SMTP_HOST`, `SMTP_FROM` | Required for password reset delivery. Configure the mail server and verified sender on the API. Links use `PUBLIC_URL` and expire after 30 minutes. |
 | `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Port 587 uses STARTTLS by default. Port 465 uses implicit TLS. Set both username and password when authentication is required. |
+| `TRUSTED_PROXY_HOST` | Optional private hostname or IP address of the immediate ingress proxy. Leave empty for direct access. Restart the API when the proxy address changes. |
 | `EXECUTION_WORKER_CONCURRENCY` | Optional positive integer per worker, default 5. `auto` uses available CPU parallelism. |
 
 For a fresh deployment generate each secret independently, for example with `openssl rand -hex 32`. Preserve the same secrets across replicas and restarts. The source Compose files derive `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_URL`, `FRONTEND_URL` and `CORS_ORIGIN`. The explicit production commands below keep the database and Redis ports internal. Plain `docker compose up` also reads the development override, which publishes 5432 and 6379 on loopback. The default HTTP mapping publishes port 5678 on all interfaces. Restrict it to a trusted network or use a loopback binding behind a local reverse proxy. Terminate TLS at the proxy and forward WebSocket upgrades.
@@ -46,7 +47,7 @@ docker compose -f docker-compose.yml -f docker-compose.workers.yml ps
 
 The override sets the API to `WORKER_MODE=api-only` and runs `bun src/worker.ts` from `/app/backend` in the worker. Verify the worker independently. A healthy API can accept jobs while all workers are stopped. Dedicated REST and editor requests cannot force direct execution. Standalone previews and polling checks also need an available worker. A preview timeout does not guarantee that an external operation stopped.
 
-Use dedicated mode for testing the [verified graph types](PRODUCTION-VERIFICATION.md#graph-and-wait-verification). A workflow needs one connected start and no cycles. Conditional branches and ordered joins are supported. A loop needs separate linear body and completion paths. Timed waits require a saved linear workflow without a loop. Unsupported graphs fail before dispatch. Keep hybrid mode available for trusted self-hosting and direct development runs until the [release checks](TODO.md) pass.
+Use dedicated mode for testing the [supported graph types](tests/graph-parity.mjs). A workflow needs one connected start and no cycles. Conditional branches and ordered joins are supported. A loop needs separate linear body and completion paths. Timed waits require a saved linear workflow without a loop. Unsupported graphs fail before dispatch. Keep hybrid mode available for trusted self-hosting and direct development runs until the [release checks](.github/workflows/checks.yml) pass.
 
 ## Verify the installation
 
@@ -92,6 +93,30 @@ docker compose -f docker-compose.published.yml config --quiet
 docker compose -f docker-compose.published.yml pull
 docker compose -f docker-compose.published.yml up -d --wait --wait-timeout 180
 ```
+
+### Verify the image and generated installer
+
+Run on a disposable Linux amd64 Docker host with Compose 2.40.3 or compatible, Node 22 and the test dependencies. From the repository root, build once and use that image for each drill. The installer check creates two temporary hybrid stacks, one from published Compose and one from the generated installer. It checks the queue and embedded worker separately from HTTP health. The staging check requires a prebuilt image and an independent worker.
+
+```sh
+docker build -t nodedrop-candidate:local .
+node tests/installer-smoke.mjs nodedrop-candidate:local
+node tests/staging-smoke.mjs nodedrop-candidate:local
+node tests/production-smoke.mjs nodedrop-candidate:local
+node tests/production-smoke.mjs nodedrop-candidate:local --isolation
+```
+
+The published hybrid compatibility check on 17 December 2026 used the following older release. It verifies clean startup only. Use the candidate for the new authorization and migration tests.
+
+```sh
+image=ghcr.io/node-drop/nodedrop@sha256:cec7a2c335c9f884829607409bf9d44ec5b239fad243d5d2abfe06a4329db4cf
+docker pull "$image"
+node tests/installer-smoke.mjs "$image"
+```
+
+Both hybrid configurations supply `WORKER_MODE=hybrid`, `REDIS_URL=redis://redis:6379`, `REDIS_HOST=redis` and `REDIS_PORT=6379` for compatibility. Keep PostgreSQL 5432 and Redis 6379 private. For multiple API replicas set `ENABLE_SOCKET_REDIS_ADAPTER=true` on each API with the same Redis service. Use sticky sessions for polling transports. Verify revocation from another replica before accepting traffic.
+
+For the Code node, see [isolated execution](ops/README.md#isolated-code-execution). It requires a separate runner in every mode. Leave it disabled on public installations. Register the exact HTTPS editor origin plus `/oauth/callback` for each OAuth client. Cloud uses the workspace host. Pending authorizations expire after ten minutes and require the same Redis instance and encryption key on every replica.
 
 ## Storage, upgrade and recovery
 

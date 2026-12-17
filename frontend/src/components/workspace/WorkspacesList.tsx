@@ -124,8 +124,7 @@ export function WorkspacesList({
             {/* Only show create button in cloud edition */}
             {isMultiWorkspaceEnabled && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <span>
+                <TooltipTrigger render={<span>
                     <Button
                       variant="outline"
                       size="sm"
@@ -136,8 +135,7 @@ export function WorkspacesList({
                       <Plus className="h-3.5 w-3.5" />
                       <span className="text-xs">New</span>
                     </Button>
-                  </span>
-                </TooltipTrigger>
+                  </span>} />
                 {limitTooltip && (
                   <TooltipContent>
                     <p>{limitTooltip}</p>
@@ -242,16 +240,14 @@ export function WorkspacesList({
                   </div>
 
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
+                    <DropdownMenuTrigger render={<Button
                         variant="ghost"
                         size="sm"
                         className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <MoreHorizontal className="h-3 w-3" />
-                      </Button>
-                    </DropdownMenuTrigger>
+                      </Button>} />
                     <DropdownMenuContent align="end" className="w-40">
                       <DropdownMenuItem
                         onClick={(e) => {

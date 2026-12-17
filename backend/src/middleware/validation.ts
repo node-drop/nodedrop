@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction, RequestHandler } from 'express';
-import { ZodType, ZodError, ZodTypeDef } from 'zod';
+import { ZodType, ZodError } from 'zod';
 
 /**
  * Validation error structure for API responses
@@ -29,14 +29,14 @@ export class ValidationError extends Error {
  * Format Zod error path to string notation
  * Converts array paths like ['nodes', 0, 'parameters', 'url'] to "nodes[0].parameters.url"
  */
-function formatPath(path: (string | number)[]): string {
+function formatPath(path: PropertyKey[]): string {
   if (path.length === 0) return '';
   
   return path.reduce<string>((acc, segment, index) => {
     if (typeof segment === 'number') {
       return `${acc}[${segment}]`;
     }
-    return index === 0 ? segment : `${acc}.${segment}`;
+    return index === 0 ? String(segment) : `${acc}.${String(segment)}`;
   }, '');
 }
 
@@ -44,7 +44,7 @@ function formatPath(path: (string | number)[]): string {
  * Transform Zod errors to a consistent API error format
  */
 export function formatZodErrors(zodError: ZodError): ValidationErrorDetail[] {
-  return zodError.errors.map(err => ({
+  return zodError.issues.map(err => ({
     path: formatPath(err.path),
     message: err.message,
     code: err.code,
@@ -56,8 +56,8 @@ export function formatZodErrors(zodError: ZodError): ValidationErrorDetail[] {
  * @param schema - Zod schema to validate against
  * @returns Express middleware that validates req.body
  */
-export function validateBody<TOutput, TDef extends ZodTypeDef = ZodTypeDef, TInput = TOutput>(
-  schema: ZodType<TOutput, TDef, TInput>
+export function validateBody<TOutput, TInput = unknown>(
+  schema: ZodType<TOutput, TInput>
 ): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -79,8 +79,8 @@ export function validateBody<TOutput, TDef extends ZodTypeDef = ZodTypeDef, TInp
  * @param schema - Zod schema to validate against
  * @returns Express middleware that validates req.query
  */
-export function validateQuery<TOutput, TDef extends ZodTypeDef = ZodTypeDef, TInput = TOutput>(
-  schema: ZodType<TOutput, TDef, TInput>
+export function validateQuery<TOutput, TInput = unknown>(
+  schema: ZodType<TOutput, TInput>
 ): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -101,8 +101,8 @@ export function validateQuery<TOutput, TDef extends ZodTypeDef = ZodTypeDef, TIn
  * @param schema - Zod schema to validate against
  * @returns Express middleware that validates req.params
  */
-export function validateParams<TOutput, TDef extends ZodTypeDef = ZodTypeDef, TInput = TOutput>(
-  schema: ZodType<TOutput, TDef, TInput>
+export function validateParams<TOutput, TInput = unknown>(
+  schema: ZodType<TOutput, TInput>
 ): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     try {

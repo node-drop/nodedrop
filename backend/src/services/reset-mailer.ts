@@ -4,7 +4,7 @@ const expiryMinutes = 30;
 export const resetPasswordTokenExpiresIn = expiryMinutes * 60;
 
 /** Build reset links from the installation origin, never a request-supplied redirect. */
-export function createResetMailer(env: NodeJS.ProcessEnv) {
+export function smtpSettings(env: NodeJS.ProcessEnv) {
   const host = env.SMTP_HOST?.trim();
   if (!host) return undefined;
   const from = env.SMTP_FROM?.trim();
@@ -28,6 +28,13 @@ export function createResetMailer(env: NodeJS.ProcessEnv) {
     disableUrlAccess: true,
   });
 
+  return { transport, origin, from };
+}
+
+export function createResetMailer(env: NodeJS.ProcessEnv) {
+  const settings = smtpSettings(env);
+  if (!settings) return undefined;
+  const { transport, origin, from } = settings;
   return async ({ user, token }: { user: { email: string }; token: string }) => {
     const link = new URL("/reset-password", origin);
     link.searchParams.set("token", token);

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { db } from "../db/client";
@@ -378,7 +377,9 @@ function buildWebhookRequest(req: Request): any {
  */
 function getStatusCodeFromError(errorMessage: string | undefined): number {
   if (!errorMessage) return 400;
+  if (errorMessage === "Trigger busy. Retry when the workflow is available.") return 429;
 
+  if (errorMessage === "Idempotency key conflict" || errorMessage.startsWith("Dispatch pending or uncertain")) return 409;
   // Check for specific error types in order of priority
   if (errorMessage.includes("not found")) {
     return 404;
@@ -713,6 +714,7 @@ router.all(
       } else {
 
         const statusCode = getStatusCodeFromError(result.error);
+        if (statusCode === 429) res.set("Retry-After", "1");
 
         sendErrorResponse(
           res,
@@ -769,6 +771,7 @@ router.all(
       } else {
 
         const statusCode = getStatusCodeFromError(result.error);
+        if (statusCode === 429) res.set("Retry-After", "1");
 
         sendErrorResponse(
           res,

@@ -141,8 +141,7 @@ export const OutputToolbarButton = memo(function OutputToolbarButton({
   return (
     <>
       <Popover open={open} onOpenChange={handleOpenChange} modal={false}>
-        <PopoverTrigger asChild>
-          <Button
+        <PopoverTrigger render={<Button
             variant="ghost"
             size="icon"
             className="h-6 w-6"
@@ -151,8 +150,7 @@ export const OutputToolbarButton = memo(function OutputToolbarButton({
             aria-label="View node output"
           >
             <FileText className="h-3.5 w-3.5" />
-          </Button>
-        </PopoverTrigger>
+          </Button>} />
       <PopoverContent
         className="w-96 max-h-[600px] overflow-hidden p-0"
         align="end"

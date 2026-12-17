@@ -21,52 +21,19 @@ export interface ICredentialService {
     options?: any
   ): Promise<any>;
   getCredential(id: string, userId: string, options?: { workspaceId: string }): Promise<any>;
-  getCredentials(userId: string, type?: string, options?: any): Promise<any>;
-  updateCredential(id: string, userId: string, updates: any): Promise<any>;
-  deleteCredential(id: string, userId: string): Promise<void>;
+  getCredentials(userId: string, type?: string, options?: any): ReturnType<CredentialServiceDrizzle["getCredentials"]>;
+  updateCredential(id: string, userId: string, updates: any, workspaceId: string): Promise<any>;
+  deleteCredential(id: string, userId: string, workspaceId: string): Promise<void>;
   getCredentialForExecution(credentialId: string, userId: string, workspaceId?: string): Promise<any>;
   testCredential(type: string, data: any): Promise<any>;
   getExpiringCredentials(userId: string, warningDays?: number, options?: { workspaceId: string }): Promise<any>;
-  rotateCredential(id: string, userId: string, newData: any): Promise<any>;
+  rotateCredential(id: string, userId: string, newData: any, workspaceId: string): Promise<any>;
   getCredentialTypes(): any[];
   getCredentialType(type: string): any;
-  shareCredential(
-    credentialId: string,
-    ownerUserId: string,
-    shareWithUserId: string,
-    permission?: string,
-    sharedByUserId?: string
-  ): Promise<any>;
-  shareCredentialWithTeam(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string,
-    permission?: string,
-    sharedByUserId?: string
-  ): Promise<any>;
-  unshareCredential(
-    credentialId: string,
-    ownerUserId: string,
-    shareWithUserId: string
-  ): Promise<void>;
-  unshareCredentialFromTeam(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string
-  ): Promise<void>;
-  getCredentialShares(credentialId: string, ownerUserId: string): Promise<any>;
-  updateSharePermission(
-    credentialId: string,
-    ownerUserId: string,
-    shareWithUserId: string,
-    newPermission: string
-  ): Promise<any>;
-  updateTeamSharePermission(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string,
-    newPermission: string
-  ): Promise<any>;
+  shareCredential: CredentialServiceDrizzle["shareCredential"];
+  unshareCredential: CredentialServiceDrizzle["unshareCredential"];
+  getCredentialShares: CredentialServiceDrizzle["getCredentialShares"];
+  updateSharePermission: CredentialServiceDrizzle["updateSharePermission"];
   getSharedCredentials(userId: string, options?: { workspaceId: string }): Promise<any>;
 }
 

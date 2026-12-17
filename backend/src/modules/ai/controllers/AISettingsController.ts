@@ -108,7 +108,7 @@ export class AISettingsController {
           // Update existing credential
           await credentialService.updateCredential(settings.credentialId, userId, {
              data: { apiKey }
-          });
+          }, workspaceId);
         } else {
           // Create new credential
           const newCred = await credentialService.createCredential(

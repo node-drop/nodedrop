@@ -56,7 +56,7 @@ interface AuthContextType {
   /** Sign in with email and password */
   handleSignIn: (email: string, password: string) => Promise<void>;
   /** Sign up with email, password, and name */
-  handleSignUp: (email: string, password: string, name: string) => Promise<void>;
+  handleSignUp: (email: string, password: string, name: string, workspaceSlug?: string) => Promise<void>;
   /** Sign out and clear session */
   handleSignOut: () => Promise<void>;
   /** Refresh the current session */
@@ -253,15 +253,17 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   /**
    * Sign up with email, password, and name
    */
-  const handleSignUp = useCallback(async (email: string, password: string, name: string) => {
+  const handleSignUp = useCallback(async (email: string, password: string, name: string, workspaceSlug?: string) => {
     const result = await signUp.email({
       email,
       password,
       name,
+      ...(workspaceSlug ? { workspaceSlug } : {}),
     });
 
     if (result.error) {
-      throw new Error(result.error.message || "Sign up failed");
+      const message = result.error.status === 429 ? "Too many registration attempts. Please try again later." : result.error.message;
+      throw Object.assign(new Error(message || "Sign up failed"), { code: result.error.code });
     }
 
     // Refetch session to update state

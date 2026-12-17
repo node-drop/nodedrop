@@ -19,8 +19,8 @@ export class TokenRefreshService {
    * Ensure credential has a valid access token
    * Automatically refreshes if expired or expiring soon
    */
-  async ensureValidToken(credentialId: string, userId: string): Promise<string> {
-    const credential = await this.credentialService.getCredential(credentialId, userId);
+  async ensureValidToken(credentialId: string, userId: string, workspaceId: string): Promise<string> {
+    const credential = await this.credentialService.getCredential(credentialId, userId, { workspaceId });
     
     if (!credential) {
       throw new AppError('Credential not found', 404);
@@ -72,7 +72,7 @@ export class TokenRefreshService {
           expiresIn: tokens.expiresIn,
           tokenObtainedAt: new Date().toISOString(),
         },
-      });
+      }, workspaceId);
 
       logger.info(`[TokenRefresh] Token refreshed successfully for credential ${credentialId}`);
 

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 
@@ -591,54 +590,23 @@ router.post(
         formId,
         submittedAt: timestamp,
         submissionId,
+        submittedFormData: formData,
       };
 
-      // Build workflowData structure like manual execution does
-      const workflowData = {
-        nodes: workflowNodes,
-        connections:
-          typeof targetWorkflow.connections === "string"
-            ? JSON.parse(targetWorkflow.connections as string)
-            : (targetWorkflow.connections as any[]) || [],
-        settings:
-          typeof targetWorkflow.settings === "string"
-            ? JSON.parse(targetWorkflow.settings as string)
-            : (targetWorkflow.settings as any) || {},
-      };
-
-      // Update the form node parameters with submitted data (like manual execution does)
-      const updatedNodes = workflowData.nodes.map((node: any) => {
-        if (node.id === formNode.id) {
-          return {
-            ...node,
-            parameters: {
-              ...node.parameters,
-              submittedFormData: formData,
-              lastSubmission: formData,
-              submittedAt: timestamp,
-            },
-          };
-        }
-        return node;
-      });
-
-      workflowData.nodes = updatedNodes;
-
-      // Use ExecutionService directly like manual execution does
       const executionResult = await getExecutionService().executeWorkflow(
         targetWorkflow.id,
         targetWorkflow.userId, // Use actual workflow owner's user ID
         triggerData,
         {
+          workspaceId: targetWorkflow.workspaceId ?? undefined,
           timeout: 300000, // 5 minutes like manual execution
           manual: true, // Mark as manual-like execution
         },
-        formNode.id, // triggerNodeId
-        workflowData // Pass the workflow data with updated node parameters
+        formNode.id
       );
 
       // Check execution result
-      if (!executionResult.success) {
+      if (!executionResult.data?.executionId) {
         // Log failed execution if logging is enabled
         await logFormRequestIfEnabled({
           type: 'form',
@@ -662,7 +630,7 @@ router.post(
         return res.status(500).json({
           success: false,
           error: "Failed to process form submission",
-          message: executionResult.error?.message || "Unknown error",
+          message: 'Execution could not be started',
         });
       }
 

@@ -1,3 +1,7 @@
+import { missedOccurrence } from "./occurrence";
+import { measure } from "../utils/timings";
+import { positiveSetting } from "../services/execution/Limits";
+import { claimDispatch } from "../services/execution/DispatchReceipt";
 import { drainWorker } from "../utils/drainWorker";
 import { redisConnection } from "../config/execution";
 /**
@@ -99,6 +103,12 @@ export class ScheduleJobManager {
                         return { skipped: true };
                     }
 
+                    if (missedOccurrence(job.opts, Date.now(), positiveSetting("SCHEDULE_GRACE_MS", 300000))) {
+                        measure("missedSchedule");
+                        return { skipped: true };
+                    }
+                    const receipt = await claimDispatch(["schedule", current.id], job.id, job.data);
+                    if (receipt?.previous) return { skipped: true };
                     // Execute the workflow
                     const result = await this.executionService.executeWorkflow(
                         job.data.workflowId,
@@ -106,7 +116,11 @@ export class ScheduleJobManager {
                         { triggerType: 'schedule', triggerId: job.data.triggerId },
                         { workspaceId: current.workspaceId || undefined }, job.data.triggerNodeId
                     );
-                    if (result.error) throw new Error(result.error.message);
+                    if (!result.data?.executionId) {
+                        await receipt?.reject?.();
+                        throw new Error("Schedule dispatch failed");
+                    }
+                    await receipt?.accept?.(result.data.executionId, "started");
 
                     // Update last run time
                     await this.db

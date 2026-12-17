@@ -1,3 +1,4 @@
+import { measure } from "./utils/timings";
 import { randomUUID } from "node:crypto";
 import { trace } from "./utils/diagnostics";
 import { redisConnection } from "./config/execution";
@@ -5,12 +6,17 @@ import { redisConnection } from "./config/execution";
  * Main Entry Point - Node Drop Backend
  */
 import "dotenv/config";
+import { startOperations } from "./services/Operations";
+import { startMetrics } from "./services/OperationalMetrics";
 import "./config/production";
+import { expireAudit } from "./services/WorkspaceAudit";
 import { sql } from "drizzle-orm";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import { cloud } from "./cloud/domains";
+import { cloudRouting } from "./cloud/routing";
 import helmet from "helmet";
 import path from "path";
 import { createServer } from "http";
@@ -59,6 +65,8 @@ import { logger } from "./utils/logger";
 // ============================================================================
 
 const app = await createHttpApp(process.env.TRUSTED_PROXY_HOST);
+const pruneAudit = () => expireAudit().catch(() => logger.error("Audit retention cleanup failed"));
+setInterval(pruneAudit, 60_000).unref();
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5678;
 
@@ -167,6 +175,8 @@ app.use((req, res, next) => {
   res.setHeader("X-Request-Id", requestId);
   const started = performance.now();
   res.once("close", () => trace.run({ requestId }, () => {
+    if (req.originalUrl.startsWith("/webhook/")) measure("webhook", performance.now() - started);
+    if (req.method === "POST" && req.originalUrl.split("?")[0] === "/api/executions") measure("acceptance", performance.now() - started);
     // Use the Express route pattern. Literal request paths may contain webhook tokens.
     const path = typeof req.route?.path === "string" ? req.route.path : "unmatched";
     logger.http({ method: req.method, path, status: res.writableFinished ? res.statusCode : 499,
@@ -174,6 +184,12 @@ app.use((req, res, next) => {
   }));
   trace.run({ requestId }, next);
 });
+if (cloud) {
+  app.use(cookieParser());
+  app.post("/api/billing/webhook", express.raw({ type: "application/json", limit: "512kb" }));
+  app.post("/cloud/accept", express.urlencoded({ extended: false, limit: "1kb" }));
+  app.use((req, res, next) => { cloudRouting(req, res, next).catch(next); });
+}
 
 // CORS configuration
 const corsOrigins = process.env.CORS_ORIGIN
@@ -200,12 +216,12 @@ const corsOriginFunction = (
 };
 
 app.use((req, res, next) => {
-  if (req.path.startsWith("/webhook")) return next();
+  if (cloud || req.path.startsWith("/webhook")) return next();
   cors({
     origin: corsOriginFunction,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "x-workspace-id"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "x-workspace-id", "Idempotency-Key"],
     exposedHeaders: ["X-Request-Id", "Content-Length", "Retry-After", "X-Retry-After"],
     preflightContinue: false,
     optionsSuccessStatus: 204,
@@ -213,7 +229,7 @@ app.use((req, res, next) => {
 });
 
 app.use(compression());
-app.use(cookieParser());
+if (!cloud) app.use(cookieParser());
 app.use("/webhook", webhookBodyParser);
 app.use(
   express.json({
@@ -258,11 +274,15 @@ app.get(["/health", "/readyz"], async (req, res) => {
     const nodes = await nodeService.getNodeTypes();
     const coreCount = nodeService.getCoreNodeCount();
     let queueStats = null;
+    let dedicatedWorkers: number | null = null;
     let queueStatus = "not_initialized";
 
     if (global.executionQueueService?.isConnected()) {
       try {
         queueStats = await global.executionQueueService.getQueueStats();
+        if (process.env.WORKER_MODE === "api-only") {
+          dedicatedWorkers = await global.executionQueueService.dedicatedWorkerCount();
+        }
         queueStatus = "ok";
       } catch {
         queueStatus = "error";
@@ -290,6 +310,7 @@ app.get(["/health", "/readyz"], async (req, res) => {
       },
       nodes: { registered_count: nodes.length, core_count: coreCount, status: coreCount > 0 && nodes.length > 0 ? "ok" : "no_nodes_registered" },
       queue: { status: queueStatus, stats: queueStats },
+      dedicatedWorkers,
       worker: workerStatus
         ? {
             status: workerStatus.isRunning ? "running" : "stopped",
@@ -395,6 +416,8 @@ httpServer.listen(PORT, async () => {
     realtimeExecutionEngine,
   });
   startupComplete = true;
+  startMetrics("api");
+  startOperations();
 });
 
 // ============================================================================

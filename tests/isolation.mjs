@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
 // All accounts, memberships, records and secrets are disposable test data.
@@ -17,11 +18,27 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
   console.log("Verified non-member grant denied");
   sql("insert into workspace_members (workspace_id,user_id,role) values (" +
     literal(a.ws) + "," + literal(b.user) + ",'viewer')");
+  await b.call("workspaces/" + a.ws + "/audit", null, [403]);
+  await b.call("workspaces/" + a.ws + "/audit", null, [403], a.ws);
+  const member = (path, body, expected, method) => b.call(path, body, expected, a.ws, method);
+  const oauth = {clientId: "test-client", clientSecret: marker, credentialType: "googleOAuth2"};
+  await member("oauth/google/authorize", oauth, [403]);
+  await a.call("oauth/google/authorize", {...oauth, workspaceId:b.ws}, [403]);
+  const consent = await a.call("oauth/google/authorize", oauth);
+  const state = new URL(consent.authorizationUrl).searchParams.get("state");
+  assert.ok(state && !JSON.stringify(consent).includes(marker));
+  await b.call("oauth/google/callback", {code:"fake",state}, [400]);
+  await a.call("oauth/github/callback", {code:"fake",state}, [400]);
+  await a.call("oauth/callback", {code:"fake",state:"invalid"}, [400]);
+  const callback = { actor: a.user, workspace: a.ws, state, redirect: consent.callbackUrl };
+  compose(["exec", "-T", "nodedrop", "bun", "-"],
+    "const fixture = " + JSON.stringify(callback) + ";\n" + readFileSync(new URL("./oauth-callback.mjs", import.meta.url), "utf8"));
+  console.log("PASS OAuth cross-process callback, single use and credential response filtering");
+  console.log("PASS OAuth workspace, user, provider and invalid state rejection");
   const own = await b.call("workflows", fixture);
   const ownPath = "workflows/" + own.id;
   const local = await b.call("credentials", secret);
   const localPath = "credentials/" + local.id;
-  const member = (path, body, expected, method) => b.call(path, body, expected, a.ws, method);
   await member("git/init", { workflowId: own.id }, [403]);
   await member("credentials", secret, [403]);
   await member("workflows", fixture, [403]);
@@ -55,6 +72,35 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
   const edited = await member("workflows", fixture);
   const workflow = "workflows/" + edited.id;
   assert.equal(edited.workspaceId, a.ws);
+  compose(["exec", "-T", "nodedrop", "bun", "-"], `
+    import assert from "node:assert/strict";
+    import { WorkflowTriggerHelper as nested } from "./src/nodes/WorkflowTrigger/WorkflowTriggerHelper";
+    const [id, author, owner, workspace, other] = ${JSON.stringify([edited.id, b.user, a.user, a.ws, b.ws])};
+    assert.equal((await nested.getWorkflowDetails(id, author, workspace))?.id, id);
+    assert.ok(!await nested.getWorkflowDetails(id, owner, workspace));
+    assert.ok(!await nested.getWorkflowDetails(id, author, other));
+    const { TeamService: team } = await import("./src/services/TeamService");
+    const { CredentialServiceDrizzle } = await import("./src/services/CredentialService.drizzle");
+    const service = new CredentialServiceDrizzle();
+    const [credential, personal] = ${JSON.stringify([local.id, own.id])};
+    const primary = await team.createTeam({ name: "Primary", ownerId: author, workspaceId: other });
+    const secondary = await team.createTeam({ name: "Secondary", ownerId: author, workspaceId: workspace });
+    const denied = { statusCode: 404 };
+    await assert.rejects(team.assignWorkflowToTeam(id, primary.id, author, other), denied);
+    await assert.rejects(team.assignWorkflowToTeam(id, primary.id, author, workspace), denied);
+    await assert.rejects(team.getTeamWorkflows(primary.id, author, workspace), denied);
+    await assert.rejects(team.shareCredentialWithTeam(credential, secondary.id, author, workspace), denied);
+    await assert.rejects(service.shareCredential(credential, author, workspace, owner), denied);
+    await assert.rejects(service.shareCredential(credential, author, other, owner), denied);
+    await team.assignWorkflowToTeam(personal, primary.id, author, other);
+    assert.equal((await team.getTeamWorkflows(primary.id, author, other))[0].id, personal);
+    await team.removeWorkflowFromTeam(personal, primary.id, author, other);
+    await team.shareCredentialWithTeam(credential, primary.id, author, other);
+    assert.equal((await team.getTeamCredentialShares(primary.id, author, other))[0].credential.id, credential);
+    await team.unshareCredentialFromTeam(credential, primary.id, author, other);
+    process.exit(0);`);
+  console.log("PASS team workflow and credential operations confined to the active workspace");
+  console.log("PASS nested execution requires workflow ownership in the active workspace");
   assert.equal((await member(workflow, { name: "Edited" }, [200], "PUT")).name, "Edited");
   const environments = workflow + "/environments";
   const dev = environments + "/DEVELOPMENT";
@@ -83,7 +129,7 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
       'import { sessions } from "./src/db/schema/auth";',
       'import { eq } from "drizzle-orm";',
       'const row = await db.query.sessions.findFirst({where:eq(sessions.userId,' + JSON.stringify(user) + ')});',
-      'const client = io("http://127.0.0.1:5678",{transports:["websocket"], auth:{token:row.token},reconnection:false});',
+      'const client = io("http://127.0.0.1:' + (hold ? "5681" : "5678") + '",{transports:["websocket"], auth:{token:row.token},reconnection:false});',
       'const answer = await client.timeout(6000).emitWithAck(...' + JSON.stringify(payload) + ');',
       ...(hold ? [
         'if (!answer.success) process.exit(1);',
@@ -112,6 +158,10 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
   await a.call("executions", start, [422]);
   await a.call("executions", { ...start, nodeId: "start" }, [422]);
   assert.equal(actor(a.user, socketStart), "RESULT false");
+  const invalid = { ...start, triggerNodeId: "absent" };
+  await member("executions", invalid, [422]);
+  assert.equal(actor(b.user, ["start-workflow-execution", { ...invalid, workflowData: fixture }]), "RESULT false");
+  console.log("PASS REST and socket startup reject missing triggers");
   compose(["stop", "nodedrop-worker"]);
   const pending = await member("executions", start);
   const run = "executions/" + pending.executionId;
@@ -251,6 +301,10 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
   const watched = await member("workflows", fixture);
   const watchedRun = await member("executions", { workflowId: watched.id, triggerNodeId: "start" });
   const stream = ["subscribe-execution", watchedRun.executionId];
+  // A subscriber on a second API must be disconnected by the first API.
+  compose(["exec", "-d", "-T", "-e", "PORT=5681", "nodedrop", "bun", "src/index.ts"]);
+  compose(["exec", "-T", "nodedrop", "curl", "--retry", "25", "--retry-delay", "1",
+    "--retry-connrefused", "-fsS", "http://127.0.0.1:5681/health"]);
   actor(b.user, stream, true);
   await checkSocket("subscribed");
   await a.call(membership, null, [200], a.ws, "DELETE");
@@ -259,7 +313,23 @@ export async function verifyIsolation({ a, b, sql, literal, compose }) {
   assert.equal(actor(b.user, stream), "RESULT false");
   await member("executions/" + watchedRun.executionId, null, [403, 404]);
   assert.equal((await b.call(ownPath)).id, own.id);
-  console.log("PASS membership removal disconnected the subscribed socket and denied resubscription");
+  console.log("PASS cross-replica membership removal disconnected the subscribed socket and denied resubscription");
+  const journal = "workspaces/" + a.ws + "/audit";
+  const recent = await a.call(journal);
+  assert.ok(recent.some(e => e.action === "member.remove" && e.resource_id === b.user));
+  assert.ok(recent.some(e => e.action === "member.role.VIEWER"));
+  assert.ok(recent.some(e => e.action === "credential.read" && e.resource_id === credential.id));
+  assert.ok(recent.some(e => e.action.startsWith("workflows.POST")));
+  assert.ok(recent.some(e => e.action.startsWith("executions.POST")));
+  assert.ok(!JSON.stringify(recent).includes(marker));
+  assert.ok(!(await b.call("workspaces/" + b.ws + "/audit")).some(e => e.resource_id === credential.id));
+  sql("insert into workspace_audit(workspace_id,actor_id,action,created_at) values (" +
+    literal(a.ws) + "," + literal(a.user) + ",'expired',now()-interval '91 days')");
+  assert.ok(!(await a.call(journal)).some(e => e.action === "expired"));
+  compose(["exec", "-T", "nodedrop", "bun", "-e",
+    "import {expireAudit} from './src/services/WorkspaceAudit'; await expireAudit(); process.exit(0)"]);
+  assert.equal(sql("select count(*) from workspace_audit where action='expired'"), "0");
+  console.log("PASS audit access, tenant boundaries, safe metadata and retention");
   const backup = await a.call("backup/export", {});
   assert.ok(!JSON.stringify(backup).includes(marker));
   assert.ok(!compose(["logs", "--no-color", "nodedrop", "nodedrop-worker"]).includes(marker), "Credential in application logs");
