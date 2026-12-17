@@ -466,7 +466,8 @@ export class WaitJobManager {
 
     try {
       // Deduplication: Cancel any existing pending wait for the same workflow+node
-      // This ensures only one active wait per node, even across different executions
+      // Internal jobs are bound to an individual execution.
+      if (webhookOptions?.authConfig?.type !== "internal") {
       const existingWaits = await this.db
         .select()
         .from(schema.scheduledWaits)
@@ -485,6 +486,7 @@ export class WaitJobManager {
         }
       }
 
+      }
       // Create wait record in database with webhook options
       const [waitRecord] = await this.db
         .insert(schema.scheduledWaits)

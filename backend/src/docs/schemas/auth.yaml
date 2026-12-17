@@ -1,0 +1,258 @@
+components:
+  schemas:
+    # ============================================================================
+    # Authentication Schemas
+    # ============================================================================
+
+    User:
+      type: object
+      required:
+        - id
+        - email
+        - name
+      properties:
+        id:
+          type: string
+          description: Unique user identifier
+          example: user_abc123
+        email:
+          type: string
+          format: email
+          description: User email address
+          example: user@example.com
+        name:
+          type: string
+          description: User full name
+          example: John Doe
+        role:
+          type: string
+          enum: [admin, user]
+          description: User role
+          example: user
+        active:
+          type: boolean
+          description: Whether user account is active
+          default: true
+        emailVerified:
+          type: boolean
+          description: Whether email is verified
+          default: false
+        defaultWorkspaceId:
+          type: string
+          description: Default workspace ID
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Session identifier
+          example: session_abc123
+        userId:
+          type: string
+          description: User ID
+          example: user_123
+        expiresAt:
+          type: string
+          format: date-time
+          description: Session expiration time
+        createdAt:
+          type: string
+          format: date-time
+
+    SetupStatus:
+      type: object
+      properties:
+        needsSetup:
+          type: boolean
+          description: Whether initial setup is required
+          example: false
+        hasUsers:
+          type: boolean
+          description: Whether any users exist
+          example: true
+        message:
+          type: string
+          description: Status message
+          example: System is ready
+
+    # ============================================================================
+    # Request/Response Schemas
+    # ============================================================================
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          description: User email
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          description: User password
+          minLength: 8
+          example: mypassword123
+        rememberMe:
+          type: boolean
+          description: Keep session active longer
+          default: false
+
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - name
+      properties:
+        email:
+          type: string
+          format: email
+          description: User email
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          description: User password
+          minLength: 8
+          maxLength: 128
+          example: mypassword123
+        name:
+          type: string
+          description: User full name
+          minLength: 1
+          maxLength: 255
+          example: John Doe
+
+    ForgotPasswordRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          description: User email to send reset link
+          example: user@example.com
+
+    ResetPasswordRequest:
+      type: object
+      required:
+        - email
+        - token
+        - newPassword
+      properties:
+        email:
+          type: string
+          format: email
+          description: User email
+          example: user@example.com
+        token:
+          type: string
+          description: Password reset token
+          example: abc123xyz789
+        newPassword:
+          type: string
+          format: password
+          description: New password
+          minLength: 8
+          maxLength: 128
+          example: mynewpassword123
+
+    ValidateResetTokenRequest:
+      type: object
+      required:
+        - email
+        - token
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        token:
+          type: string
+          description: Reset token to validate
+          example: abc123xyz789
+
+    AuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            session:
+              $ref: '#/components/schemas/Session'
+
+    MessageResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Operation completed successfully
+
+    RevokeSessionsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Successfully revoked 3 session(s)
+            revokedCount:
+              type: integer
+              example: 3
+            userId:
+              type: string
+              example: user_123
+            userEmail:
+              type: string
+              example: user@example.com
+
+    DeactivateUserResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Successfully deactivated user
+            userId:
+              type: string
+            userEmail:
+              type: string
+            active:
+              type: boolean
+              example: false
+            revokedSessionCount:
+              type: integer
+              example: 2

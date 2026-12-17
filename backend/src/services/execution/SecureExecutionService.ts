@@ -354,6 +354,7 @@ export class SecureExecutionService {
     }
 
     return {
+      workspaceId: options.workspaceId,
       settings: settings || {}, // Node settings from Settings tab
       // Execution context identifiers for nodes that need them (e.g., Wait node)
       executionId,

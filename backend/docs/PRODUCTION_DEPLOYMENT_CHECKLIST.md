@@ -1,6 +1,6 @@
 # Production Deployment Checklist for Drizzle ORM
 
-Use the [Docker guide](../../DOCKER.md) for tested source commands and the [release workflow](../../.github/workflows/checks.yml) for automated checks. Record the image digest, revision, owner and test environment for each rehearsal. The current source image targets Linux amd64.
+Use the [Docker guide](../../DOCKER.md) for tested source commands and the [release checklist](../../TODO.md) for outstanding blockers. Record the image digest, revision, owner and test environment for each rehearsal. The current source image targets Linux amd64.
 
 ## Pre-Deployment Configuration
 

@@ -1,0 +1,361 @@
+components:
+  schemas:
+    # ============================================================================
+    # Common Response Wrappers
+    # ============================================================================
+
+    SuccessResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          description: Response data (varies by endpoint)
+
+    ErrorResponse:
+      type: object
+      required:
+        - success
+        - error
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              description: Error code for programmatic handling
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              description: Human-readable error message
+              example: Validation failed
+            details:
+              type: object
+              description: Additional error details
+              additionalProperties: true
+
+    # ============================================================================
+    # Pagination
+    # ============================================================================
+
+    PaginationMeta:
+      type: object
+      required:
+        - page
+        - limit
+        - total
+        - totalPages
+      properties:
+        page:
+          type: integer
+          description: Current page number
+          minimum: 1
+          example: 1
+        limit:
+          type: integer
+          description: Items per page
+          minimum: 1
+          maximum: 100
+          example: 20
+        total:
+          type: integer
+          description: Total number of items
+          minimum: 0
+          example: 45
+        totalPages:
+          type: integer
+          description: Total number of pages
+          minimum: 0
+          example: 3
+
+    PaginatedResponse:
+      type: object
+      required:
+        - success
+        - data
+        - pagination
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            type: object
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # ============================================================================
+    # Common Fields
+    # ============================================================================
+
+    Timestamps:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+          example: "2024-01-15T10:30:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+          example: "2024-01-20T14:45:00Z"
+
+    UserReference:
+      type: object
+      properties:
+        userId:
+          type: string
+          description: User ID
+          example: user_abc123
+        userName:
+          type: string
+          description: User name
+          example: John Doe
+        userEmail:
+          type: string
+          format: email
+          description: User email
+          example: john@example.com
+
+    WorkspaceReference:
+      type: object
+      properties:
+        workspaceId:
+          type: string
+          description: Workspace ID
+          example: ws_abc123
+          nullable: true
+        workspaceName:
+          type: string
+          description: Workspace name
+          example: My Workspace
+          nullable: true
+
+    TeamReference:
+      type: object
+      properties:
+        teamId:
+          type: string
+          description: Team ID
+          example: team_xyz789
+          nullable: true
+        teamName:
+          type: string
+          description: Team name
+          example: Engineering Team
+          nullable: true
+
+    # ============================================================================
+    # Common Enums
+    # ============================================================================
+
+    SortOrder:
+      type: string
+      enum: [asc, desc]
+      default: desc
+      description: Sort order
+
+    Environment:
+      type: string
+      enum: [DEVELOPMENT, STAGING, PRODUCTION]
+      default: DEVELOPMENT
+      description: Environment type
+
+    Status:
+      type: string
+      enum: [active, inactive, archived]
+      description: Resource status
+
+    # ============================================================================
+    # Common Query Parameters
+    # ============================================================================
+
+    ListQueryParams:
+      type: object
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Page number
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+          description: Items per page
+        sortBy:
+          type: string
+          description: Field to sort by
+        sortOrder:
+          $ref: '#/components/schemas/SortOrder'
+        search:
+          type: string
+          description: Search query
+
+    # ============================================================================
+    # Common Request/Response Types
+    # ============================================================================
+
+    IdResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required:
+            - id
+          properties:
+            id:
+              type: string
+              example: res_abc123
+
+    MessageResponse:
+      type: object
+      required:
+        - success
+        - message
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Operation completed successfully
+
+    BulkOperationResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required:
+            - total
+            - successful
+            - failed
+          properties:
+            total:
+              type: integer
+              description: Total items processed
+              example: 10
+            successful:
+              type: integer
+              description: Successfully processed items
+              example: 8
+            failed:
+              type: integer
+              description: Failed items
+              example: 2
+            errors:
+              type: array
+              description: Error details for failed items
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  error:
+                    type: string
+
+    # ============================================================================
+    # File Upload
+    # ============================================================================
+
+    FileUploadResponse:
+      type: object
+      required:
+        - success
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required:
+            - fileId
+            - fileName
+            - fileSize
+          properties:
+            fileId:
+              type: string
+              example: file_abc123
+            fileName:
+              type: string
+              example: document.pdf
+            fileSize:
+              type: integer
+              description: File size in bytes
+              example: 1024000
+            mimeType:
+              type: string
+              example: application/pdf
+            url:
+              type: string
+              format: uri
+              example: https://example.com/files/abc123
+
+    # ============================================================================
+    # Health Check
+    # ============================================================================
+
+    HealthCheckResponse:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded, error]
+          example: ok
+        timestamp:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00Z"
+        service:
+          type: string
+          example: node-drop-backend
+        version:
+          type: string
+          example: 1.0.0
+        uptime:
+          type: number
+          description: Uptime in seconds
+          example: 3600
+        checks:
+          type: object
+          properties:
+            database:
+              type: string
+              enum: [ok, error]
+            redis:
+              type: string
+              enum: [ok, error]
+            queue:
+              type: string
+              enum: [ok, error]

@@ -1,0 +1,257 @@
+components:
+  schemas:
+    Workflow:
+      type: object
+      required:
+        - id
+        - name
+        - userId
+      properties:
+        id:
+          type: string
+          description: Unique workflow identifier
+          example: wf_abc123xyz
+        name:
+          type: string
+          description: Workflow name
+          example: Customer Onboarding Flow
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          description: Workflow description
+          example: Automated customer onboarding process
+          nullable: true
+        category:
+          type: string
+          description: Workflow category
+          example: Sales
+          nullable: true
+        tags:
+          type: array
+          description: Workflow tags for organization
+          items:
+            type: string
+          example: ["automation", "sales", "crm"]
+        userId:
+          type: string
+          description: ID of the user who created the workflow
+          example: user_123
+        workspaceId:
+          type: string
+          description: Workspace ID
+          example: ws_abc123
+          nullable: true
+        teamId:
+          type: string
+          description: Team ID
+          example: team_xyz789
+          nullable: true
+        nodes:
+          type: array
+          description: Workflow nodes
+          items:
+            $ref: '#/components/schemas/WorkflowNode'
+        connections:
+          type: array
+          description: Connections between nodes
+          items:
+            $ref: '#/components/schemas/WorkflowConnection'
+        triggers:
+          type: array
+          description: Workflow triggers
+          items:
+            $ref: '#/components/schemas/WorkflowTrigger'
+        settings:
+          type: object
+          description: Workflow settings
+          properties:
+            saveExecutionHistory:
+              type: boolean
+              default: true
+            executionTimeout:
+              type: integer
+              description: Timeout in seconds
+              default: 300
+            errorWorkflow:
+              type: string
+              description: ID of error handling workflow
+              nullable: true
+        active:
+          type: boolean
+          description: Whether workflow is active
+          default: false
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+
+    WorkflowNode:
+      type: object
+      required:
+        - id
+        - type
+        - position
+      properties:
+        id:
+          type: string
+          description: Unique node identifier
+          example: node_123
+        type:
+          type: string
+          description: Node type
+          example: http-request
+        name:
+          type: string
+          description: Node display name
+          example: Fetch User Data
+        position:
+          type: object
+          properties:
+            x:
+              type: number
+            y:
+              type: number
+        parameters:
+          type: object
+          description: Node-specific parameters
+          additionalProperties: true
+        disabled:
+          type: boolean
+          default: false
+
+    WorkflowConnection:
+      type: object
+      required:
+        - sourceNodeId
+        - targetNodeId
+      properties:
+        sourceNodeId:
+          type: string
+          example: node_123
+        targetNodeId:
+          type: string
+          example: node_456
+        sourceOutput:
+          type: string
+          default: main
+        targetInput:
+          type: string
+          default: main
+
+    WorkflowTrigger:
+      type: object
+      required:
+        - id
+        - type
+        - nodeId
+      properties:
+        id:
+          type: string
+          example: trigger_123
+        type:
+          type: string
+          enum: [manual, schedule, webhook, event]
+          example: webhook
+        nodeId:
+          type: string
+          example: node_123
+        active:
+          type: boolean
+          default: true
+        settings:
+          type: object
+          additionalProperties: true
+
+    CreateWorkflowRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: My New Workflow
+        description:
+          type: string
+          example: This workflow does amazing things
+        category:
+          type: string
+          example: Automation
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["automation", "api"]
+        teamId:
+          type: string
+          example: team_123
+        settings:
+          type: object
+          properties:
+            saveExecutionHistory:
+              type: boolean
+              default: true
+
+    UpdateWorkflowRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+        category:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowNode'
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowConnection'
+        triggers:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowTrigger'
+        settings:
+          type: object
+        active:
+          type: boolean
+
+    WorkflowListResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Workflow'
+        pagination:
+          type: object
+          properties:
+            page:
+              type: integer
+              example: 1
+            limit:
+              type: integer
+              example: 20
+            total:
+              type: integer
+              example: 45
+            totalPages:
+              type: integer
+              example: 3

@@ -1,0 +1,163 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-08T14:22:43.612Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "Node Wait Test",
+    "name": "Node Wait Test",
+    "description": "",
+    "nodes": [
+      {
+        "id": "node-1764975386641",
+        "name": "Manual Trigger",
+        "type": "manual-trigger",
+        "disabled": false,
+        "position": {
+          "x": 271.3333333333334,
+          "y": 221.6666666666667
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764975389056",
+        "name": "HTTP Request",
+        "type": "http-request",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 897.3333333333336,
+          "y": 240.6666666666666
+        },
+        "settings": {},
+        "parameters": {
+          "url": "={{$node[\"JSON\"].url}}{{$node[\"JSON 1\"].id}}",
+          "body": "",
+          "method": "GET",
+          "headers": {},
+          "timeout": 30000,
+          "maxRedirects": 5,
+          "authentication": "",
+          "responseFormat": "dataOnly",
+          "followRedirects": true
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764975396799",
+        "name": "JSON",
+        "type": "json",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 571.3333333333334,
+          "y": 121.6666666666667
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "keyValue",
+          "jsonData": "{}",
+          "keyValuePairs": [
+            {
+              "id": "item_1764975411191_qwe73ex40",
+              "values": {
+                "keyValue": {
+                  "key": "url",
+                  "value": "https://jsonplaceholder.typicode.com/todos/"
+                }
+              }
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764975401855",
+        "name": "JSON 1",
+        "type": "json",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 571.3333333333334,
+          "y": 371.6666666666666
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "keyValue",
+          "jsonData": "{}",
+          "keyValuePairs": [
+            {
+              "id": "item_1764975423823_t2rcld2pg",
+              "values": {
+                "keyValue": {
+                  "key": "id",
+                  "value": "1"
+                }
+              }
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1764975386641-node-1764975396799-1764975396801",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975386641",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764975396799"
+      },
+      {
+        "id": "node-1764975386641-node-1764975401855-1764975401857",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975386641",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764975401855"
+      },
+      {
+        "id": "node-1764975396799-node-1764975389056-1764975440734",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975396799",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764975389056"
+      },
+      {
+        "id": "node-1764975401855-node-1764975389056-1764975442542",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975401855",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764975389056"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "Node Wait Test",
+      "lastTitleUpdate": "2025-12-08T14:22:41.279Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "2f89cf77"
+}

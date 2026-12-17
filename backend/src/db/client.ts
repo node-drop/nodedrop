@@ -96,7 +96,7 @@ function createDatabasePool(): Pool {
 }
 
 // Create the connection pool
-const pool = createDatabasePool();
+export const pool = createDatabasePool();
 
 /**
  * Create Drizzle instance with optional query logging

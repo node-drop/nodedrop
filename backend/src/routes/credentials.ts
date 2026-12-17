@@ -54,6 +54,39 @@ const getCredentialService = (): import("../services/CredentialService.factory")
   return global.credentialService;
 };
 
+/**
+ * @swagger
+ * /credentials:
+ *   get:
+ *     summary: List credentials
+ *     description: Get all credentials (owned and shared) for the authenticated user
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: type
+ *         in: query
+ *         description: Filter by credential type
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: List of credentials
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Credential'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/",
   requireAuth,
@@ -103,6 +136,34 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/types:
+ *   get:
+ *     summary: Get credential types
+ *     description: Retrieve all available credential types and their properties
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     responses:
+ *       200:
+ *         description: List of credential types
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/CredentialType'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/types",
   requireAuth,
@@ -282,6 +343,40 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/{id}:
+ *   get:
+ *     summary: Get credential by ID
+ *     description: Retrieve a specific credential (without decrypted data)
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Credential ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Credential details
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Credential'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Credential not found
+ */
 router.get(
   "/shared-with-me",
   requireAuth,
@@ -326,6 +421,46 @@ router.get(
 
 // Credential material is resolved only by server-side execution services.
 
+/**
+ * @swagger
+ * /credentials:
+ *   post:
+ *     summary: Create credential
+ *     description: Create a new credential
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/CreateCredentialRequest'
+ *           example:
+ *             name: My API Key
+ *             type: httpBasicAuth
+ *             data:
+ *               username: myuser
+ *               password: mypassword
+ *     responses:
+ *       201:
+ *         description: Credential created
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Credential'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.post(
   "/",
   requireAuth,
@@ -355,6 +490,48 @@ router.post(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/{id}:
+ *   put:
+ *     summary: Update credential
+ *     description: Update an existing credential
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Credential ID
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateCredentialRequest'
+ *     responses:
+ *       200:
+ *         description: Credential updated
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Credential'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Credential not found
+ */
 router.put(
   "/:id",
   requireAuth,
@@ -385,6 +562,40 @@ router.put(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/{id}:
+ *   delete:
+ *     summary: Delete credential
+ *     description: Delete a credential permanently
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Credential ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Credential deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 message:
+ *                   type: string
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Credential not found
+ */
 router.delete(
   "/:id",
   requireAuth,
@@ -403,6 +614,55 @@ router.delete(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/test:
+ *   post:
+ *     summary: Test credential
+ *     description: Test if credential data is valid before saving
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - type
+ *               - data
+ *             properties:
+ *               type:
+ *                 type: string
+ *                 description: Credential type
+ *               data:
+ *                 type: object
+ *                 description: Credential data to test
+ *     responses:
+ *       200:
+ *         description: Test result
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     valid:
+ *                       type: boolean
+ *                     message:
+ *                       type: string
+ *       400:
+ *         description: Invalid credential data
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.post(
   "/test",
   requireAuth,
@@ -521,6 +781,61 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /credentials/{id}/share:
+ *   post:
+ *     summary: Share credential
+ *     description: Share a credential with another user
+ *     tags: [Credentials]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Credential ID
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - userId
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 description: User ID to share with
+ *               permission:
+ *                 type: string
+ *                 enum: [USE, VIEW, EDIT]
+ *                 default: USE
+ *                 description: Permission level
+ *     responses:
+ *       201:
+ *         description: Credential shared
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                 message:
+ *                   type: string
+ *       400:
+ *         description: Invalid request
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Credential not found
+ */
 router.post(
   "/:id/share",
   requireAuth,

@@ -1,0 +1,640 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-08T14:23:54.691Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "IfElse Node Test",
+    "name": "IfElse Node Test",
+    "description": "",
+    "nodes": [
+      {
+        "id": "group_4010.814896477559",
+        "name": "Simple IF Test",
+        "type": "group",
+        "style": {
+          "width": 1183.827275761751,
+          "height": 276.1437244387648
+        },
+        "disabled": false,
+        "position": {
+          "x": -124.7384173226719,
+          "y": -672.7009325835938
+        },
+        "parameters": {}
+      },
+      {
+        "id": "group_4010.814896477559-1765136983067",
+        "name": "If with AND Mode",
+        "type": "group",
+        "style": {
+          "width": 1183.827275761751,
+          "height": 276.1437244387648,
+          "borderColor": "#f97316",
+          "backgroundColor": "#ffedd5"
+        },
+        "disabled": false,
+        "position": {
+          "x": -122.9326584958318,
+          "y": -379.6303011932484
+        },
+        "parameters": {},
+        "description": "This workflow test if with AND mode"
+      },
+      {
+        "id": "group_4010.814896477559-1765136983067-1765137597346",
+        "name": "If with OR Mode",
+        "type": "group",
+        "style": {
+          "width": 1183.827275761751,
+          "height": 276.1437244387648,
+          "borderColor": "#eab308",
+          "backgroundColor": "#fef9c3"
+        },
+        "disabled": false,
+        "position": {
+          "x": -124.4546672327853,
+          "y": -78.89520698073449
+        },
+        "parameters": {},
+        "description": "This workflow test if with OR mode"
+      },
+      {
+        "id": "node-1764953073713",
+        "name": "Manual Trigger",
+        "type": "manual-trigger",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559",
+        "position": {
+          "x": 25,
+          "y": 89.4537437566293
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764953116512",
+        "name": "If/Else",
+        "type": "ifElse",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559",
+        "position": {
+          "x": 624.9999999999999,
+          "y": 89.82173846782239
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "simple",
+          "condition": {
+            "key": "test",
+            "value": "test1",
+            "expression": "notEqual"
+          },
+          "conditions": [
+            {
+              "values": {
+                "condition": {
+                  "key": "",
+                  "value": "",
+                  "expression": "equal"
+                }
+              }
+            }
+          ],
+          "combineGroups": "AND",
+          "conditionGroups": [
+            {
+              "values": {
+                "conditions": [
+                  {
+                    "values": {
+                      "condition": {
+                        "key": "",
+                        "value": "",
+                        "expression": "equal"
+                      }
+                    }
+                  }
+                ],
+                "groupOperation": "OR"
+              }
+            }
+          ],
+          "combineOperation": "AND"
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764973933069",
+        "name": "JSON 1",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559",
+        "position": {
+          "x": 968.9366325441508,
+          "y": 25
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764974016571",
+        "name": "JSON 2",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559",
+        "position": {
+          "x": 974.8272757617505,
+          "y": 193.1437244387648
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765053371548",
+        "name": "Delay",
+        "type": "delay",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559",
+        "position": {
+          "x": 325,
+          "y": 89.4537437566293
+        },
+        "settings": {},
+        "parameters": {
+          "name": "Delay",
+          "amount": 10,
+          "resumeOn": "afterDelay",
+          "timeUnit": "seconds"
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764953073713-1765136983067",
+        "name": "Manual Trigger 1",
+        "type": "manual-trigger",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067",
+        "position": {
+          "x": 14.66171480502669,
+          "y": 110.1303141465759
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764953116512-1765136983067",
+        "name": "IF",
+        "type": "ifElse",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559-1765136983067",
+        "position": {
+          "x": 583.0905636367047,
+          "y": 108.4429527512825
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "combine",
+          "condition": {
+            "key": "test",
+            "value": "test1",
+            "expression": "notEqual"
+          },
+          "conditions": [
+            {
+              "id": "item_1765137094484_0",
+              "values": {
+                "values": {
+                  "condition": {
+                    "key": "",
+                    "value": "",
+                    "expression": "equal"
+                  }
+                },
+                "condition": {
+                  "key": "={{$node[\"X=0 AND Y=0\"].X}}",
+                  "value": "0",
+                  "expression": "equal"
+                }
+              }
+            },
+            {
+              "id": "item_1765137188084_ml4s8ub7z",
+              "values": {
+                "condition": {
+                  "key": "={{$node[\"X=0 AND Y=0\"].Y}}",
+                  "value": "0",
+                  "expression": "equal"
+                }
+              }
+            }
+          ],
+          "combineGroups": "AND",
+          "conditionGroups": [
+            {
+              "values": {
+                "conditions": [
+                  {
+                    "values": {
+                      "condition": {
+                        "key": "",
+                        "value": "",
+                        "expression": "equal"
+                      }
+                    }
+                  }
+                ],
+                "groupOperation": "OR"
+              }
+            }
+          ],
+          "combineOperation": "AND"
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764973933069-1765136983067",
+        "name": "JSON 3",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067",
+        "position": {
+          "x": 968.9366325441508,
+          "y": 25
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764974016571-1765136983067",
+        "name": "JSON 4",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067",
+        "position": {
+          "x": 974.8272757617505,
+          "y": 193.1437244387648
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765137059983",
+        "name": "X=0 AND Y=0",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559-1765136983067",
+        "position": {
+          "x": 320.851301645003,
+          "y": 109.9555828915195
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "keyValue",
+          "jsonData": "",
+          "keyValuePairs": [
+            {
+              "id": "item_1765137068759_zoamhd8ej",
+              "values": {
+                "keyValue": {
+                  "key": "X",
+                  "value": "0"
+                }
+              }
+            },
+            {
+              "id": "item_1765137079118_1c5owpkl7",
+              "values": {
+                "keyValue": {
+                  "key": "Y",
+                  "value": "0"
+                }
+              }
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764953073713-1765136983067-1765137597346",
+        "name": "Manual Trigger 3",
+        "type": "manual-trigger",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067-1765137597346",
+        "position": {
+          "x": 14.66171480502669,
+          "y": 110.1303141465759
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764953116512-1765136983067-1765137597346",
+        "name": "IF ",
+        "type": "ifElse",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559-1765136983067-1765137597346",
+        "position": {
+          "x": 583.0905636367047,
+          "y": 108.4429527512825
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "combine",
+          "condition": {
+            "key": "test",
+            "value": "test1",
+            "expression": "notEqual"
+          },
+          "conditions": [
+            {
+              "id": "item_1765137094484_0",
+              "values": {
+                "values": {
+                  "condition": {
+                    "key": "",
+                    "value": "",
+                    "expression": "equal"
+                  }
+                },
+                "condition": {
+                  "key": "={{$node[\"X=0 OR Y= 0\"].X}}",
+                  "value": "0",
+                  "expression": "equal"
+                }
+              }
+            },
+            {
+              "id": "item_1765137188084_ml4s8ub7z",
+              "values": {
+                "condition": {
+                  "key": "={{$node[\"X=0 OR Y= 0\"].Y}}",
+                  "value": "0",
+                  "expression": "equal"
+                }
+              }
+            }
+          ],
+          "combineGroups": "AND",
+          "conditionGroups": [
+            {
+              "values": {
+                "conditions": [
+                  {
+                    "values": {
+                      "condition": {
+                        "key": "",
+                        "value": "",
+                        "expression": "equal"
+                      }
+                    }
+                  }
+                ],
+                "groupOperation": "OR"
+              }
+            }
+          ],
+          "combineOperation": "OR"
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764973933069-1765136983067-1765137597346",
+        "name": "JSON 5",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067-1765137597346",
+        "position": {
+          "x": 968.9366325441508,
+          "y": 25
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764974016571-1765136983067-1765137597346",
+        "name": "JSON 6",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_4010.814896477559-1765136983067-1765137597346",
+        "position": {
+          "x": 974.8272757617505,
+          "y": 193.1437244387648
+        },
+        "parameters": {
+          "mode": "json",
+          "jsonData": "{}",
+          "keyValuePairs": []
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765137059983-1765137597346",
+        "name": "X=0 OR Y= 0",
+        "type": "json",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_4010.814896477559-1765136983067-1765137597346",
+        "position": {
+          "x": 320.851301645003,
+          "y": 109.9555828915195
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "keyValue",
+          "jsonData": "",
+          "keyValuePairs": [
+            {
+              "id": "item_1765137068759_zoamhd8ej",
+              "values": {
+                "keyValue": {
+                  "key": "X",
+                  "value": "0"
+                }
+              }
+            },
+            {
+              "id": "item_1765137079118_1c5owpkl7",
+              "values": {
+                "keyValue": {
+                  "key": "Y",
+                  "value": "0"
+                }
+              }
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1764953116512-node-1764973933069-1764973933070",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512",
+        "sourceOutput": "true",
+        "targetNodeId": "node-1764973933069"
+      },
+      {
+        "id": "node-1764953116512-node-1764974016571-1764974016572",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512",
+        "sourceOutput": "false",
+        "targetNodeId": "node-1764974016571"
+      },
+      {
+        "id": "node-1764953073713-node-1765053371548-1765053371550",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953073713",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765053371548"
+      },
+      {
+        "id": "node-1765053371548-node-1764953116512-1765053371552",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765053371548",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764953116512"
+      },
+      {
+        "id": "node-1764953116512-node-1764973933069-1764973933070-1765136983067",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512-1765136983067",
+        "sourceOutput": "true",
+        "targetNodeId": "node-1764973933069-1765136983067"
+      },
+      {
+        "id": "node-1764953116512-node-1764974016571-1764974016572-1765136983067",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512-1765136983067",
+        "sourceOutput": "false",
+        "targetNodeId": "node-1764974016571-1765136983067"
+      },
+      {
+        "id": "node-1764953073713-1765136983067-node-1765137059983-1765137059985",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953073713-1765136983067",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765137059983"
+      },
+      {
+        "id": "node-1765137059983-node-1764953116512-1765136983067-1765137062206",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765137059983",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764953116512-1765136983067"
+      },
+      {
+        "id": "node-1764953116512-node-1764973933069-1764973933070-1765136983067-1765137597346",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512-1765136983067-1765137597346",
+        "sourceOutput": "true",
+        "targetNodeId": "node-1764973933069-1765136983067-1765137597346"
+      },
+      {
+        "id": "node-1764953116512-node-1764974016571-1764974016572-1765136983067-1765137597346",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953116512-1765136983067-1765137597346",
+        "sourceOutput": "false",
+        "targetNodeId": "node-1764974016571-1765136983067-1765137597346"
+      },
+      {
+        "id": "node-1764953073713-1765136983067-node-1765137059983-1765137059985-1765137597346",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764953073713-1765136983067-1765137597346",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765137059983-1765137597346"
+      },
+      {
+        "id": "node-1765137059983-node-1764953116512-1765136983067-1765137062206-1765137597346",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765137059983-1765137597346",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764953116512-1765136983067-1765137597346"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "IfElse Node Test",
+      "lastTitleUpdate": "2025-12-08T14:23:51.961Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "3103dfe"
+}

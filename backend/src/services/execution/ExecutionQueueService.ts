@@ -1,4 +1,5 @@
 import { positiveSetting } from "./Limits";
+import { durableNode } from "./DurableNodes";
 import { trace } from "../../utils/diagnostics";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
 import { getRedisClient } from "../../config/redis";
@@ -270,7 +271,7 @@ export class ExecutionQueueService {
     } = options;
 
     assertQueueGraph(nodes, connections, triggerNodeId);
-    if (nodes.some(n => n.type === "wait") && (!saveToDatabase || singleNodeMode || !options.captureSnapshot)) {
+    if (nodes.some(n => durableNode(n.type)) && (!saveToDatabase || singleNodeMode || !options.captureSnapshot)) {
       throw new Error("Wait requires a saved workflow execution");
     }
     let releaseQuota: (() => Promise<void>) | undefined;

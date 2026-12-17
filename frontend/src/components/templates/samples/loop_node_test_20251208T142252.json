@@ -1,0 +1,138 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-08T14:22:52.667Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "Loop Node Test",
+    "name": "Loop Node Test",
+    "description": "",
+    "nodes": [
+      {
+        "id": "node-1764975955729",
+        "name": "Click",
+        "type": "manual-trigger",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": -36.16615604882232,
+          "y": 378.792195802453
+        },
+        "settings": {},
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764975967663",
+        "name": "Loop",
+        "type": "loop",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 401.1227631376673,
+          "y": 378.6401906198235
+        },
+        "settings": {},
+        "parameters": {
+          "loopOver": "repeat",
+          "batchSize": 1,
+          "fieldName": "",
+          "repeatTimes": 5
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764975999150",
+        "name": "Data Preview",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 718.9077518151752,
+          "y": 45.81191159620903
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764976047525",
+        "name": "Data Preview 1",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 716.6434416926292,
+          "y": 464.1726839189351
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1764975955729-node-1764975967663-1764975967664",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975955729",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764975967663"
+      },
+      {
+        "id": "node-1764975967663-node-1764976047525-1764976047527",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975967663",
+        "sourceOutput": "done",
+        "targetNodeId": "node-1764976047525"
+      },
+      {
+        "id": "node-1764975967663-node-1764975999150-1765037408473",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764975967663",
+        "sourceOutput": "loop",
+        "targetNodeId": "node-1764975999150"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "Loop Node Test",
+      "lastTitleUpdate": "2025-12-08T14:22:49.094Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "6eee418c"
+}

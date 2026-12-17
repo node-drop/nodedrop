@@ -1,0 +1,317 @@
+components:
+  schemas:
+    # ============================================================================
+    # Execution Schemas
+    # ============================================================================
+
+    Execution:
+      type: object
+      required:
+        - id
+        - workflowId
+        - status
+      properties:
+        id:
+          type: string
+          description: Unique execution identifier
+          example: exec_abc123
+        workflowId:
+          type: string
+          description: ID of the workflow being executed
+          example: wf_xyz789
+        workspaceId:
+          type: string
+          description: Workspace ID
+          example: ws_abc123
+          nullable: true
+        environment:
+          type: string
+          enum: [DEVELOPMENT, STAGING, PRODUCTION]
+          default: DEVELOPMENT
+          description: Execution environment
+        status:
+          type: string
+          enum: [RUNNING, SUCCESS, ERROR, CANCELLED, PAUSED, TIMEOUT]
+          description: Current execution status
+          example: SUCCESS
+        startedAt:
+          type: string
+          format: date-time
+          description: Execution start time
+          example: "2024-01-15T10:30:00Z"
+        finishedAt:
+          type: string
+          format: date-time
+          description: Execution finish time
+          example: "2024-01-15T10:35:00Z"
+          nullable: true
+        pausedAt:
+          type: string
+          format: date-time
+          description: Time when execution was paused
+          nullable: true
+        resumedAt:
+          type: string
+          format: date-time
+          description: Time when execution was resumed
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          description: Time when execution was cancelled
+          nullable: true
+        triggerData:
+          type: object
+          description: Input data that triggered the execution
+          additionalProperties: true
+        error:
+          type: object
+          description: Error details if execution failed
+          nullable: true
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+            stack:
+              type: string
+        executionType:
+          type: string
+          default: workflow
+          description: Type of execution
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Execution progress percentage
+          example: 75
+        workflowSnapshot:
+          type: object
+          description: Snapshot of workflow at execution time
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ExecutionProgress:
+      type: object
+      properties:
+        executionId:
+          type: string
+          example: exec_abc123
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 75
+        status:
+          type: string
+          enum: [RUNNING, SUCCESS, ERROR, CANCELLED, PAUSED]
+        totalNodes:
+          type: integer
+          example: 10
+        completedNodes:
+          type: integer
+          example: 7
+        failedNodes:
+          type: integer
+          example: 1
+        currentNode:
+          type: string
+          example: node_123
+          nullable: true
+
+    ExecutionStats:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total executions
+          example: 150
+        successful:
+          type: integer
+          description: Successful executions
+          example: 120
+        failed:
+          type: integer
+          description: Failed executions
+          example: 25
+        running:
+          type: integer
+          description: Currently running executions
+          example: 5
+        successRate:
+          type: number
+          format: float
+          description: Success rate percentage
+          example: 80.0
+        averageDuration:
+          type: number
+          format: float
+          description: Average execution duration in seconds
+          example: 45.5
+
+    ScheduledExecution:
+      type: object
+      properties:
+        workflowId:
+          type: string
+          example: wf_abc123
+        workflowName:
+          type: string
+          example: Daily Report
+        nextExecutions:
+          type: array
+          items:
+            type: object
+            properties:
+              scheduledAt:
+                type: string
+                format: date-time
+                example: "2024-01-16T09:00:00Z"
+              triggerId:
+                type: string
+                example: trigger_123
+              triggerType:
+                type: string
+                example: schedule
+
+    PausedExecution:
+      type: object
+      properties:
+        executionId:
+          type: string
+          example: exec_abc123
+        workflowId:
+          type: string
+          example: wf_xyz789
+        nodeId:
+          type: string
+          example: node_456
+        waitId:
+          type: string
+          example: wait_789
+        waitType:
+          type: string
+          enum: [webhook, timer, manual]
+        status:
+          type: string
+          example: PAUSED
+        resumeUrl:
+          type: string
+          format: uri
+          example: http://localhost:4000/webhook/wait/wait_789/resume
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          example: Waiting for webhook
+
+    QueueStats:
+      type: object
+      properties:
+        waiting:
+          type: integer
+          description: Jobs waiting in queue
+          example: 5
+        active:
+          type: integer
+          description: Currently processing jobs
+          example: 2
+        completed:
+          type: integer
+          description: Completed jobs
+          example: 150
+        failed:
+          type: integer
+          description: Failed jobs
+          example: 10
+        delayed:
+          type: integer
+          description: Delayed jobs
+          example: 3
+
+    # ============================================================================
+    # Request/Response Schemas
+    # ============================================================================
+
+    ExecuteWorkflowRequest:
+      type: object
+      required:
+        - workflowId
+      properties:
+        workflowId:
+          type: string
+          description: ID of workflow to execute
+          example: wf_abc123
+        triggerData:
+          type: object
+          description: Input data for the workflow
+          additionalProperties: true
+          example:
+            userId: user_123
+            email: user@example.com
+        options:
+          type: object
+          properties:
+            environment:
+              type: string
+              enum: [DEVELOPMENT, STAGING, PRODUCTION]
+              default: DEVELOPMENT
+        triggerNodeId:
+          type: string
+          description: Specific trigger node to use
+          example: node_trigger_123
+          nullable: true
+        workflowData:
+          type: object
+          description: Optional workflow data override
+          additionalProperties: true
+        nodeId:
+          type: string
+          description: For single node execution
+          nullable: true
+        inputData:
+          type: object
+          description: Input data for single node execution
+          nullable: true
+        parameters:
+          type: object
+          description: Parameters for single node execution
+          nullable: true
+        mode:
+          type: string
+          enum: [workflow, single]
+          default: workflow
+          description: Execution mode
+
+    ExecutionListResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Execution'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ExecutionResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/Execution'

@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-08T14:22:24.581Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "Switch Rule Mode",
+    "name": "Switch Rule Mode",
+    "description": "",
+    "nodes": [
+      {
+        "id": "node-1764976650797",
+        "name": "Data Preview",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 1090.078186082877,
+          "y": -206.8647380766224
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764976650797-1764976661967",
+        "name": "Data Preview 1",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 1100,
+          "y": 250
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765023012572",
+        "name": "JSON",
+        "type": "json",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 400,
+          "y": 150
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "keyValue",
+          "jsonData": "{}",
+          "keyValuePairs": [
+            {
+              "id": "item_1765023039764_rkzpci8ua",
+              "values": {
+                "keyValue": {
+                  "key": "route",
+                  "value": "1"
+                }
+              }
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1765023019710",
+        "name": "Manual Trigger",
+        "type": "manual-trigger",
+        "disabled": false,
+        "position": {
+          "x": 50,
+          "y": 150
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765035692131",
+        "name": "Switch",
+        "type": "switch",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 750,
+          "y": 150
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "rules",
+          "rules": [
+            {
+              "id": "item_1765035696481_0",
+              "values": {
+                "values": {
+                  "condition": {
+                    "key": "",
+                    "value": "",
+                    "expression": "equal"
+                  }
+                },
+                "condition": {
+                  "key": "={{$node[\"JSON\"].route}}",
+                  "value": "1",
+                  "expression": "equal"
+                }
+              }
+            },
+            {
+              "id": "item_1765035696481_1",
+              "values": {
+                "values": {
+                  "condition": {
+                    "key": "",
+                    "value": "",
+                    "expression": "equal"
+                  }
+                },
+                "condition": {
+                  "key": "={{$node[\"JSON\"].route}}",
+                  "value": "2",
+                  "expression": "equal"
+                }
+              }
+            }
+          ],
+          "outputExpression": "0"
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1765023019710-node-1765023012572-1765023027556",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765023019710",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765023012572"
+      },
+      {
+        "id": "node-1765023012572-node-1765035692131-1765035695265",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765023012572",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765035692131"
+      },
+      {
+        "id": "node-1765035692131-node-1764976650797-1765035721985",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765035692131",
+        "sourceOutput": "output0",
+        "targetNodeId": "node-1764976650797"
+      },
+      {
+        "id": "node-1765035692131-node-1764976650797-1764976661967-1765035723897",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765035692131",
+        "sourceOutput": "output1",
+        "targetNodeId": "node-1764976650797-1764976661967"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "Switch Rule Mode",
+      "lastTitleUpdate": "2025-12-08T14:20:27.421Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "74d37b08"
+}

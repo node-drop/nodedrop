@@ -47,6 +47,74 @@ router.put("/notifications/failures", requireAuth, requireWorkspace,
     res.json({ success: true, data: { enabled } });
   }));
 
+/**
+ * @swagger
+ * /executions:
+ *   post:
+ *     summary: Execute a workflow
+ *     description: Start a new workflow execution or execute a single node
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - workflowId
+ *             properties:
+ *               workflowId:
+ *                 type: string
+ *                 description: Workflow ID to execute
+ *               triggerData:
+ *                 type: object
+ *                 description: Input data for the workflow
+ *                 additionalProperties: true
+ *               options:
+ *                 type: object
+ *                 description: Execution options
+ *               triggerNodeId:
+ *                 type: string
+ *                 description: Specific trigger node to use
+ *               nodeId:
+ *                 type: string
+ *                 description: Execute single node (optional)
+ *               inputData:
+ *                 type: object
+ *                 description: Input data for single node execution
+ *               parameters:
+ *                 type: object
+ *                 description: Parameters for single node execution
+ *               mode:
+ *                 type: string
+ *                 enum: [workflow, single]
+ *                 default: workflow
+ *           example:
+ *             workflowId: wf_abc123
+ *             triggerData:
+ *               userId: user_123
+ *               email: user@example.com
+ *     responses:
+ *       201:
+ *         description: Execution started
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Execution'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.post(
   "/",
   requireAuth,
@@ -143,6 +211,48 @@ router.post(
   })
 );
 
+/**
+ * @swagger
+ * /executions/scheduled:
+ *   get:
+ *     summary: Get scheduled executions
+ *     description: Retrieve upcoming scheduled workflow executions
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: limit
+ *         in: query
+ *         description: Number of upcoming executions per workflow
+ *         schema:
+ *           type: integer
+ *           default: 5
+ *       - name: workflowId
+ *         in: query
+ *         description: Filter by specific workflow
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Scheduled executions
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     totalWorkflows:
+ *                       type: integer
+ *                     scheduledExecutions:
+ *                       type: array
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/scheduled",
   requireAuth,
@@ -221,6 +331,45 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /executions/paused:
+ *   get:
+ *     summary: Get paused executions
+ *     description: Retrieve executions that are currently paused/waiting
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: workflowId
+ *         in: query
+ *         required: true
+ *         description: Workflow ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Paused executions
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     pausedExecutions:
+ *                       type: array
+ *                     total:
+ *                       type: integer
+ *       400:
+ *         description: Missing workflow ID
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/paused",
   requireAuth,
@@ -285,6 +434,61 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /executions:
+ *   get:
+ *     summary: List executions
+ *     description: Retrieve a paginated list of workflow executions
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - $ref: '#/components/parameters/page'
+ *       - $ref: '#/components/parameters/limit'
+ *       - name: workflowId
+ *         in: query
+ *         description: Filter by workflow ID
+ *         schema:
+ *           type: string
+ *       - name: status
+ *         in: query
+ *         description: Filter by execution status
+ *         schema:
+ *           type: string
+ *           enum: [RUNNING, SUCCESS, ERROR, CANCELLED, PAUSED, TIMEOUT]
+ *       - name: startedAfter
+ *         in: query
+ *         description: Filter executions started after this date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - name: startedBefore
+ *         in: query
+ *         description: Filter executions started before this date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *     responses:
+ *       200:
+ *         description: List of executions
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Execution'
+ *                 pagination:
+ *                   $ref: '#/components/schemas/PaginationMeta'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/",
   requireAuth,
@@ -332,6 +536,40 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /executions/{id}:
+ *   get:
+ *     summary: Get execution by ID
+ *     description: Retrieve detailed information about a specific execution
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Execution ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Execution details
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Execution'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Execution not found
+ */
 router.get(
   "/:id",
   requireAuth,
@@ -400,6 +638,42 @@ router.delete(
   })
 );
 
+/**
+ * @swagger
+ * /executions/{id}/cancel:
+ *   post:
+ *     summary: Cancel execution
+ *     description: Cancel a running workflow execution
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Execution ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Execution cancelled
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: object
+ *       400:
+ *         description: Cannot cancel execution
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Execution not found
+ */
 router.post(
   "/:id/cancel",
   requireAuth,
@@ -430,6 +704,42 @@ router.post(
   })
 );
 
+/**
+ * @swagger
+ * /executions/{id}/retry:
+ *   post:
+ *     summary: Retry execution
+ *     description: Retry a failed workflow execution
+ *     tags: [Executions]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: id
+ *         in: path
+ *         required: true
+ *         description: Execution ID
+ *         schema:
+ *           type: string
+ *     responses:
+ *       201:
+ *         description: Execution retried
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   $ref: '#/components/schemas/Execution'
+ *       400:
+ *         description: Cannot retry execution
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ *       404:
+ *         description: Execution not found
+ */
 router.post(
   "/:id/retry",
   requireAuth,

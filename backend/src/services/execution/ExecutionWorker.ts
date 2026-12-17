@@ -1,5 +1,6 @@
 import { measure } from "../../utils/timings";
 import { DeadlineError, workflowTimeout, positiveSetting } from "./Limits";
+import { durableNode } from "./DurableNodes";
 import { drainWorker } from "../../utils/drainWorker";
 import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
 import { claimPause, persistPause, readPause } from "./WaitLifecycle";
@@ -346,7 +347,7 @@ export class ExecutionWorker {
           }) : undefined;
           const active = !polling || (Array.isArray(source?.nodes) && source.nodes.some(n =>
             n.id === node?.id && n.type === node.type && !n.disabled));
-          if (active && !redelivery && preview && node && node.type !== "wait" && options.workspaceId &&
+          if (active && !redelivery && preview && node && !durableNode(node.type) && options.workspaceId &&
               Date.now() < preview.expiresAt && await canRunInWorkspace(userId, options.workspaceId) &&
               await this.nodeService!.canAccessNode(node.type, options.workspaceId)) {
             const result = await this.nodeService!.executeNode(node.type, node.parameters, triggerData,
@@ -783,7 +784,7 @@ export class ExecutionWorker {
 
 
       if (await cancelled()) return;
-      if (node.type === "wait" && nodeExecution && ExecutionPauseError.isExecutionPauseError(error)) {
+      if (durableNode(node.type) && nodeExecution && ExecutionPauseError.isExecutionPauseError(error)) {
         await WaitStateManager.saveExecutionState({
           waitId: error.waitId, executionId, pausedAtNodeId: nodeId,
           context: {

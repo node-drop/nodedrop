@@ -1,3 +1,4 @@
+import { durableNode } from "./DurableNodes";
 import { and, eq, inArray } from "drizzle-orm";
 import type { StoredExecutionState } from "../../db/schema/scheduled-waits";
 import { db } from "../../db/client";
@@ -68,7 +69,7 @@ export async function readPause(waitId: string) {
   const snapshot = run.workflowSnapshot;
   if (!wait.userId || !run.workspaceId || !isStoredState(wait.executionState) ||
       run.snapshotVersion !== RUN_SNAPSHOT_VERSION || !isRunSnapshot(snapshot) ||
-      !snapshot.nodes.some(n => n.id === wait.nodeId && n.type === "wait")) {
+      !snapshot.nodes.some(n => n.id === wait.nodeId && durableNode(n.type))) {
     await stopPausedRun(run.id, "Wait has no valid execution snapshot", waitId);
     return;
   }
@@ -80,6 +81,16 @@ export type Pause = NonNullable<Awaited<ReturnType<typeof readPause>>>;
 export async function claimPause(pause: Pause, webhookData?: unknown) {
   const { wait, run, userId, workspaceId } = pause;
   const data = WaitStateManager.createWaitNodeOutput(wait.id, wait.inputData, webhookData);
+  if ((wait.webhookOptions as any)?.authConfig?.type === "internal") {
+    const {query}=await import("../../nodes/Automation/records")
+    const [job]=await query("select kind,status,result from automation_jobs where workspace=$1 and id=$2",[workspaceId,wait.id])
+    if (!job || job.status!=="completed" || wait.resumeAt <= new Date()) return
+    for(const item of data.main){
+      item.json.jobResult=job.result
+      item.json.jobId=wait.id
+    }
+    data.metadata.nodeType=job.kind
+  }
   const resumed = await db.transaction(async tx => {
     const now = new Date();
     const changed = await tx.update(executions)

@@ -115,6 +115,12 @@ export async function verifyBrowser({ origin, account, flow, job, startWorker, c
     row = rowFor(job.executionId);
     await row.getByRole("cell").first().getByText(/^queued$/i).waitFor();
     console.log("Browser cancelled a queued run and retried its saved snapshot");
+    let releaseQueued;
+    if (process.argv.includes("--reconnect")) {
+      step = "offline and out-of-order polling";
+      const { holdQueuedResponse } = await import("../staging-drills.mjs");
+      releaseQueued = await holdQueuedResponse(page, job.executionId);
+    }
     step = "worker recovery";
     startWorker();
     for (let i = 0; i < 50; i++) {
@@ -126,6 +132,7 @@ export async function verifyBrowser({ origin, account, flow, job, startWorker, c
     assert.equal(result.nodeExecutions.length, 1);
     step = "completed history";
     await row.getByRole("cell").first().getByText(/^success$/i).waitFor();
+    if (releaseQueued) await releaseQueued(row);
     await page.reload();
     await page.getByText(flow.name, { exact: true }).first().waitFor();
     assert.equal(result.retryOf, source);

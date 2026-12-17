@@ -110,12 +110,13 @@ export async function getMigrationStatus(): Promise<MigrationStatus[]> {
     SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at
   `);
   // Drizzle stores journal timestamps, not filenames. The original staging
-  // retry entry can remain alongside its later, canonical replay.
+  // retry and template automation entries can coexist with canonical replays.
+  const legacy = new Map([[1766759615642, "0005_execution_retry"], [1766759615643, "0006_automation"]]);
   return result.rows.map(row => {
     const timestamp = Number(row.created_at);
     const entry = journal.find(item => item.when === timestamp);
     return {
-      name: entry?.tag ?? (timestamp === 1766759615642 ? "0005_execution_retry" : "unknown"),
+      name: entry?.tag ?? legacy.get(timestamp) ?? "unknown",
       hash: String(row.hash),
       applied: true,
       appliedAt: new Date(timestamp),

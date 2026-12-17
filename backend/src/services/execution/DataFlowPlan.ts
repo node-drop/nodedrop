@@ -1,3 +1,4 @@
+import { durableNode } from "./DurableNodes";
 type Step = { id: string; type: string; parameters?: Record<string, unknown> };
 type Link = {
   sourceNodeId: string;
@@ -50,7 +51,7 @@ export function planDataFlow(nodes: Step[], connections: Link[], start: string) 
     incoming.get(to)!.push(link);
     outgoing.get(from)!.push(to);
   }
-  const hasWait = nodes.some(n => n.type === "wait");
+  const hasWait = nodes.some(n => durableNode(n.type));
   const loops = nodes.filter(n => n.type === "loop");
   const loop = loops[0];
   if (loops.length > 1 || (loop && hasWait)) throw new Error("Nested loops and waits in loops are unsupported");

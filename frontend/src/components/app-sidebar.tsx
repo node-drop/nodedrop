@@ -46,6 +46,7 @@ import {
   Database,
   Home,
   Key,
+  LayoutTemplate,
   Maximize,
   Monitor,
   Moon,
@@ -79,6 +80,12 @@ const data = {
       title: "All Workflows",
       url: "#",
       icon: Workflow,
+      isActive: false,
+    },
+    {
+      title: "Templates",
+      url: "/templates",
+      icon: LayoutTemplate,
       isActive: false,
     },
     {

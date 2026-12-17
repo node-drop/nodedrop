@@ -1,0 +1,221 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-08T14:22:38.092Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "Switch Expression Mode",
+    "name": "Switch Expression Mode",
+    "description": "",
+    "nodes": [
+      {
+        "id": "node-1765037028696",
+        "name": "Manual Trigger",
+        "type": "manual-trigger",
+        "disabled": false,
+        "position": {
+          "x": 555,
+          "y": 184.3333333333333
+        },
+        "parameters": {
+          "defaultData": "{}",
+          "description": "",
+          "maxDataSize": 1048576,
+          "validateData": true,
+          "allowCustomData": false
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765037039102",
+        "name": "JSON",
+        "type": "json",
+        "disabled": false,
+        "mockData": null,
+        "position": {
+          "x": 855,
+          "y": 184.3333333333333
+        },
+        "settings": {},
+        "parameters": {
+          "mode": "json",
+          "jsonData": [
+            {
+              "title": "Fix critical bug",
+              "taskId": "T-001",
+              "priority": 0
+            },
+            {
+              "title": "Update docs",
+              "taskId": "T-002",
+              "priority": 2
+            },
+            {
+              "title": "Review PR",
+              "taskId": "T-003",
+              "priority": 1
+            }
+          ],
+          "keyValuePairs": []
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1765037046190",
+        "name": "Switch",
+        "type": "switch",
+        "disabled": false,
+        "position": {
+          "x": 1129.666666666667,
+          "y": 184.3333333333333
+        },
+        "parameters": {
+          "mode": "expression",
+          "rules": [
+            {
+              "values": {
+                "condition": {
+                  "key": "",
+                  "value": "",
+                  "expression": "equal"
+                }
+              }
+            },
+            {
+              "values": {
+                "condition": {
+                  "key": "",
+                  "value": "",
+                  "expression": "equal"
+                }
+              }
+            }
+          ],
+          "outputsCount": 3,
+          "outputExpression": "priority"
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765037166845",
+        "name": "Data Preview",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 1463.069010417187,
+          "y": -377.2429561925411
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765037190084",
+        "name": "Data Preview 1",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 1465.089965839201,
+          "y": 18.55627327761679
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1765037190084-1765037205980",
+        "name": "Data Preview 2",
+        "type": "data-preview",
+        "disabled": false,
+        "position": {
+          "x": 1465.673787936029,
+          "y": 436.413639852148
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1765037028696-node-1765037039102-1765037039103",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765037028696",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765037039102"
+      },
+      {
+        "id": "node-1765037039102-node-1765037046190-1765037046191",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765037039102",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1765037046190"
+      },
+      {
+        "id": "node-1765037046190-node-1765037166845-1765037166847",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765037046190",
+        "sourceOutput": "output0",
+        "targetNodeId": "node-1765037166845"
+      },
+      {
+        "id": "node-1765037046190-node-1765037190084-1765037190086",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765037046190",
+        "sourceOutput": "output1",
+        "targetNodeId": "node-1765037190084"
+      },
+      {
+        "id": "node-1765037046190-node-1765037190084-1765037205980-1765037214899",
+        "targetInput": "main",
+        "sourceNodeId": "node-1765037046190",
+        "sourceOutput": "output2",
+        "targetNodeId": "node-1765037190084-1765037205980"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "Switch Expression Mode",
+      "lastTitleUpdate": "2025-12-08T14:22:35.759Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "1d1745de"
+}

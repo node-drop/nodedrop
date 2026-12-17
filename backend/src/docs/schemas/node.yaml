@@ -1,0 +1,258 @@
+components:
+  schemas:
+    # ============================================================================
+    # Node Schemas
+    # ============================================================================
+
+    NodeType:
+      type: object
+      required:
+        - name
+        - displayName
+        - description
+      properties:
+        name:
+          type: string
+          description: Unique node type identifier
+          example: http-request
+        displayName:
+          type: string
+          description: Human-readable node name
+          example: HTTP Request
+        description:
+          type: string
+          description: Node description
+          example: Make HTTP requests to any URL
+        icon:
+          type: string
+          description: Icon identifier or file reference
+          example: file:http.svg
+        group:
+          type: array
+          items:
+            type: string
+          description: Node categories
+          example: ["communication", "api"]
+        version:
+          type: integer
+          description: Node version
+          example: 1
+        inputs:
+          type: array
+          description: Input connection points
+          items:
+            type: string
+          example: ["main"]
+        outputs:
+          type: array
+          description: Output connection points
+          items:
+            type: string
+          example: ["main"]
+        properties:
+          type: array
+          description: Node configuration properties
+          items:
+            $ref: '#/components/schemas/NodeProperty'
+        credentials:
+          type: array
+          description: Required credentials
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              displayName:
+                type: string
+              required:
+                type: boolean
+        isCore:
+          type: boolean
+          description: Whether this is a core node
+          default: false
+        workspaceId:
+          type: string
+          description: Workspace ID for custom nodes
+          nullable: true
+
+    NodeProperty:
+      type: object
+      required:
+        - name
+        - displayName
+        - type
+      properties:
+        name:
+          type: string
+          description: Property identifier
+          example: url
+        displayName:
+          type: string
+          description: Human-readable property name
+          example: URL
+        type:
+          type: string
+          enum: [string, number, boolean, options, collection, json]
+          description: Property data type
+        default:
+          description: Default value
+        required:
+          type: boolean
+          default: false
+        description:
+          type: string
+          description: Property description
+        placeholder:
+          type: string
+          description: Placeholder text
+        options:
+          type: array
+          description: Available options for 'options' type
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              value:
+                type: string
+        displayOptions:
+          type: object
+          description: Conditional display rules
+          additionalProperties: true
+
+    NodeCategory:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Category identifier
+          example: communication
+        displayName:
+          type: string
+          description: Human-readable category name
+          example: Communication
+        count:
+          type: integer
+          description: Number of nodes in category
+          example: 15
+
+    NodeExecutionResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            output:
+              type: array
+              description: Node output data
+              items:
+                type: array
+                items:
+                  type: object
+            executionTime:
+              type: number
+              description: Execution time in milliseconds
+              example: 150
+        error:
+          type: object
+          nullable: true
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+
+    NodeLoadOptionsResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          description: Dynamic options loaded from the node
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                description: Option display name
+              value:
+                type: string
+                description: Option value
+
+    # ============================================================================
+    # Request/Response Schemas
+    # ============================================================================
+
+    NodeExecuteRequest:
+      type: object
+      properties:
+        parameters:
+          type: object
+          description: Node parameters
+          additionalProperties: true
+          example:
+            url: https://api.example.com/data
+            method: GET
+        inputData:
+          type: object
+          description: Input data for the node
+          properties:
+            main:
+              type: array
+              items:
+                type: array
+                items:
+                  type: object
+          example:
+            main: [[{ json: { id: 1 } }]]
+        credentials:
+          type: object
+          description: Credentials for the node
+          additionalProperties: true
+
+    NodeLoadOptionsRequest:
+      type: object
+      required:
+        - method
+      properties:
+        method:
+          type: string
+          description: Load options method name
+          example: getChannels
+        parameters:
+          type: object
+          description: Current node parameters
+          additionalProperties: true
+        credentials:
+          type: object
+          description: Credentials for loading options
+          additionalProperties: true
+
+    NodeListResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeType'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    NodeCategoriesResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeCategory'

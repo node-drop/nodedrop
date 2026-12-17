@@ -1,0 +1,251 @@
+{
+  "version": "1.0.0",
+  "exportedAt": "2025-12-10T09:45:20.153Z",
+  "exportedBy": "workflow-editor",
+  "workflow": {
+    "title": "AI Agent Node Test",
+    "name": "AI Agent Node Test",
+    "description": "",
+    "nodes": [
+      {
+        "id": "group_8210.439490572102",
+        "name": "Chat Agent",
+        "type": "group",
+        "style": {
+          "width": 1125,
+          "height": 539
+        },
+        "disabled": false,
+        "position": {
+          "x": -69.21985563139486,
+          "y": -124.47211524025
+        },
+        "parameters": {}
+      },
+      {
+        "id": "node-1764100710873",
+        "name": "AI Agent",
+        "type": "ai-agent",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 448.839627219516,
+          "y": 188.1155584620859
+        },
+        "settings": {},
+        "parameters": {
+          "name": "AI Agent",
+          "options": {
+            "toolChoice": "auto",
+            "outputFormat": "json",
+            "outputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer\": {\n      \"type\": \"string\",\n      \"description\": \"The main answer\"\n    }\n  },\n  \"required\": [\"answer\"]\n}"
+          },
+          "userMessage": "={{$node[\"Chat\"].message}}",
+          "systemPrompt": "you are helping assistant",
+          "maxIterations": 10
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764100757392",
+        "name": "Chat",
+        "type": "chat",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 27,
+          "y": 65
+        },
+        "settings": {},
+        "parameters": {
+          "name": "AI Chat",
+          "aiModel": "gpt-4o-mini",
+          "chatUrl": "5ee4b952-6f2e-45a7-8759-5da249615fdb",
+          "options": {},
+          "aiService": "none",
+          "chatTitle": "AI Assistant",
+          "maxTokens": 1000,
+          "isExpanded": true,
+          "acceptInput": false,
+          "bubbleColor": "#3b82f6",
+          "headerColor": "#1f2937",
+          "temperature": 0.7,
+          "userMessage": "where is amsterdam?",
+          "widgetTheme": "light",
+          "systemPrompt": "You are a helpful AI assistant.",
+          "welcomeMessage": "Hello! How can I help you today?",
+          "widgetPosition": "bottom-right",
+          "chatDescription": "",
+          "placeholderText": "Type your message...",
+          "widgetEmbedCode": "",
+          "conversationHistory": [
+            {
+              "id": "cc3fe1ba-ac60-4633-8263-30db56bf938a-user",
+              "role": "user",
+              "content": "where is amsterdam?",
+              "timestamp": "2025-12-09T15:52:35.303Z"
+            },
+            {
+              "id": "cc3fe1ba-ac60-4633-8263-30db56bf938a-assistant",
+              "role": "assistant",
+              "content": "Amsterdam is the capital city of the Netherlands, located in the western part of the country. It is situated in the province of North Holland, along the banks of the IJ River and is known for its historic canals, museums, and vibrant culture.",
+              "timestamp": "2025-12-09T15:52:35.316Z"
+            }
+          ]
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1764101209403",
+        "name": "Data Preview",
+        "type": "data-preview",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 736.0428419954632,
+          "y": 76.09828310056271
+        },
+        "parameters": {
+          "maxLines": 100,
+          "appendMode": false,
+          "isExpanded": true,
+          "autoCollapse": false,
+          "previewFormat": "json",
+          "previewSource": "all",
+          "showTimestamp": true,
+          "maxHistoryItems": 10
+        },
+        "credentials": []
+      },
+      {
+        "id": "node-1764170155519",
+        "name": "Window Memory",
+        "type": "window-memory",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 619.4868744030352,
+          "y": 401.8161988860518
+        },
+        "settings": {},
+        "parameters": {
+          "name": "Window Memory",
+          "sessionId": "default",
+          "maxMessages": 1
+        },
+        "credentials": [],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1765290081478",
+        "name": "OpenAI Model",
+        "type": "openai-model",
+        "extent": "parent",
+        "disabled": false,
+        "mockData": null,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 562.5908440457747,
+          "y": 465.6451149251291
+        },
+        "settings": {},
+        "parameters": {
+          "name": "OpenAI Model",
+          "model": "gpt-4o-mini",
+          "options": {},
+          "maxTokens": 1000,
+          "temperature": 0.7,
+          "authentication": "cmidkd93i003ux617molj8zo1"
+        },
+        "credentials": [
+          "cmidkd93i003ux617molj8zo1"
+        ],
+        "mockDataPinned": false
+      },
+      {
+        "id": "node-1765298402053",
+        "name": "HTTP Tool",
+        "type": "http-request-tool",
+        "extent": "parent",
+        "disabled": false,
+        "parentId": "group_8210.439490572102",
+        "position": {
+          "x": 432.839627219516,
+          "y": 351.1155584620859
+        },
+        "parameters": {
+          "name": "HTTP Request Tool",
+          "options": {},
+          "authentication": ""
+        },
+        "credentials": []
+      }
+    ],
+    "connections": [
+      {
+        "id": "node-1764100757392-node-1764100710873-1764165484439",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764100757392",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764100710873"
+      },
+      {
+        "id": "node-1764100710873-node-1764101209403-1764169818939",
+        "targetInput": "main",
+        "sourceNodeId": "node-1764100710873",
+        "sourceOutput": "main",
+        "targetNodeId": "node-1764101209403"
+      },
+      {
+        "id": "node-1764170155519-node-1764100710873-1764170155521",
+        "targetInput": "memoryService",
+        "sourceNodeId": "node-1764170155519",
+        "sourceOutput": "memoryService",
+        "targetNodeId": "node-1764100710873"
+      },
+      {
+        "id": "node-1765290081478-node-1764100710873-1765290081480",
+        "targetInput": "modelService",
+        "sourceNodeId": "node-1765290081478",
+        "sourceOutput": "modelService",
+        "targetNodeId": "node-1764100710873"
+      },
+      {
+        "id": "node-1765298402053-node-1764100710873-1765298402056",
+        "targetInput": "toolService",
+        "sourceNodeId": "node-1765298402053",
+        "sourceOutput": "toolService",
+        "targetNodeId": "node-1764100710873"
+      }
+    ],
+    "settings": {
+      "timezone": "UTC",
+      "callerPolicy": "workflowsFromSameOwner",
+      "saveExecutionProgress": true,
+      "saveDataErrorExecution": "all",
+      "saveExecutionToDatabase": true,
+      "saveDataSuccessExecution": "all"
+    },
+    "metadata": {
+      "title": "AI Agent Node Test",
+      "lastTitleUpdate": "2025-12-10T09:45:16.832Z",
+      "exportVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "version": 1,
+      "tags": [],
+      "customProperties": {}
+    },
+    "tags": [],
+    "category": "automation"
+  },
+  "checksum": "6ac54d53"
+}

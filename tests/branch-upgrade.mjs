@@ -1,4 +1,4 @@
-// Run via --schema in the disposable Compose project only. Reproduce the two
+// Run via --schema in the disposable Compose project only. Reproduce the three
 // histories at their original timestamps, including the staging-only retry DDL.
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, writeFileSync, copyFileSync, mkdirSync } from "node:fs";
@@ -11,7 +11,8 @@ const url = new URL(process.env.DATABASE_URL);
 assert.equal(url.hostname, "postgres");
 assert.equal(url.pathname, "/node_drop");
 const billing = process.argv.at(-1) === "billing";
-const name = billing ? "nd_cloud_history" : "nd_retry_history";
+const automation = process.argv.at(-1) === "automation";
+const name = automation ? "nd_automation_history" : billing ? "nd_cloud_history" : "nd_retry_history";
 url.pathname = "/" + name;
 process.env.DATABASE_URL = url.href;
 const { db } = await import("./src/db/client");
@@ -28,9 +29,10 @@ const entries = journal.entries.slice(0, 6);
 assert.equal(entries[5].tag, "0005_workspace_billing");
 assert.equal(entries[5].when, 1797292800000);
 if (!billing) entries[5] = { ...entries[5], tag: "0005_execution_retry", when: 1766759615642 };
+if (automation) entries.push({ ...entries[5], idx: 6, tag: "0006_automation", when: 1766759615643 });
 writeFileSync(join(early,"meta/_journal.json"), JSON.stringify({...journal, entries}));
 for (const {tag} of entries) {
-  const original = tag === "0005_execution_retry" ? "0006_execution_retry" : tag;
+  const original = tag === "0005_execution_retry" ? "0006_execution_retry" : tag === "0006_automation" ? "0010_automation" : tag;
   copyFileSync(join(migrationsFolder, original + ".sql"), join(early, tag + ".sql"));
 }
 await query("create extension vector");
@@ -49,6 +51,7 @@ const customer = "insert into workspace_billing(workspace_id,customer_id) values
 const retry = "insert into executions(id,workflow_id,workspace_id,retry_of) values('retry','wf','ws','source')";
 assert.equal(await scalar(billing ? index : table), null);
 await query(billing ? customer : retry);
+if (automation) await query("insert into automation_records(workspace,collection,key,value) values ('ws','sample','id','42')");
 await migrate(db, {migrationsFolder});
 assert.equal(await scalar(index), "executions_retry_of_idx");
 assert.equal(await scalar("select expires_at = timestamp '2031-02-03 04:05:06' and refresh_token_expires_at is null and scope is null from accounts where id='oauth'"), true);
@@ -60,9 +63,11 @@ const applied = await scalar(count);
 await migrate(db, {migrationsFolder});
 assert.equal(await scalar(count), applied);
 assert.equal((await verifyMigrations()).valid, true);
+assert.equal(await scalar("select to_regclass('automation_jobs')"), "automation_jobs");
+if (automation) assert.equal(await scalar("select value from automation_records where workspace='ws' and collection='sample' and key='id'"), 42);
 assert.equal(await scalar("select customer_id from workspace_billing where workspace_id='ws'"), "fixture");
 assert.equal(await scalar("select retry_of from executions where id='retry'"), "source");
 assert.equal(await scalar("select count(*)::int from executions"), 2);
 await assert.rejects(query(retry.replace("'retry'", "'another'")), e => e.cause?.constraint === "executions_retry_of_idx");
-console.log("PASS migration and replay from", entries[5].tag, "with preserved data and unique retry");
+console.log("PASS migration and replay from", entries.at(-1).tag, "with preserved data and unique retry");
 process.exit(0);

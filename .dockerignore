@@ -40,6 +40,8 @@ backend/temp
 deploy/*.env
 deploy/*.env.*
 **/.env*
+**/*.ndpg
+**/*.ndpg.*.partial
 **/node_modules
 **/dist
 backend/custom-nodes*

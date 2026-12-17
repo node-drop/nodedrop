@@ -17,6 +17,50 @@ import {
 const router = Router();
 const variableService = variableServiceDrizzle;
 
+/**
+ * @swagger
+ * /variables:
+ *   get:
+ *     summary: List variables
+ *     description: Get all environment variables for the authenticated user
+ *     tags: [Variables]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *       - name: search
+ *         in: query
+ *         description: Search by variable name
+ *         schema:
+ *           type: string
+ *       - name: scope
+ *         in: query
+ *         description: Filter by scope
+ *         schema:
+ *           type: string
+ *           enum: [GLOBAL, LOCAL]
+ *       - name: workflowId
+ *         in: query
+ *         description: Filter by workflow ID (for LOCAL scope)
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: List of variables
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Variable'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.get(
   "/",
   requireAuth,
@@ -100,6 +144,48 @@ router.get(
   })
 );
 
+/**
+ * @swagger
+ * /variables:
+ *   post:
+ *     summary: Create variable
+ *     description: Create a new environment variable
+ *     tags: [Variables]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/workspaceId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *               - value
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: API_KEY
+ *               value:
+ *                 type: string
+ *                 example: secret_value
+ *               scope:
+ *                 type: string
+ *                 enum: [GLOBAL, LOCAL]
+ *                 default: GLOBAL
+ *               workflowId:
+ *                 type: string
+ *                 description: Required for LOCAL scope
+ *     responses:
+ *       201:
+ *         description: Variable created
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
 router.post(
   "/",
   requireAuth,
