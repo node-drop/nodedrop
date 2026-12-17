@@ -1,3 +1,4 @@
+import { auditAccount } from "../services/WorkspaceAudit";
 /**
  * Authentication Routes
  * 
@@ -141,6 +142,7 @@ router.post(
 
     // Delete all sessions for the target user using Drizzle
     const revokedCount = await userServiceDrizzle.deleteUserSessions(userId);
+    await auditAccount(req.user!.id, userId, "revoke");
 
     const response: ApiResponse = {
       success: true,
@@ -193,6 +195,7 @@ router.post(
     // Deactivate user and delete all their sessions
     const updatedUser = await userServiceDrizzle.deactivateUser(userId);
     const revokedSessionCount = await userServiceDrizzle.deleteUserSessions(userId);
+    await auditAccount(req.user!.id, userId, "deactivate");
 
     const response: ApiResponse = {
       success: true,
@@ -240,6 +243,7 @@ router.post(
 
     // Reactivate user using Drizzle
     const updatedUser = await userServiceDrizzle.activateUser(userId);
+    await auditAccount(req.user!.id, userId, "reactivate");
 
     const response: ApiResponse = {
       success: true,
@@ -317,36 +321,17 @@ if (cloud) {
  */
 router.post("/sign-out", async (req: Request, res: Response) => {
   try {
-    console.log(`[Auth] POST /sign-out - Starting logout`);
-    
-    // First, try to get the current session to delete it from DB
-    try {
-      const session = await auth.api.getSession({
-        headers: req.headers as any
-      });
-      
-      if (session?.session?.id) {
-        // Delete the session from database
-        await userServiceDrizzle.deleteUserSessions(session.session.userId).catch((err: any) => {
-          console.log(`[Auth] Session already deleted or not found: ${err.message}`);
-        });
-        console.log(`[Auth] Deleted session ${session.session.id} from database`);
-      }
-    } catch (sessionError) {
-      console.log(`[Auth] No active session to delete: ${sessionError}`);
-    }
-    
-    // Call better-auth handler for sign-out (this clears cookies)
-    const handler = toNodeHandler(auth);
-    await handler(req, res);
-    
-    console.log(`[Auth] POST /sign-out - Logout completed`);
+    // Better Auth revokes the current session and clears the matching secure cookie.
+    await toNodeHandler(auth)(req, res);
   } catch (error) {
-    console.error("[Auth] Error in sign-out handler:", error);
+    console.error("[Auth] Error in sign-out handler");
     
     // Even on error, try to clear cookies
-    res.clearCookie("nd_auth.session_token");
-    res.clearCookie("nd_auth.session_data");
+    const prefix = process.env.CLOUD_BASE_DOMAIN ? "__Host-nd_cloud"
+      : process.env.NODE_ENV === "production" ? "__Secure-nd_auth" : "nd_auth";
+    for (const suffix of ["session_token", "session_data"]) {
+      res.clearCookie(prefix + "." + suffix, { path: "/", secure: prefix !== "nd_auth", httpOnly: true, sameSite: "lax" });
+    }
     
     // Map better-auth errors to ApiResponse format
     const mappedError = mapBetterAuthError(error);

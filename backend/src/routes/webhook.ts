@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { db } from "../db/client";

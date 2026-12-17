@@ -238,6 +238,7 @@ export class ExecutionServiceDrizzle {
   async updateExecutionStatus(
     executionId: string,
     status: ExecutionStatus,
+    actor: { userId: string; workspaceId: string },
     finishedAt?: Date,
     error?: any
   ): Promise<Execution> {
@@ -255,7 +256,7 @@ export class ExecutionServiceDrizzle {
       const result = await db
         .update(executions)
         .set(updateData)
-        .where(eq(executions.id, executionId))
+        .where(and(eq(executions.id, executionId), executionScope(actor.userId, actor.workspaceId, true)))
         .returning();
 
       if (!result[0]) {
@@ -392,13 +393,14 @@ export class ExecutionServiceDrizzle {
   async getNodeExecution(
     executionId: string,
     nodeId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<NodeExecution | null> {
     try {
       const nodeExecution = await db.query.nodeExecutions.findFirst({
         where: and(
           eq(nodeExecutions.executionId, executionId),
-          inArray(nodeExecutions.executionId, db.select({ id: executions.id }).from(executions).where(executionScope(userId))),
+          inArray(nodeExecutions.executionId, db.select({ id: executions.id }).from(executions).where(executionScope(userId, workspaceId))),
           eq(nodeExecutions.nodeId, nodeId)
         ),
       });

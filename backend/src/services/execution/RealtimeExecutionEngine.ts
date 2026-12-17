@@ -60,6 +60,7 @@ interface DirectOptions {
 }
 
 interface ExecutionContext {
+    workspaceId?: string | null;
     finish?: (result: ExecutionResult) => void;
     executionId: string;
     workflowId: string;
@@ -192,12 +193,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
         options?: DirectOptions & { useQueue?: boolean }
     ): Promise<string> {
         if (this.draining) throw new Error("Execution service shutting down");
+        if (!triggerNodeId || !Array.isArray(nodes) || !nodes.some(node => node.id === triggerNodeId) ||
+            !Array.isArray(connections)) throw new Error("Invalid execution graph or start node");
         const useQueue = queueRequired(options?.useQueue);
 
 
         // If queue mode is requested and queue is available, use queue-based execution
         if (useQueue) {
-        if (!this.isQueueAvailable() || !this.queueService) throw new Error("Execution queue unavailable");
+            if (!this.isQueueAvailable() || !this.queueService) throw new Error("Execution queue unavailable");
             logger.info("[RealtimeExecution] Using queue-based execution", {
                 workflowId,
                 triggerNodeId,
@@ -303,6 +306,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             executionId,
             workflowId,
             userId,
+            workspaceId: options?.workspaceId,
             triggerData,
             nodeOutputs: new Map(),
             nodeIdToName, // Map nodeId -> nodeName for $node["Name"] support
@@ -703,7 +707,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 credentialsMapping, // Pass credentials mapping
                 executionId,
                 context.userId,
-                { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
+                { timeout: 30000, nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
                 context.workflowId,
                 node.settings, // Pass node settings (includes continueOnFail)
                 context.nodeOutputs, // Pass node outputs for $node expression resolution
@@ -1011,7 +1015,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     credentialsMapping, // Pass credentials mapping
                     executionId,
                     context.userId,
-                    { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
+                    { timeout: 30000, nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
                     context.workflowId,
                     node.settings,
                     context.nodeOutputs // Pass node outputs for $node expression resolution
@@ -2039,6 +2043,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 executionId,
                 workflowId,
                 userId: pause.userId,
+                workspaceId: pause.workspaceId,
                 triggerData: pause.run.triggerData ?? {},
                 nodeOutputs: restoredNodeOutputs,
                 nodeIdToName,

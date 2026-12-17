@@ -299,6 +299,10 @@ function serializeError(error: any): string | undefined {
   return String(error);
 }
 
+function isFinal(status?: string) {
+  return status !== undefined && ["success", "error", "cancelled", "completed", "failed"].includes(status);
+}
+
 export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
   devtools(
     (set, get) => ({
@@ -2657,7 +2661,12 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
         );
         const isCurrentExecution = data.executionId === executionState.executionId;
 
-        if (!isActiveExecution && !isRecentExecution && !isCurrentExecution) {
+        // A delayed packet must never reopen a completed chain or replace its results.
+        if (isFinal(activeExecutions.get(data.executionId)?.overallStatus) ||
+            (isCurrentExecution && isFinal(executionState.status)) ||
+            (!isActiveExecution && isRecentExecution)) return;
+
+        if (!isActiveExecution && !isCurrentExecution) {
           return;
         }
 
@@ -3139,7 +3148,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               const { executionState } = get();
 
               // Only process progress for the current execution
-              if (progress.executionId !== executionState.executionId) {
+              if (progress.executionId !== executionState.executionId || isFinal(executionState.status)) {
                 return;
               }
 
@@ -3198,7 +3207,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               const { executionState } = get();
 
               // Only process events for the current execution
-              if (event.executionId !== executionState.executionId) {
+              if (event.executionId !== executionState.executionId || isFinal(executionState.status)) {
                 return;
               }
 
@@ -3307,7 +3316,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               const { executionState } = get();
 
               // Only process events for the current execution
-              if (nodeEvent.executionId !== executionState.executionId) {
+              if (nodeEvent.executionId !== executionState.executionId || isFinal(executionState.status)) {
                 return;
               }
 

@@ -87,3 +87,24 @@ node tests/production-smoke.mjs nodedrop-candidate:local --upgrade-from nodedrop
 ```
 
 Repeat the recovery drill on the next release candidate, with a follow-up planned for 16 December 2026. A hosted staging run still needs persistent storage and a provider sandbox.
+
+## Isolated code execution
+
+By default the Code node refuses both JavaScript and Python. Leave it disabled for public Cloud and on shared hosts. Custom package approval is independent of this runner. The socket accepts only fixed language runtimes and JSON input.
+
+For opt-in self-hosting, use an isolated Linux amd64 worker host with a separate unprivileged runner account, a [rootless Docker daemon](https://docs.docker.com/engine/security/rootless/) with cgroup limits enforced, and no application secrets in the runner environment. Use a private Unix socket directory, owned by the runner. Grant only the worker's mapped group traversal and socket access. The socket is created with mode 0660. Mount only that directory read-only into the process executing the Code node. Never share Docker credentials or the daemon socket with NodeDrop.
+
+Preload reviewed images on the runner daemon. Verify their digests as part of your own image intake process. Test under the service account before starting the helper.
+
+```sh
+docker pull node:24-bookworm-slim
+docker pull python:3.13-alpine
+node tests/code-runner.mjs
+CODE_RUNNER_SOCKET=/run/nodedrop-code/runner.sock node ops/code-runner.mjs
+```
+
+Set `CODE_RUNNER_SOCKET` to the corresponding absolute path inside the executing worker, or the API for direct execution. Restart the affected process. Keep the helper under service supervision. Remove a stale socket only after stopping its owner. To disable execution, unset the variable and restart the executing processes.
+
+One request per helper can run at a time. Busy requests fail. Each disposable container runs as UID 65534 with no external network, no host mounts, a read-only root filesystem, no Linux capabilities, a 32-process limit, 0.5 CPU and 128 MiB of memory. Check that the host enforces these [Docker limits](https://docs.docker.com/reference/cli/docker/container/run/). The deadline is at most 30 seconds. Each JSON request and response is limited to 1 MiB. JavaScript returns a JSON value and Python prints JSON. The service passes only the code and workflow items into the runtime. Treat those items as sensitive.
+
+Run `node tests/production-smoke.mjs nodedrop-candidate:local --isolation` to verify the default refusal and Bun socket protocol separately from the live runtime tests. Test cancellation on the target worker and check that no `nd-code-` containers remain before enabling the feature.

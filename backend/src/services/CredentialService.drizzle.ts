@@ -1,5 +1,7 @@
+import { membershipsFor, canRunInWorkspace } from "./execution/ExecutionAccess";
+import { audit } from "./WorkspaceAudit";
 import { credentialKey, decryptCredential, encryptCredential } from '../utils/credentialCipher';
-import { eq, and, desc, lt } from 'drizzle-orm';
+import { eq, and, desc, lt, inArray } from 'drizzle-orm';
 import { db } from '../db/client';
 import { credentials, credentialShares } from '../db/schema/credentials';
 import { users } from '../db/schema/auth';
@@ -7,6 +9,12 @@ import { workspaceMembers } from "../db/schema/workspace";
 import { teams } from '../db/schema/teams';
 import { AppError } from '../utils/errors';
 import { logger } from '../utils/logger';
+
+function credentialWrite(id: string, userId: string, workspaceId?: string) {
+  return and(eq(credentials.id, id), eq(credentials.userId, userId),
+    workspaceId ? eq(credentials.workspaceId, workspaceId) : undefined,
+    inArray(credentials.workspaceId, membershipsFor(userId, true)));
+}
 
 interface WorkspaceQueryOptions {
   workspaceId?: string;
@@ -122,6 +130,7 @@ export class CredentialServiceDrizzle {
     expiresAt?: Date,
     options?: WorkspaceQueryOptions
   ): Promise<CredentialWithData> {
+    if (!options?.workspaceId || !await canRunInWorkspace(userId, options.workspaceId)) throw new AppError("Workspace access denied", 403);
     const credentialType = this.getCredentialType(type);
     if (!credentialType) {
       throw new AppError(`Unknown credential type: ${type}`, 400);
@@ -203,6 +212,8 @@ export class CredentialServiceDrizzle {
       throw new AppError('Credential has expired', 401);
     }
 
+    if (!credential.workspaceId) return null;
+    await audit(credential.workspaceId, userId, "credential.read", id);
     const decryptedData = this.decryptData(credential.data);
 
     return {
@@ -217,7 +228,7 @@ export class CredentialServiceDrizzle {
     const typeFilter = type ? eq(credentials.type, type) : undefined;
     const workspaceFilter = options?.workspaceId ? eq(credentials.workspaceId, options.workspaceId) : undefined;
 
-    const whereConditions = [eq(credentials.userId, userId)];
+    const whereConditions = [eq(credentials.userId, userId), inArray(credentials.workspaceId, membershipsFor(userId))];
     if (typeFilter) whereConditions.push(typeFilter);
     if (workspaceFilter) whereConditions.push(workspaceFilter);
 
@@ -298,10 +309,11 @@ export class CredentialServiceDrizzle {
       name?: string;
       data?: CredentialData;
       expiresAt?: Date;
-    }
+    },
+    workspaceId?: string
   ): Promise<CredentialWithData> {
     const existingCredential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!existingCredential) {
@@ -342,8 +354,9 @@ export class CredentialServiceDrizzle {
     const [updatedCredential] = await db
       .update(credentials)
       .set(updateData)
-      .where(eq(credentials.id, id))
+      .where(credentialWrite(id, userId, workspaceId))
       .returning();
+    if (!updatedCredential) throw new AppError("Credential not found", 404);
 
     logger.info(
       `Credential updated: ${updatedCredential.name} (${updatedCredential.type}) for user ${userId}`
@@ -357,16 +370,17 @@ export class CredentialServiceDrizzle {
     };
   }
 
-  async deleteCredential(id: string, userId: string): Promise<void> {
+  async deleteCredential(id: string, userId: string, workspaceId: string): Promise<void> {
     const credential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!credential) {
       throw new AppError('Credential not found', 404);
     }
 
-    await db.delete(credentials).where(eq(credentials.id, id));
+    const removed = await db.delete(credentials).where(credentialWrite(id, userId, workspaceId));
+    if (!removed.rowCount) throw new AppError("Credential not found", 404);
 
     logger.info(
       `Credential deleted: ${credential.name} (${credential.type}) for user ${userId}`
@@ -441,10 +455,11 @@ export class CredentialServiceDrizzle {
   async rotateCredential(
     id: string,
     userId: string,
-    newData: CredentialData
+    newData: CredentialData,
+    workspaceId: string
   ): Promise<CredentialWithData> {
     const existingCredential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!existingCredential) {
@@ -462,7 +477,7 @@ export class CredentialServiceDrizzle {
     const updatedCredential = await this.updateCredential(id, userId, {
       data: newData,
       expiresAt: newExpiresAt,
-    });
+    }, workspaceId);
 
     logger.info(
       `Credential rotated: ${existingCredential.name} (${existingCredential.type}) for user ${userId}`

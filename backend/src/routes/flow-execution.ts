@@ -40,7 +40,7 @@ router.post(
 
     const run = await getExecutionServiceInstance().executeWorkflow(workflowId, userId, triggerData,
       { workspaceId }, startNodeId);
-    if (!run.data) return res.status(422).json({ success: false, error: "Execution could not be started" });
+    if (!run.data?.executionId) return res.status(422).json({ success: false, error: "Execution could not be started" });
     res.status(202).json({
       success: true,
       executionId: run.data.executionId,
@@ -111,7 +111,7 @@ router.post(
     }
 
     // Update execution status to paused
-    await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.PAUSED);
+    await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.PAUSED, { userId, workspaceId: workspaceId! });
 
     res.json({
       success: true,
@@ -144,7 +144,7 @@ router.post(
     // Check if execution can be resumed
     if (execution.status === ExecutionStatus.PAUSED) {
       // Update execution status back to running
-      await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.RUNNING);
+      await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.RUNNING, { userId, workspaceId: workspaceId! });
 
       res.json({
         success: true,

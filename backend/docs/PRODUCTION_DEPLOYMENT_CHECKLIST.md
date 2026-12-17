@@ -49,7 +49,16 @@ Use the [Docker guide](../../DOCKER.md) for tested source commands and the [rele
 - [ ] Check `DISABLE_REGISTRATION`, private owner access and login before exposing the domain
 - [ ] Verify Redis 7 using `REDIS_URL` and restrict database and Redis ports to a private network
 
+- [ ] Follow the [image and installer checks](../../DOCKER.md#verify-the-image-and-generated-installer) on Linux amd64. Confirm hybrid worker health and queue status independently. For dedicated mode use `WORKER_MODE=api-only` on the API and `WORKER_MODE=worker-only` on the headless worker.
+- [ ] Rehearse migration through `0008_workspace_audit` with `node tests/production-smoke.mjs nodedrop-candidate:local --schema`. Start the API first. Confirm readiness before starting workers from the same image.
+- [ ] Verify UID/GID 1001 has access to shared custom nodes, temporary files and logs. Preserve PostgreSQL and Redis data and the encryption key across upgrades. Expose only the TLS reverse proxy to users. Forward WebSocket upgrades to 5678.
+- [ ] For replicated APIs set `ENABLE_SOCKET_REDIS_ADAPTER=true` and verify cross-replica session revocation and OAuth redemption with the isolation drill.
+
 ### 6. Security
+
+- [ ] Keep `CODE_RUNNER_SOCKET` unset unless the [runner isolation checks](../../ops/README.md#isolated-code-execution) pass on the target host. Never mount a Docker daemon socket into an API or worker.
+- [ ] Confirm owners and admins can read the last 100 events at `GET /api/workspaces/:workspaceId/audit`. Other members must be denied. Verify expiry after 90 days and monitor audit write and retention errors.
+- [ ] Check the exact OAuth redirect at the editor origin plus `/oauth/callback` with a test provider account. Disable registration until onboarding is approved.
 
 - [ ] Enable HTTPS/TLS for all external connections
 - [ ] Configure firewall to restrict database access

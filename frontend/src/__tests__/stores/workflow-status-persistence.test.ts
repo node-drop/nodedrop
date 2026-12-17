@@ -37,6 +37,16 @@ describe("Workflow Store - Status Icon Persistence Fixes", () => {
     vi.useRealTimers();
   });
 
+  it.each(["success", "error", "cancelled"] as const)("ignores late socket packets after %s", status => {
+    const store = useWorkflowStore.getState();
+    store.setExecutionState({ executionId: "late", status, progress: 100, endTime: 123 });
+    for (const type of ["started", "execution-progress", "node-started", "failed", "completed"] as const) {
+      store.handleExecutionEvent({ type, executionId: "late", nodeId: "stale", timestamp: 100 });
+    }
+    expect(useWorkflowStore.getState().executionState).toMatchObject({ status, progress: 100, endTime: 123 });
+    expect(useWorkflowStore.getState().realTimeResults.has("stale")).toBe(false);
+  });
+
   describe("Success State Persistence", () => {
     it("should not auto-hide success status after 3 seconds", async () => {
       const store = useWorkflowStore.getState();

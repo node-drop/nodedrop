@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { apiClient } from '@/services/api'
 import { CheckCircle, Loader2, XCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
@@ -15,7 +15,10 @@ export function OAuthCallback() {
   // Check if we're in a popup window
   const isPopup = window.opener && !window.opener.closed
 
+  const started = useRef(false)
   useEffect(() => {
+    if (started.current) return
+    started.current = true
     const handleOAuthCallback = async () => {
       try {
         const code = searchParams.get('code')
@@ -35,14 +38,14 @@ export function OAuthCallback() {
         }
 
         // Exchange code for tokens - backend will decode state and create/update credential
-        const response = await apiClient.post('/oauth/google/callback', {
+        const response = await apiClient.post('/oauth/callback', {
           code,
           state, // Pass the encoded state
         })
 
         if (response.success) {
           setStatus('success')
-          setMessage('Successfully authenticated with Google!')
+          setMessage('Successfully authenticated!')
           
           if (isPopup) {
             // Send success message to parent window
@@ -70,7 +73,6 @@ export function OAuthCallback() {
           throw new Error(response.error?.message || 'Failed to authenticate')
         }
       } catch (error: any) {
-        console.error('OAuth callback error:', error)
         setStatus('error')
         
         // Extract error message from various possible error formats
@@ -99,7 +101,7 @@ export function OAuthCallback() {
             }
           }, 3000)
         } else {
-          toast.error('Failed to authenticate with Google')
+          toast.error('Failed to authenticate')
         }
       }
     }

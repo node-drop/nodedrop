@@ -1,3 +1,4 @@
+import { canRunInWorkspace, workflowScope } from "./execution/ExecutionAccess";
 import { eq, and, or, like, gte, lte, inArray, count } from 'drizzle-orm';
 import { db } from '../db/client';
 import { workflows } from '../db/schema/workflows';
@@ -105,6 +106,7 @@ export class WorkflowServiceDrizzle {
     options?: WorkspaceQueryOptions
   ): Promise<WorkflowData> {
     try {
+      if (!options?.workspaceId || !await canRunInWorkspace(userId, options.workspaceId)) throw new AppError("Workspace access denied", 403);
       // Prepare triggers (extract, convert, normalize)
       const normalizedTriggers = prepareTriggersForSave(data, global.nodeService) || [];
 
@@ -132,6 +134,7 @@ export class WorkflowServiceDrizzle {
 
       return this.mapWorkflowToData(result[0]);
     } catch (error) {
+      if (error instanceof AppError) throw error;
       logger.error('Error creating workflow:', error);
       throw new AppError(
         'Failed to create workflow',
@@ -143,22 +146,13 @@ export class WorkflowServiceDrizzle {
 
   async getWorkflow(
     id: string,
-    userId?: string,
+    userId: string,
     options?: WorkspaceQueryOptions
   ): Promise<WorkflowData> {
     try {
-      const whereConditions = [eq(workflows.id, id)];
-
-      if (userId) {
-        whereConditions.push(eq(workflows.userId, userId));
-      }
-
-      if (options?.workspaceId) {
-        whereConditions.push(eq(workflows.workspaceId, options.workspaceId));
-      }
-
+      if (!userId) throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
       const result = await db.query.workflows.findFirst({
-        where: whereConditions.length > 1 ? and(...whereConditions) : whereConditions[0],
+        where: and(eq(workflows.id, id), workflowScope(userId, options?.workspaceId)),
       });
 
       if (!result) {
@@ -287,8 +281,7 @@ export class WorkflowServiceDrizzle {
       const result = await db
         .update(workflows)
         .set(updateData)
-        .where(and(eq(workflows.id, id), eq(workflows.userId, userId),
-          options?.workspaceId ? eq(workflows.workspaceId, options.workspaceId) : undefined))
+        .where(and(eq(workflows.id, id), workflowScope(userId, options?.workspaceId, true)))
         .returning();
 
       if (!result[0]) {
@@ -314,8 +307,7 @@ export class WorkflowServiceDrizzle {
   async deleteWorkflow(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<{ success: boolean }> {
     try {
       const removed = await db.delete(workflows)
-        .where(and(eq(workflows.id, id), eq(workflows.userId, userId),
-          options?.workspaceId ? eq(workflows.workspaceId, options.workspaceId) : undefined))
+        .where(and(eq(workflows.id, id), workflowScope(userId, options?.workspaceId, true)))
         .returning({ id: workflows.id });
       if (!removed.length) throw new AppError('Workflow not found', 404, 'WORKFLOW_NOT_FOUND');
 
@@ -354,7 +346,7 @@ export class WorkflowServiceDrizzle {
       } = query;
       const skip = (page - 1) * limit;
 
-      const whereConditions = [eq(workflows.userId, userId)];
+      const whereConditions = [workflowScope(userId, options?.workspaceId)!];
 
       // Filter by workspace if provided
       if (options?.workspaceId) {
@@ -491,7 +483,7 @@ export class WorkflowServiceDrizzle {
       } = filters;
       const skip = (page - 1) * limit;
 
-      const whereConditions = [eq(workflows.userId, userId)];
+      const whereConditions = [workflowScope(userId, options?.workspaceId)!];
 
       // Filter by workspace if provided
       if (options?.workspaceId) {
@@ -647,6 +639,7 @@ export class WorkflowServiceDrizzle {
     options?: WorkspaceQueryOptions
   ): Promise<WorkflowData> {
     try {
+      if (!options?.workspaceId || !await canRunInWorkspace(userId, options.workspaceId)) throw new AppError("Workspace access denied", 403);
       const originalWorkflow = await this.getWorkflow(id, userId, options);
 
       const result = await db
@@ -688,7 +681,7 @@ export class WorkflowServiceDrizzle {
     options?: WorkspaceQueryOptions
   ): Promise<WorkflowStats> {
     try {
-      const workflowConditions = [eq(workflows.userId, userId)];
+      const workflowConditions = [workflowScope(userId, options?.workspaceId)!];
       if (options?.workspaceId) {
         workflowConditions.push(eq(workflows.workspaceId, options.workspaceId));
       }
@@ -769,14 +762,15 @@ export class WorkflowServiceDrizzle {
   async bulkUpdateWorkflows(
     userId: string,
     workflowIds: string[],
-    updates: Partial<UpdateWorkflowRequest>
+    updates: Partial<UpdateWorkflowRequest>,
+    workspaceId: string
   ): Promise<{ updated: number; workflowIds: string[] }> {
     try {
       // Verify all workflows belong to the user
       const userWorkflows = await db
         .select({ id: workflows.id })
         .from(workflows)
-        .where(and(inArray(workflows.id, workflowIds), eq(workflows.userId, userId)));
+        .where(and(inArray(workflows.id, workflowIds), workflowScope(userId, workspaceId, true)));
 
       if (userWorkflows.length !== workflowIds.length) {
         throw new AppError(
@@ -794,7 +788,7 @@ export class WorkflowServiceDrizzle {
       const result = await db
         .update(workflows)
         .set(updateData)
-        .where(and(inArray(workflows.id, workflowIds), eq(workflows.userId, userId)));
+        .where(and(inArray(workflows.id, workflowIds), workflowScope(userId, workspaceId, true)));
 
       return {
         updated: result.rowCount ?? 0,
@@ -813,14 +807,15 @@ export class WorkflowServiceDrizzle {
 
   async bulkDeleteWorkflows(
     userId: string,
-    workflowIds: string[]
+    workflowIds: string[],
+    workspaceId: string
   ): Promise<{ deleted: number; workflowIds: string[] }> {
     try {
       // Verify all workflows belong to the user
       const userWorkflows = await db
         .select({ id: workflows.id })
         .from(workflows)
-        .where(and(inArray(workflows.id, workflowIds), eq(workflows.userId, userId)));
+        .where(and(inArray(workflows.id, workflowIds), workflowScope(userId, workspaceId, true)));
 
       if (userWorkflows.length !== workflowIds.length) {
         throw new AppError(
@@ -833,7 +828,7 @@ export class WorkflowServiceDrizzle {
       // Delete workflows (cascading will handle executions)
       const result = await db
         .delete(workflows)
-        .where(and(inArray(workflows.id, workflowIds), eq(workflows.userId, userId)));
+        .where(and(inArray(workflows.id, workflowIds), workflowScope(userId, workspaceId, true)));
 
       return {
         deleted: result.rowCount ?? 0,
@@ -932,6 +927,7 @@ export class WorkflowServiceDrizzle {
     id: string;
     name: string;
     userId: string;
+    workspaceId: string | null;
     nodes: any;
     active: boolean;
   }>> {
@@ -942,6 +938,7 @@ export class WorkflowServiceDrizzle {
           id: true,
           name: true,
           userId: true,
+          workspaceId: true,
           nodes: true,
           active: true,
         },

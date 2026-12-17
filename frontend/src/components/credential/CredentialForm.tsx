@@ -199,7 +199,7 @@ export function CredentialForm({
 
       // Use the OAuth provider specified in the credential type
       const oauthProvider = credentialType.oauthProvider || 'google'
-      const response = await apiClient.get(`/oauth/${oauthProvider}/authorize?${params.toString()}`)
+      const response = await apiClient.post(`/oauth/${oauthProvider}/authorize`, Object.fromEntries(params))
 
       if (response.success && response.data?.authorizationUrl) {
         const width = 600
@@ -220,7 +220,7 @@ export function CredentialForm({
         }
 
         const messageHandler = (event: MessageEvent) => {
-          if (event.origin !== window.location.origin) {
+          if (event.origin !== window.location.origin || event.source !== popup) {
             return
           }
 
@@ -231,7 +231,7 @@ export function CredentialForm({
             if (event.data.credential) {
               // Add the new credential to the store immediately
               useCredentialStore.setState((state) => ({
-                credentials: [...state.credentials, event.data.credential]
+                credentials: [...state.credentials.filter(item => item.id !== event.data.credential.id), event.data.credential]
               }))
               
               onSuccess(event.data.credential)

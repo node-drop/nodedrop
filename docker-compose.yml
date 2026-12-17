@@ -66,6 +66,7 @@ services:
       - EXECUTION_STATE_TTL=${EXECUTION_STATE_TTL:-86400}
       - EXECUTION_COMPLETION_TTL=${EXECUTION_COMPLETION_TTL:-3600}
       # Worker mode: hybrid (default) | api-only | worker-only
+      - ENABLE_SOCKET_REDIS_ADAPTER=${ENABLE_SOCKET_REDIS_ADAPTER:-false}
       - WORKER_MODE=${WORKER_MODE:-hybrid}
     volumes:
       - custom_nodes_data:/app/backend/custom-nodes

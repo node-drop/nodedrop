@@ -866,8 +866,8 @@ export class NodeService {
       Object.assign(context, baseContext);
 
       context.signal = options?.signal;
-      if (nodeType === "nodedrop") context.workspaceId = workspaceId;
-      if (nodeType.startsWith("community-")) context.isCancelled = options?.isCancelled;
+      if (nodeType === "nodedrop" || nodeType === "workflow-trigger") context.workspaceId = workspaceId;
+      if (nodeType === "code" || nodeType.startsWith("community-")) context.isCancelled = options?.isCancelled;
       context._executionId = execId;
       context._nodeId = options?.nodeId;
       context._serviceNodeId = options?.nodeId;

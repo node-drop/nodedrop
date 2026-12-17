@@ -84,6 +84,7 @@ export interface StandardizedNodeOutput {
  * Execution context provided to nodes during execution
  */
 export interface NodeExecutionContext {
+  workspaceId?: string;
   signal?: AbortSignal;
   isCancelled?: () => boolean | Promise<boolean>;
   // Execution identifiers (for nodes that need to persist state, like Wait)

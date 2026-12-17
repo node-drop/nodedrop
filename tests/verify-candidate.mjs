@@ -15,7 +15,7 @@ export function verifyCandidate(image, release, execute = run) {
   const inspect = () => execute("docker", ["image", "inspect", image, "--format", "{{.Id}}"]);
   const id = inspect();
   if (!/^sha256:[0-9a-f]{64}$/.test(id)) throw new Error("Missing candidate image ID");
-  execute(process.execPath, ["tests/installer-smoke.mjs"]);
+  execute(process.execPath, ["tests/installer-smoke.mjs", image]);
   execute(process.execPath, ["--test", "tests/ops.test.mjs", "tests/release-gate.test.mjs"]);
   execute(process.execPath, ["tests/database-backup-smoke.mjs"]);
   execute(process.execPath, ["tests/staging-smoke.mjs", image]);

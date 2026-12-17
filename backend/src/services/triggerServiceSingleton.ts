@@ -1,6 +1,6 @@
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "../db/schema";
-import { CredentialService } from "./CredentialService";
+import type { ICredentialService } from "./CredentialService.factory";
 import ExecutionHistoryService from "./execution/ExecutionHistoryService";
 import { IExecutionService } from "./execution/ExecutionService.factory";
 import { SocketService } from "./SocketService";
@@ -33,7 +33,7 @@ export async function initializeTriggerService(
   socketService: SocketService,
   nodeService: any,
   executionHistoryService: ExecutionHistoryService,
-  credentialService: CredentialService
+  credentialService: Pick<ICredentialService, "getCredential">
 ): Promise<TriggerService> {
   if (triggerServiceInstance) {
     return triggerServiceInstance;

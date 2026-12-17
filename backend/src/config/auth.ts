@@ -153,7 +153,11 @@ const createAuth = (signup?: { tx: WorkspaceTransaction; email: string; slug: st
   ],
   
   // Trust host header for proxy setups
-  trustedOrigins: cloud ? [cloud.login, "https://*." + cloud.root] : (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
+  trustedOrigins: cloud ? async (request?: Request) => {
+    if (!cloud) return [];
+    const host = cloud.host(request?.headers.get("host") ?? undefined);
+    return host?.kind === "workspace" ? [cloud.login, cloud.origin(host.slug)] : [cloud.login];
+  } : (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
   
   // Database hooks for user lifecycle events
   databaseHooks: {

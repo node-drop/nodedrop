@@ -9,7 +9,7 @@ import * as schema from "../db/schema";
 import { AppError } from "../middleware/errorHandler";
 import { ExecutionResult } from "../types/database";
 import { logger } from "../utils/logger";
-import { CredentialService } from "./CredentialService";
+import type { ICredentialService } from "./CredentialService.factory";
 import ExecutionHistoryService from "./execution/ExecutionHistoryService";
 import { IExecutionService } from "./execution/ExecutionService.factory";
 import { NodeService } from "./nodes/NodeService";
@@ -110,7 +110,7 @@ export class TriggerService {
   private executionService: IExecutionService;
   private socketService: SocketService;
   private executionHistoryService: ExecutionHistoryService;
-  private credentialService: CredentialService;
+  private credentialService: Pick<ICredentialService, "getCredential">;
   private nodeService: NodeService;
   private triggerManager: TriggerManager;
   // Map webhook key (path or path/uuid) to trigger definition
@@ -127,7 +127,7 @@ export class TriggerService {
     socketService: SocketService,
     nodeService: NodeService,
     executionHistoryService: ExecutionHistoryService,
-    credentialService: CredentialService
+    credentialService: Pick<ICredentialService, "getCredential">
   ) {
     this.db = db;
     this.workflowService = workflowService;

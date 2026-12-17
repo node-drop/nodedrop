@@ -2,6 +2,20 @@ import winston from 'winston';
 
 import { diagnosticJSON, trace } from './diagnostics';
 
+// Framework and provider console output can bypass the structured serializer.
+// Preserve startup diagnostics and suppress raw request/job arguments.
+if (process.env.NODE_ENV === "production") {
+  for (const level of ["log", "info", "debug", "warn", "error", "trace", "dir"] as const) {
+    const original = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      if (!trace.getStore()) return original(...args);
+      if (level === "warn" || level === "error") {
+        original(diagnosticJSON({ ...trace.getStore(), level, message: "Application event" }));
+      }
+    };
+  }
+}
+
 // Stamp before transports write asynchronously, while the originating request
 // or worker context is still active.
 const correlation = winston.format(info => Object.assign(info, trace.getStore(), {

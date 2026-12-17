@@ -12,6 +12,7 @@ import { cloud } from "../cloud/domains";
 import { membership } from "../cloud/personal-workspace";
 import { sessions } from "../db/schema/auth";
 import { executions } from "../db/schema/executions";
+import { audit } from "./WorkspaceAudit";
 import { authorizedWorkflow, executionScope } from "./execution/ExecutionAccess";
 import { getExecutionStateStore } from "./execution/ExecutionStateStore";
 import { and, eq } from "drizzle-orm";
@@ -224,6 +225,9 @@ export class SocketService {
     this.io.use(async (socket: any, next) => {
       if (this.draining) return next(new Error("Server shutting down"));
       try {
+        const origin = socket.handshake.headers.origin;
+        if (!cloud && origin && !(process.env.CORS_ORIGIN || process.env.FRONTEND_URL || "http://localhost:3000")
+            .split(",").map(value => value.trim()).includes(origin)) return next(new Error("Origin denied"));
         const token =
           socket.handshake.auth.token ||
           socket.handshake.headers.authorization?.replace("Bearer ", "");
@@ -303,6 +307,8 @@ export class SocketService {
 
       // Join user-specific room for targeted broadcasts
       // Legacy user-wide events can include data from another workspace.
+      // Revocations must reach every replica, including Cloud, without enabling user-wide data broadcasts.
+      socket.join(`revoke:${authSocket.userId}`);
       if (!cloud) socket.join(`user:${authSocket.userId}`);
 
       // Handle execution subscription
@@ -525,7 +531,8 @@ export class SocketService {
   public broadcastExecutionEvent(
     executionId: string,
     eventData: ExecutionEventData,
-    workflowId?: string // Optional workflow ID to also broadcast to workflow room
+    workflowId?: string,
+    localOnly = false
   ): void {
     logger.info(
       `Broadcasting execution event for ${executionId}:`,
@@ -546,26 +553,12 @@ export class SocketService {
     // Buffer the event for late subscribers
     this.bufferExecutionEvent(executionId, eventWithTimestamp);
 
-    // Emit to execution-specific room
-    this.io
-      .to(`execution:${executionId}`)
-      .emit("execution-event", eventWithTimestamp);
-    
-    logger.info(`Emitted execution-event to room execution:${executionId}`, {
-      type: eventData.type,
-      nodeId: eventData.nodeId,
-    });
-
-    // ALSO emit to workflow room if workflowId provided
-    // This allows users viewing the workflow to see webhook executions in real-time
-    if (workflowId) {
-      logger.debug(
-        `Also broadcasting execution event to workflow room: workflow:${workflowId}`
-      );
-      this.io
-        .to(`workflow:${workflowId}`)
-        .emit("execution-event", eventWithTimestamp);
-    }
+    // Each API consumes the worker pub/sub channel. Re-broadcasting through
+    // the Redis adapter would multiply those packets by the replica count.
+    const audience = localOnly ? this.io.local : this.io;
+    const rooms = [`execution:${executionId}`];
+    if (workflowId) rooms.push(`workflow:${workflowId}`);
+    audience.to(rooms).emit("execution-event", eventWithTimestamp);
   }
 
   /**
@@ -773,7 +766,7 @@ export class SocketService {
    * Disconnect all sockets for a user (useful for logout)
    */
   public disconnectUser(userId: string): void {
-    this.io.to(`user:${userId}`).disconnectSockets();
+    this.io.to(`revoke:${userId}`).disconnectSockets(true);
   }
 
   /**
@@ -932,7 +925,7 @@ export class SocketService {
       }
 
       const workflow = typeof data.workflowId === "string"
-        ? await authorizedWorkflow(data.workflowId, socket.userId, true)
+        ? await authorizedWorkflow(data.workflowId, socket.userId, true, socket.workspaceId)
         : undefined;
       if (!workflow?.workspaceId) {
         callback?.({ success: false, error: "Save a workflow you own before starting it" });
@@ -952,6 +945,10 @@ export class SocketService {
         { saveToDatabase: data.options?.saveToDatabase !== false, captureSnapshot: true, workspaceId }
       );
 
+      if (!executionId) throw new Error("Missing execution ID");
+      void audit(workspaceId, socket.userId, "execution.start", executionId)
+        .catch(() => logger.error("Workspace audit write failed"));
+
       // Return execution ID immediately
       if (callback) {
         callback({
@@ -969,7 +966,7 @@ export class SocketService {
       if (callback) {
         callback({
           success: false,
-          error: error.message || "Failed to start execution",
+          error: "Failed to start execution",
         });
       }
     }

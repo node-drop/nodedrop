@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { diagnosticJSON, trace } from './diagnostics';
+import { diagnosticJSON, trace, operationalRecord } from './diagnostics';
 
 test('redacts provider responses, workflow data and failures while retaining safe timings', () => {
   const marker = 'private-fixture';
@@ -23,4 +23,13 @@ test('overlapping requests retain separate identifiers and clear their context o
   })));
   expect(ids).toEqual(['one', 'two']);
   expect(trace.getStore()).toBeUndefined();
+});
+
+test("production discards interpolated provider data, nested values and OAuth state", () => {
+  const marker = "sensitive-marker";
+  const record = operationalRecord({message: "Provider failed: " + marker, state: marker, availableStates:[marker],
+    account: { title: marker }, anything: marker, trace: marker, event: { data: marker },
+    executionId:"exec-123", duration: 123 });
+  expect(JSON.stringify(record)).not.toContain(marker);
+  expect(record).toMatchObject({executionId:"exec-123",duration:123});
 });

@@ -94,6 +94,30 @@ docker compose -f docker-compose.published.yml pull
 docker compose -f docker-compose.published.yml up -d --wait --wait-timeout 180
 ```
 
+### Verify the image and generated installer
+
+Run on a disposable Linux amd64 Docker host with Compose 2.40.3 or compatible, Node 22 and the test dependencies. From the repository root, build once and use that image for each drill. The installer check creates two temporary hybrid stacks, one from published Compose and one from the generated installer. It checks the queue and embedded worker separately from HTTP health. The staging check requires a prebuilt image and an independent worker.
+
+```sh
+docker build -t nodedrop-candidate:local .
+node tests/installer-smoke.mjs nodedrop-candidate:local
+node tests/staging-smoke.mjs nodedrop-candidate:local
+node tests/production-smoke.mjs nodedrop-candidate:local
+node tests/production-smoke.mjs nodedrop-candidate:local --isolation
+```
+
+The published hybrid compatibility check on 17 December 2026 used the following older release. It verifies clean startup only. Use the candidate for the new authorization and migration tests.
+
+```sh
+image=ghcr.io/node-drop/nodedrop@sha256:cec7a2c335c9f884829607409bf9d44ec5b239fad243d5d2abfe06a4329db4cf
+docker pull "$image"
+node tests/installer-smoke.mjs "$image"
+```
+
+Both hybrid configurations supply `WORKER_MODE=hybrid`, `REDIS_URL=redis://redis:6379`, `REDIS_HOST=redis` and `REDIS_PORT=6379` for compatibility. Keep PostgreSQL 5432 and Redis 6379 private. For multiple API replicas set `ENABLE_SOCKET_REDIS_ADAPTER=true` on each API with the same Redis service. Use sticky sessions for polling transports. Verify revocation from another replica before accepting traffic.
+
+For the Code node, see [isolated execution](ops/README.md#isolated-code-execution). It requires a separate runner in every mode. Leave it disabled on public installations. Register the exact HTTPS editor origin plus `/oauth/callback` for each OAuth client. Cloud uses the workspace host. Pending authorizations expire after ten minutes and require the same Redis instance and encryption key on every replica.
+
 ## Storage, upgrade and recovery
 
 PostgreSQL and Redis use `postgres_data` and `redis_data`. The API and workers run as UID/GID 1001 and mount `custom_nodes_data`, `temp_data` and `logs_data` under `/app/backend`. Inventory any additional Git repositories and uploaded assets before replacing containers. Use private storage for persistent data and keep the Docker socket off application containers.

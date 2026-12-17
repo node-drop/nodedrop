@@ -6,6 +6,7 @@ import { redisConnection } from "./config/execution";
  */
 import "dotenv/config";
 import "./config/production";
+import { expireAudit } from "./services/WorkspaceAudit";
 import { sql } from "drizzle-orm";
 import compression from "compression";
 import cookieParser from "cookie-parser";
@@ -59,6 +60,8 @@ import { logger } from "./utils/logger";
 // ============================================================================
 
 const app = await createHttpApp(process.env.TRUSTED_PROXY_HOST);
+const pruneAudit = () => expireAudit().catch(() => logger.error("Audit retention cleanup failed"));
+setInterval(pruneAudit, 60_000).unref();
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5678;
 

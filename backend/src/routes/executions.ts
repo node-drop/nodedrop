@@ -77,7 +77,7 @@ router.post(
       );
     }
 
-    if (!result.data) {
+    if (!result.data?.executionId) {
       if (queueRequired(options?.useQueue) && !getExecutionService().isQueueAvailable()) {
         throw new AppError("Execution queue temporarily unavailable", 503, "QUEUE_UNAVAILABLE");
       }
