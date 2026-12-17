@@ -1,3 +1,4 @@
+import { positiveSetting } from "./Limits";
 import { trace } from "../../utils/diagnostics";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
 import { getRedisClient } from "../../config/redis";
@@ -116,8 +117,8 @@ export interface ExecutionJobData {
  * Default job options for execution queue
  */
 const DEFAULT_JOB_OPTIONS: JobsOptions = {
-  removeOnComplete: 100, // Keep last 100 completed jobs
-  removeOnFail: 50, // Keep last 50 failed jobs
+  removeOnComplete: positiveSetting("QUEUE_KEEP_COMPLETED", 100, 10000),
+  removeOnFail: positiveSetting("QUEUE_KEEP_FAILED", 50, 10000),
   attempts: 1, // Retry explicitly until provider side effects have idempotency keys.
   backoff: {
     type: "exponential",

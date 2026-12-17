@@ -1,3 +1,5 @@
+import { apiClient } from '@/services/api'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { MonitoringLayout } from '@/components/layouts/MonitoringLayout'
@@ -18,8 +20,43 @@ interface PerformanceSummary {
   avgMemory: number
 }
 
+function FailureAlerts() {
+  const [settings, setSettings] = useState<{ enabled: boolean, configured: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const path = '/executions/notifications/failures'
+  useEffect(() => {
+    let current = true
+    apiClient.get<{ enabled: boolean, configured: boolean }>(path)
+      .then(result => { if (current) setSettings(result.data) })
+      .catch(() => { if (current) toast.error('Could not load email preferences') })
+    return () => { current = false }
+  }, [])
+
+  if (!settings || (!settings.configured && !settings.enabled)) return null
+  const toggle = async () => {
+    setBusy(true)
+    try {
+      const result = await apiClient.put<{ enabled: boolean }>(path, { enabled: !settings.enabled })
+      if (!result.data) throw new Error('Could not save your preference')
+      setSettings({ ...settings, enabled: result.data.enabled })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save your preference')
+    } finally { setBusy(false) }
+  }
+  return <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h3 className="text-sm font-medium">Workflow failure emails</h3>
+      <p className="text-xs text-muted-foreground">For workflows you own in this workspace. At most one email every 15 minutes.</p>
+    </div>
+    <Button size="sm" variant="outline" aria-pressed={settings.enabled} disabled={busy} onClick={toggle}>
+      {settings.enabled ? 'Disable failure emails' : 'Enable failure emails'}
+    </Button>
+  </div>
+}
+
 export const ExecutionsPage: React.FC = () => {
   const navigate = useNavigate()
+  const workspaceId = useWorkspaceStore(state => state.currentWorkspaceId)
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [showMonitor, setShowMonitor] = useState(false)
   const [showSummary, setShowSummary] = useState(true)
@@ -234,6 +271,7 @@ export const ExecutionsPage: React.FC = () => {
       title="Executions"
       subtitle="Monitor and analyze workflow execution history and performance"
     >
+      {workspaceId && <FailureAlerts key={workspaceId} />}
       {/* Summary Cards (Collapsible) */}
       {summary && (
         <div className="mb-6">

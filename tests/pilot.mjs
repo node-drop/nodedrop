@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { randomUUID } from "node:crypto";
 import { cpus } from "node:os";
 
 // Only called with the ephemeral Compose project's authenticated account.
-export async function pilot({ account, sql, compose, restore, startHybrid }) {
+export async function pilot({ account, sql, compose, restore, startHybrid, providerKey }) {
   const shape = {
     name: "Pilot", active: false, nodes: [
       { id: "start", type: "manual-trigger", name: "Start", position: { x: 0, y: 0 }, parameters: {} },
@@ -18,7 +17,7 @@ export async function pilot({ account, sql, compose, restore, startHybrid }) {
     })),
   };
   const flow = await account.call("workflows", shape);
-  const marker = randomUUID();
+  const marker = providerKey;
   const credential = await account.call("credentials", {
     name: "Recovery credential", type: "httpBasicAuth", data: { username: "test", password: marker },
   });
@@ -27,6 +26,12 @@ export async function pilot({ account, sql, compose, restore, startHybrid }) {
     assert.ok(result.success && !JSON.stringify(result).includes(marker));
   }
   await checkCredential();
+  const restoredFlow = await account.call("workflows", {
+    ...shape, name:"Recovered local provider",
+    nodes:[shape.nodes[0],{...shape.nodes[1],type:"http-request", parameters:{
+      method:"GET", authentication:credential.id, url:"http://test-provider:8080/restored", responseFormat:"dataOnly",
+    }},shape.nodes[2]],
+  });
   let outage;
   const ids = new Set();
   async function run(mode) {
@@ -64,6 +69,19 @@ export async function pilot({ account, sql, compose, restore, startHybrid }) {
     await run(mode); // warm-up
     if (mode === "dedicated-3") {
       await checkCredential();
+      const provider = await account.call("executions",{workflowId:restoredFlow.id,triggerNodeId:"start"});
+      assert.ok(provider.executionId && !ids.has(provider.executionId));
+      ids.add(provider.executionId);
+      for (let n=0;n<100;n++) {
+        const result = await account.call("executions/"+provider.executionId);
+        if (result.status==="SUCCESS") {
+          assert.equal(result.nodeExecutions.find(row=>row.nodeId==="a").outputData.main[0].json.verified,"destination-credential");
+          console.log("PASS restored credential authenticated to local provider");
+          break;
+        }
+        assert.ok(n<99 && ["RUNNING","QUEUED"].includes(result.status));
+        await delay(150);
+      }
       const elapsed = Date.now() - outage;
       assert.ok(elapsed < 1800000);
       assert.equal(compose(["exec", "-T", "redis", "redis-cli", "-n", "10",

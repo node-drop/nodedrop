@@ -1,3 +1,4 @@
+import { measure } from "./utils/timings";
 import { randomUUID } from "node:crypto";
 import { trace } from "./utils/diagnostics";
 import { redisConnection } from "./config/execution";
@@ -5,6 +6,8 @@ import { redisConnection } from "./config/execution";
  * Main Entry Point - Node Drop Backend
  */
 import "dotenv/config";
+import { startOperations } from "./services/Operations";
+import { startMetrics } from "./services/OperationalMetrics";
 import "./config/production";
 import { expireAudit } from "./services/WorkspaceAudit";
 import { sql } from "drizzle-orm";
@@ -170,6 +173,8 @@ app.use((req, res, next) => {
   res.setHeader("X-Request-Id", requestId);
   const started = performance.now();
   res.once("close", () => trace.run({ requestId }, () => {
+    if (req.originalUrl.startsWith("/webhook/")) measure("webhook", performance.now() - started);
+    if (req.method === "POST" && req.originalUrl.split("?")[0] === "/api/executions") measure("acceptance", performance.now() - started);
     // Use the Express route pattern. Literal request paths may contain webhook tokens.
     const path = typeof req.route?.path === "string" ? req.route.path : "unmatched";
     logger.http({ method: req.method, path, status: res.writableFinished ? res.statusCode : 499,
@@ -214,7 +219,7 @@ app.use((req, res, next) => {
     origin: corsOriginFunction,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "x-workspace-id"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "x-workspace-id", "Idempotency-Key"],
     exposedHeaders: ["X-Request-Id", "Content-Length", "Retry-After", "X-Retry-After"],
     preflightContinue: false,
     optionsSuccessStatus: 204,
@@ -370,6 +375,8 @@ httpServer.listen(PORT, async () => {
     realtimeExecutionEngine,
   });
   startupComplete = true;
+  startMetrics("api");
+  startOperations();
 });
 
 // ============================================================================

@@ -1,3 +1,4 @@
+import { measure } from "../utils/timings";
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool, PoolClient } from 'pg';
 import * as schema from './schema';
@@ -57,7 +58,20 @@ function createDatabasePool(): Pool {
     };
   }
 
-  const pool = new Pool(poolConfig);
+  class MeasuredPool extends Pool {
+    connect(): Promise<PoolClient>;
+    connect(callback: (err: Error | undefined, client: PoolClient | undefined, release: (error?: Error | boolean) => void) => void): void;
+    connect(callback?: (err: Error | undefined, client: PoolClient | undefined, release: (error?: Error | boolean) => void) => void) {
+      const start = performance.now();
+      const record = () => measure("poolWait", performance.now() - start);
+      if (!callback) return super.connect().finally(record);
+      return super.connect((err, client, release) => {
+        record();
+        callback(err, client, release);
+      });
+    }
+  }
+  const pool = new MeasuredPool(poolConfig);
 
   // Error handling for pool
   pool.on('error', (err) => {
@@ -117,6 +131,7 @@ export const db: NodePgDatabase<typeof schema> = createDrizzleInstance(pool);
  */
 export function getPoolStats() {
   return {
+    maxConnections: pool.options.max,
     totalConnections: pool.totalCount,
     idleConnections: pool.idleCount,
     waitingRequests: pool.waitingCount,

@@ -1,4 +1,6 @@
+import { measure } from "../../utils/timings";
 import { HttpExecutionError, HttpErrorType } from '../errors/HttpExecutionError';
+import { setTimeout as sleep } from "node:timers/promises";
 import { logger } from '../logger';
 
 export interface RetryStrategy {
@@ -40,13 +42,17 @@ export class RetryHandler {
   public static async executeWithRetry<T>(
     operation: () => Promise<T>,
     strategy: Partial<RetryStrategy> = {},
-    context: { url: string; method: string } = { url: '', method: '' }
+    context: { url: string; method: string; signal?: AbortSignal } = { url: '', method: '' }
   ): Promise<T> {
     const effectiveStrategy = { ...this.DEFAULT_STRATEGY, ...strategy };
+    // Even a connection reset can follow a committed write.
+    const safe = ["GET", "HEAD", "OPTIONS"].includes(context.method.toUpperCase());
+    effectiveStrategy.maxRetries = safe ? Math.min(3, Math.max(0, Math.trunc(effectiveStrategy.maxRetries))) : 0;
     let lastError: HttpExecutionError | null = null;
 
     for (let attempt = 0; attempt <= effectiveStrategy.maxRetries; attempt++) {
       try {
+        context.signal?.throwIfAborted();
         return await operation();
       } catch (error) {
         const httpError = error as HttpExecutionError;
@@ -56,17 +62,17 @@ export class RetryHandler {
         const isLastAttempt = attempt === effectiveStrategy.maxRetries;
         
         // Check if error is retryable
-        const shouldRetry = this.shouldRetry(httpError, effectiveStrategy) && !isLastAttempt;
+        const shouldRetry = !context.signal?.aborted && !isLastAttempt &&
+          httpError.isRetryable !== false && this.shouldRetry(httpError, effectiveStrategy) &&
+          (httpError.retryAfter ?? 0) <= effectiveStrategy.maxRetryDelay;
 
         if (!shouldRetry) {
           logger.error('HTTP request failed - not retrying', {
-            url: context.url,
             method: context.method,
             attempt: attempt + 1,
             errorType: httpError.httpErrorType,
             isRetryable: httpError.isRetryable,
             isLastAttempt,
-            error: httpError.message
           });
           throw httpError;
         }
@@ -79,16 +85,15 @@ export class RetryHandler {
         );
 
         logger.warn('HTTP request failed - will retry', {
-          url: context.url,
           method: context.method,
           attempt: attempt + 1,
           nextRetryIn: delay,
           errorType: httpError.httpErrorType,
-          error: httpError.message
         });
 
         // Wait before retrying
-        await this.delay(delay);
+        measure("retry");
+        await sleep(delay, undefined, { signal: context.signal });
       }
     }
 
@@ -139,15 +144,9 @@ export class RetryHandler {
       delay += jitter;
     }
 
-    return Math.round(delay);
+    return Math.min(strategy.maxRetryDelay, Math.round(delay));
   }
 
-  /**
-   * Create a delay promise
-   */
-  private static delay(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
 
   /**
    * Get retry strategy for specific error types

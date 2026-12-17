@@ -19,6 +19,7 @@ x-settings: &settings
   NODEDROP_EDITION: community
   DATABASE_URL: postgresql://postgres:${SERVICE_PASSWORD_64_DATABASE}@stage-db:5432/node_drop
   REDIS_URL: redis://stage-redis:6379
+  EXECUTION_WORKSPACE_CONCURRENCY: "2"
   REDIS_HOST: stage-redis
   BETTER_AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
   JWT_SECRET: ${SERVICE_PASSWORD_64_JWT}

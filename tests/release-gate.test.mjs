@@ -36,6 +36,7 @@ test("the release runs every pull request drill and the pilot", () => {
     return calls;
   }
   const pr = collect(false);
+  assert.ok(pr.flat().includes("--operations"));
   assert.ok(pr.flat().includes("--cloud"));
   assert.ok(pr.flat().includes("--marketplace"));
   assert.ok(pr.flat().includes("--wait"));
@@ -44,5 +45,5 @@ test("the release runs every pull request drill and the pilot", () => {
   assert.ok(pr.flat().includes("tests/installer-smoke.mjs"));
   assert.ok(pr.flat().includes("tests/database-backup-smoke.mjs"));
   assert.ok(pr.flat().includes("tests/staging-smoke.mjs"));
-  assert.deepEqual(collect(true), [...pr, ["tests/production-smoke.mjs", "local", "--pilot"]]);
+  assert.deepEqual(collect(true), [...pr, ["tests/production-smoke.mjs", "local", "--capacity"], ["tests/production-smoke.mjs", "local", "--mixed"], ["tests/production-smoke.mjs", "local", "--pilot"]]);
 });

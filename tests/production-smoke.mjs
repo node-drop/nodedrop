@@ -65,10 +65,10 @@ let base;
 async function account() {
   let cookie = "", ws = "", requestId;
   const email = randomUUID() + "@example.com", password = secret();
-  async function call(path, body, expected = [200, 201, 202], workspace = ws, method = body ? "POST" : "GET") {
+  async function call(path, body, expected = [200, 201, 202], workspace = ws, method = body ? "POST" : "GET", headers = {}) {
     const send = () => fetch(base + "/api/" + path, {
       method, signal: AbortSignal.timeout(15000),
-      headers: { origin, cookie, "content-type": "application/json",
+      headers: { ...headers, origin, cookie, "content-type": "application/json",
         ...(workspace ? { "x-workspace-id": workspace } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -258,7 +258,7 @@ async function verifyUpgrade(previous) {
   writeFileSync(override, targetConfig);
   start();
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.equal(count(), 9);
+  assert.equal(count(), 10);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal((await owner.call("workflows/" + flow.id)).name, flow.name);
   const record = await owner.call("executions/" + id);
@@ -269,7 +269,7 @@ async function verifyUpgrade(previous) {
   await checkFixture();
   const afterUpgrade = await completeJob();
   assert.notEqual(afterUpgrade, id);
-  console.log("PASS migrations through 0008 and replay preserved login, workspace, workflow, history and new execution");
+  console.log("PASS migrations through 0009 and replay preserved login, workspace, workflow, history and new execution");
 
   // A cloned, interrupted migration already created the column, but contains
   // two synthetic rows claiming the same retry parent. The index must fail.
@@ -289,7 +289,7 @@ async function verifyUpgrade(previous) {
   sql("update executions set retry_of=null where retry_of='synthetic-parent'");
   assert.match(partial(), /UPGRADED/);
   assert.match(partial(), /UPGRADED/);
-  assert.equal(count(), 9);
+  assert.equal(count(), 10);
   assert.equal(sql("select to_regclass('executions_retry_of_idx')"), "executions_retry_of_idx");
   assert.equal(fingerprint(), baseline);
   database = sourceDb;
@@ -466,7 +466,7 @@ async function run() {
   assert.ok(Date.now() - heartbeat.timestamp < 30000);
   exec("nodedrop-worker", "sh", "-ec", "test -w temp && test -w logs && test -w custom-nodes && ! grep -qi ':162E ' /proc/net/tcp /proc/net/tcp6");
   exec("nodedrop", "bun", "run", "db:migrate");
-  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 9);
+  assert.ok(Number(sql("select count(*) from drizzle.__drizzle_migrations")) >= 10);
   // Package definitions in memory are not global installations in the database.
   const coreCount = health.nodes.core_count ?? health.nodes.registered_count;
   assert.ok(coreCount > 0 && coreCount <= health.nodes.registered_count);
@@ -638,10 +638,18 @@ async function run() {
     sync("syncWorkflowJobs", flow.id);
     assert.deepEqual(schedules(), [key(second.id)]);
     cli(8, "set", "bull:schedule-jobs:sentinel", "preserved");
+    compose(["stop","nodedrop-worker"]);
+    const pending = await a.call("executions",{workflowId: flow.id,triggerNodeId:"start"});
+    assert.equal(pending.status,"queued");
+    cli(8, "save");
+    compose(["restart", "redis"]);
     compose(["restart", "nodedrop"]);
     compose(["up", "--wait", "--wait-timeout", "110", "--no-build", "-d"]);
     assert.equal(cli(8, "get", "bull:schedule-jobs:sentinel"), "preserved");
     assert.deepEqual(schedules(), [key(second.id)]);
+    for (let i=0;i<60 && sql("select status from executions where id="+literal(pending.executionId))!=="SUCCESS";i++) await delay(250);
+    assert.equal(sql("select count(*) from node_executions where execution_id="+literal(pending.executionId)+" AND status='SUCCESS'"),"1");
+    console.log("PASS queued job survived Redis and API restart exactly once");
     console.log("PASS independent schedule updates, deactivation and API restart");
     console.log("PASS authenticated Redis, DB 8 queues, execution, event and socket channels, empty DB 0");
     return;
@@ -655,13 +663,15 @@ async function run() {
       if (existsSync(stateFile)) unlinkSync(stateFile);
     }
   }
-  if (process.argv.includes("--capacity")) {
+  if (process.argv.includes("--capacity") || process.argv.includes("--mixed")) {
     const { capacity } = await import("./capacity.mjs");
-    return capacity({ account: a, sql, compose, providerKey, startHybrid });
+    sql("UPDATE users SET role='admin' WHERE id="+literal(a.user));
+    await a.call("auth/sign-in/email",{email:a.email,password:a.password});
+    return capacity({ account: a, sql, compose, providerKey, startHybrid, base, literal });
   }
   if (process.argv.includes("--pilot")) {
     const { pilot } = await import("./pilot.mjs");
-    return pilot({ account: a, sql, compose, restore: restorePilot, startHybrid });
+    return pilot({ account: a, sql, compose, restore: restorePilot, startHybrid, providerKey });
   }
   if (process.argv.includes("--parity")) return verifyParity(a);
   if (browserCheck) {
@@ -699,6 +709,10 @@ async function run() {
     return;
   }
   const b = await account();
+  if (process.argv.includes("--operations")) {
+    const { operations } = await import("./operations-drill.mjs");
+    return operations({ a, b, sql, literal, providerKey, compose });
+  }
   if (process.argv.includes("--backup")) {
     const { verifyBackup } = await import("./backup-drill.mjs");
     return verifyBackup({ a, b, sql, literal, providerKey, compose });
@@ -963,13 +977,19 @@ async function run() {
 
 const checkRedis = process.argv.includes("--redis");
 const redisPassword = secret() + "%41:@/";
-const redisEnv = checkRedis ? {
+const redisEnv = process.argv.length <= 3 || process.argv.includes("--capacity") ? {
+  // Exercise physical pool saturation separately from the fairness drill.
+  EXECUTION_WORKSPACE_CONCURRENCY: "10", METRICS_INTERVAL_MS: "250",
+} : process.argv.includes("--operations") ? {
+  EXECUTION_WORKSPACE_CONCURRENCY: "2", NODE_TIMEOUT_MS: "3200", WORKFLOW_TIMEOUT_MS: "4500",
+  OPERATIONS_INTERVAL_MS: "2000", CLEANUP_BATCH: "2", EXECUTION_RETENTION_DAYS: "30",
+} : checkRedis ? {
   REDIS_URL: "redis://default:" + encodeURIComponent(redisPassword) + "@redis:6382/8",
   ENABLE_SOCKET_REDIS_ADAPTER: "true",
 } : {};
 writeFileSync(override + ".env", "");
 writeFileSync(override, JSON.stringify({ services: {
-  ...(["--backup", "--interrupt", "--provider-cancel", "--parity", "--triggers", "--capacity"].some(flag => process.argv.includes(flag)) ? {
+  ...(["--backup", "--interrupt", "--provider-cancel", "--parity", "--triggers", "--operations", "--capacity", "--mixed", "--pilot"].some(flag => process.argv.includes(flag)) ? {
     "test-provider": {
       image: "oven/bun:1.3.14-slim",
       environment: { FIXTURE_KEY: providerKey },
@@ -978,7 +998,7 @@ writeFileSync(override, JSON.stringify({ services: {
         'const seen = new Set(); Bun.serve({ port: 8080, async fetch(request) {',
         'if (request.headers.get("authorization") !== expected) return new Response(null, {status:401});',
         'const path = new URL(request.url).pathname;',
-        'if (path.startsWith("/latency/")) { await Bun.sleep(100); return Response.json({step:path.split("/").pop()}); }',
+        'if(path === "/slow") await Bun.sleep(1800); if (path.startsWith("/latency/")) { await Bun.sleep(100); return Response.json({step:path.split("/").pop()}); }',
         'if (path.startsWith("/once-") && !seen.has(path)) { seen.add(path); return new Response(null, {status:400}); }',
         'if (path === "/effect" && request.method === "POST") { console.log("effect-accepted"); return Response.json({ok:true}); }',
         'if (request.method === "POST") { console.log("write-accepted"); await Bun.sleep(6000); }',

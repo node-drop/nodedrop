@@ -4,7 +4,7 @@ import { io } from "socket.io-client";
 import { request } from "node:http";
 import assert from "node:assert/strict";
 
-export async function verifyCloud(port, readCode, sql) {
+export async function verifyCloud(port, readCode, sql, pem) {
   const root = "nodedrop.test";
   const central = "cloud." + root;
   const secret = () => randomBytes(15).toString("hex");
@@ -208,6 +208,13 @@ export async function verifyCloud(port, readCode, sql) {
   assert.equal(alternate.status, 200, "address conflict must not consume the email");
   assert.equal((await open(alternate.cookie)).host, "garden-studio-2." + root);
   console.log("PASS chosen workspace, availability, concurrent signups, safe retry and user role");
+  const { switchWorkspace } = await import("./browser/switch.mjs");
+  const source = x.host.split(".")[0], secondSlug = y.host.split(".")[0];
+  for (const slug of [source,secondSlug]) assert.match(slug,/^[a-z0-9-]+$/);
+  sql(`INSERT INTO workspace_members(workspace_id,user_id,role)
+    SELECT b.id,a.owner_id,'member' FROM workspaces a,workspaces b WHERE a.slug='${source}' AND b.slug='${secondSlug}';
+    UPDATE workspaces SET name='Switch fixture' WHERE slug='${secondSlug}'`);
+  await switchWorkspace({port,pem,central,session:a,from:x.host,to:y.host});
   const outstanding = await open(a);
   const signout = await call(x.host, "/api/auth/sign-out", { cookie: first.cookie, json: {} });
   assert.equal(signout.status, 200, "logout");

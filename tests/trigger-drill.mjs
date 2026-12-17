@@ -46,10 +46,11 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   await a.call("variables", { key: "example", scope: "LOCAL", workflowId: web.id, value: "hook-local" });
   await a.call("workflows/" + web.id, { active: true }, [200], a.ws, "PUT");
   await delay(1000);
-  const response = await fetch(base + "/webhook/" + webhook + "?private=" + secret, {
-    method: "POST", headers: { "content-type": "application/json", "x-fixture": secret },
-    body: JSON.stringify({ private: secret }), signal: AbortSignal.timeout(35000),
+  const deliver = (value = secret) => fetch(base + "/webhook/" + webhook + "?private=" + secret, {
+    method: "POST", headers: { "content-type": "application/json", "x-fixture": secret, "idempotency-key": marker },
+    body: JSON.stringify({ private: value }), signal: AbortSignal.timeout(35000),
   });
+  const response = await deliver();
   const data = await response.json();
   assert.equal(response.status, 200);
   assert.equal(data.last, marker);
@@ -62,6 +63,11 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   assert.equal(records[0].workspaceId, a.ws);
   assert.ok(!JSON.stringify(records).includes(secret));
   assert.ok(!sql("select row_to_json(l)::text from webhook_request_logs l").includes(secret), "Marker in stored logs");
+  const replay = await deliver();
+  assert.equal((await replay.json()).duplicate, true);
+  assert.equal(sql("select count(*) from executions where workflow_id='" + web.id + "'"), "1");
+  const conflict = await deliver("different");
+  assert.equal(conflict.status,409);
   const opLogs = compose(["logs", "--no-color", "nodedrop", "nodedrop-worker"]) +
     compose(["exec", "-T", "nodedrop", "cat", "logs/combined.log"]);
   assert.ok(!opLogs.includes(secret), "Private marker in runtime logs");
@@ -187,7 +193,7 @@ export async function verifyTriggers({ a, sql, literal, compose, base, providerK
   assert.equal((await a.call(logsPath, null, [200], b.ws)).logs.length, 0);
   await a.call("webhook-logs/" + records[0].id, null, [404], b.ws);
   await a.call(logsPath, null, [200], b.ws, "DELETE");
-  assert.equal((await a.call(logsPath)).logs.length, 1);
+  assert.equal((await a.call(logsPath)).logs.length, 2);
   await a.call(list + "/" + triggerId, null, [200], a.ws, "DELETE");
   await until(schedulers, "0");
   const persisted = await a.call("workflows/" + schedule.id);

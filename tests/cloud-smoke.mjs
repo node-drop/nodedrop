@@ -109,7 +109,8 @@ async function run() {
       const url = new URL('http://127.0.0.1:' + mailPort);
       url.searchParams.set('to', email);
       return (await fetch(url)).json();
-    }, sql);
+    }, sql, compose(["exec","-T","nodedrop","openssl","req","-x509","-newkey","rsa:2048","-nodes",
+      "-days","1","-subj","/CN=*.nodedrop.test","-keyout","/dev/stdout","-out","/dev/stdout"]));
     const test = readFileSync(new URL('./cloud-billing.mjs', import.meta.url), 'utf8');
     const output = compose(['exec', '-T', 'nodedrop', 'bun', '-'], test);
     assert.ok(output.includes('PASS billing'), 'Billing lifecycle test did not complete');

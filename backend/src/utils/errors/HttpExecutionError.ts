@@ -33,6 +33,7 @@ export class HttpExecutionErrorFactory {
     requestMethod: string,
     response?: any
   ): HttpExecutionError {
+    if (error?.httpErrorType && error instanceof Error) return error as HttpExecutionError;
     const httpError = new Error() as HttpExecutionError;
     httpError.requestUrl = requestUrl;
     httpError.requestMethod = requestMethod;
@@ -69,7 +70,8 @@ export class HttpExecutionErrorFactory {
       // Check for Retry-After header
       const retryAfter = response.headers?.get?.('retry-after');
       if (retryAfter) {
-        httpError.retryAfter = parseInt(retryAfter, 10) * 1000; // Convert to milliseconds
+        const ms = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+        if (!Number.isNaN(ms)) httpError.retryAfter = Math.max(0, ms);
       }
     } else if (error.message && error.message.includes('JSON')) {
       httpError.httpErrorType = HttpErrorType.PARSE_ERROR;

@@ -1,3 +1,4 @@
+import { DeadlineError, workflowTimeout } from "./Limits";
 import { observeTrigger } from "./TriggerResultObserver";
 import { claimPause, persistPause, readPause, stopPausedRun } from "./WaitLifecycle";
 import { carriesData, planDataFlow } from "./DataFlowPlan";
@@ -60,6 +61,7 @@ interface DirectOptions {
 }
 
 interface ExecutionContext {
+    segmentStartedAt: number;
     workspaceId?: string | null;
     finish?: (result: ExecutionResult) => void;
     executionId: string;
@@ -136,7 +138,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Maps credential type to credential ID for node execution
      * Uses shared utility from credentialHelpers
      */
-    private async buildNodeCredentialsMapping(node: WorkflowNode, userId: string): Promise<Record<string, string>> {
+    private async buildNodeCredentialsMapping(node: WorkflowNode, userId: string, workspaceId?: string): Promise<Record<string, string>> {
         logger.info(`[RealtimeExecution] Building credentials mapping for node ${node.id}`, {
             nodeType: node.type,
             nodeParameters: Object.keys(node.parameters || {}),
@@ -147,8 +149,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // Get node type definition for credential properties
         let nodeTypeProperties: any[] = [];
         try {
-            const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === node.type);
+            const nodeTypeInfo = await this.nodeService.executionDefinition(node.type, workspaceId);
             nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
         } catch (error) {
             logger.error(`[RealtimeExecution] Failed to get node type definition`, { error });
@@ -303,6 +304,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         const nodeIdToName = buildNodeIdToNameMap(nodes);
         
         const context: ExecutionContext = {
+            segmentStartedAt: Date.now(),
             executionId,
             workflowId,
             userId,
@@ -436,10 +438,9 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Excludes trigger nodes (like chat, webhook) which have no inputs but should execute
      */
     // TODO: We want change types, (dont do it automatically)
-    private async isServiceNode(nodeType: string): Promise<boolean> {
+    private async isServiceNode(nodeType: string, workspaceId?: string): Promise<boolean> {
         try {
-            const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === nodeType);
+            const nodeTypeInfo = await this.nodeService.executionDefinition(nodeType, workspaceId);
             
             if (!nodeTypeInfo) {
                 return false;
@@ -555,7 +556,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // Skip service nodes (they are called by other nodes, not executed directly)
         // Service nodes are identified by having no inputs (inputs: [])
         // This includes model nodes, memory nodes, and tool nodes
-        const isServiceNode = await this.isServiceNode(node.type);
+        const isServiceNode = await this.isServiceNode(node.type, context.workspaceId ?? undefined);
         
         
         if (isServiceNode) {
@@ -614,7 +615,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 for (const upstreamId of upstreamNodeIds) {
                     const upstreamNode = nodeMap.get(upstreamId);
                     if (upstreamNode) {
-                        const isService = await this.isServiceNode(upstreamNode.type);
+                        const isService = await this.isServiceNode(upstreamNode.type, context.workspaceId ?? undefined);
                         if (!isService) {
                             nonServiceUpstreamNodeIds.push(upstreamId);
                         } else {
@@ -697,7 +698,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             const startTime = Date.now();
 
             // Build credentials mapping from node's credential IDs
-            const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId);
+            const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId, context.workspaceId ?? undefined);
 
             if (await cancelled()) return;
             const result = await this.nodeService.executeNode(
@@ -707,7 +708,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 credentialsMapping, // Pass credentials mapping
                 executionId,
                 context.userId,
-                { timeout: 30000, nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
+                { timeout: workflowTimeout - (Date.now() - context.segmentStartedAt), nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
                 context.workflowId,
                 node.settings, // Pass node settings (includes continueOnFail)
                 context.nodeOutputs, // Pass node outputs for $node expression resolution
@@ -868,7 +869,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         status: NodeExecutionStatus.ERROR,
                         error: {
                             message: error.message,
-                            stack: error.stack,
+                            ...(error instanceof DeadlineError ? { code: "OUTCOME_UNKNOWN" } : {}),
                         },
                         finishedAt: new Date(),
                     })
@@ -1006,7 +1007,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 const startTime = Date.now();
 
                 // Build credentials mapping from node's credential IDs
-                const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId);
+                const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId, context.workspaceId ?? undefined);
 
                 const result = await this.nodeService.executeNode(
                     node.type,
@@ -1015,7 +1016,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     credentialsMapping, // Pass credentials mapping
                     executionId,
                     context.userId,
-                    { timeout: 30000, nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
+                    { timeout: workflowTimeout - (Date.now() - context.segmentStartedAt), nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
                     context.workflowId,
                     node.settings,
                     context.nodeOutputs // Pass node outputs for $node expression resolution
@@ -1336,8 +1337,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         // Build credentials mapping
                         let credentialsMapping: Record<string, string> = {};
                         try {
-                            const allNodeTypes = await this.nodeService.getNodeTypes();
-                            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === sourceNode.type);
+                            const nodeTypeInfo = await this.nodeService.executionDefinition(sourceNode.type, context.workspaceId ?? undefined);
                             const nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
                             
                             const { mapping } = await buildCredentialsMapping({
@@ -1853,7 +1853,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     finishedAt: new Date(),
                     error: {
                         message: error.message,
-                        stack: error.stack,
+                        ...(error instanceof DeadlineError ? { code: "OUTCOME_UNKNOWN" } : {}),
                     },
                 })
                 .where(and(eq(schema.executions.id, executionId), inArray(schema.executions.status,
@@ -2040,6 +2040,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
             // Reconstruct execution context
             const context: ExecutionContext = {
+            segmentStartedAt: Date.now(),
                 executionId,
                 workflowId,
                 userId: pause.userId,

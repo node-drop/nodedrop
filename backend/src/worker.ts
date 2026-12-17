@@ -10,6 +10,7 @@
  */
 
 import 'dotenv/config';
+import { startMetrics } from "./services/OperationalMetrics";
 import { randomUUID } from "node:crypto";
 import { getExecutionQueueService } from "./services/execution/ExecutionQueueService";
 import './config/production';
@@ -55,6 +56,7 @@ async function startWorker() {
     const worker = getExecutionWorker();
     await worker.initialize(nodeService);
     await worker.start();
+    startMetrics("worker");
     
     const status = worker.getStatus();
     logger.info('✅ Worker started successfully', {

@@ -1,7 +1,13 @@
+import { operationalMetrics } from "../services/OperationalMetrics";
+import { asyncHandler } from "../middleware/errorHandler";
 import express from 'express';
 import { requireAuth, requireRole } from '../middleware/auth';
 
 const router = express.Router();
+
+router.get("/operations", requireAuth, requireRole(["admin"]), asyncHandler(async (_req: express.Request, res: express.Response) => {
+  res.set("Cache-Control", "no-store").json({ success: true, data: await operationalMetrics() });
+}));
 
 // Helper function to compare semantic versions (including alpha/beta)
 

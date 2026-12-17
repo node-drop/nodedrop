@@ -1,3 +1,4 @@
+import { claimDispatch } from "./execution/DispatchReceipt";
 import { queueRequired } from "../config/execution";
 import { authorizedWorkflow, workflowScope } from "./execution/ExecutionAccess";
 import { getExecutionQueueService } from "./execution/ExecutionQueueService";
@@ -1206,7 +1207,12 @@ export class TriggerService {
         },
       };
 
-      // Create trigger event for logging
+      const receipt = await claimDispatch(["webhook", trigger.workflowId, trigger.id, String(testMode)],
+        request.headers["idempotency-key"], [request.method, request.path, request.query, request.body, request.binary?.data]);
+      if (receipt?.previous) {
+        return { success: true, executionId: receipt.previous.executionId,
+          responseData: { statusCode: 200, body: { success: true, duplicate: true } } };
+      }
       const triggerEvent: TriggerEvent = {
         id: uuidv4(),
         triggerId: trigger.id,
@@ -1227,7 +1233,13 @@ export class TriggerService {
         ? await this.triggerManager.executeTriggerAndWait(triggerRequest, 30000)
         : await this.triggerManager.executeTrigger(triggerRequest);
 
+      // A provider failure may still have an execution ID. Only release the
+      // receipt on an explicit pre-dispatch rejection.
+      if (result.executionId) await receipt?.accept?.(result.executionId, "started");
       if (!result.success) {
+        if (!result.executionId && result.reason === "Trigger busy. Retry when the workflow is available.") {
+          await receipt?.reject?.();
+        }
         triggerEvent.status = "failed";
         triggerEvent.error = result.reason;
         await this.updateTriggerEvent(triggerEvent);

@@ -1,6 +1,12 @@
+import { positiveSetting } from "../services/execution/Limits";
 import winston from 'winston';
 
 import { diagnosticJSON, trace } from './diagnostics';
+
+const rotation = {
+  maxsize: positiveSetting('LOG_FILE_BYTES', 10485760),
+  maxFiles: positiveSetting('LOG_FILE_COUNT', 5, 100),
+};
 
 // Framework and provider console output can bypass the structured serializer.
 // Preserve startup diagnostics and suppress raw request/job arguments.
@@ -33,9 +39,9 @@ const baseLogger = winston.createLogger({
   defaultMeta: { service: 'node-drop-backend' },
   transports: [
     // Write all logs with importance level of `error` or less to `error.log`
-    new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
+    new winston.transports.File({ ...rotation, filename: 'logs/error.log', level: 'error' }),
     // Write all logs with importance level of `info` or less to `combined.log`
-    new winston.transports.File({ filename: 'logs/combined.log' }),
+    new winston.transports.File({ ...rotation, filename: 'logs/combined.log' }),
   ],
 })
 
