@@ -34,13 +34,14 @@ export const GoogleOAuthProvider: OAuthProvider = {
       client_secret: clientSecret,
       redirect_uri: redirectUri,
       grant_type: "authorization_code",
-    })
+    }, { timeout: 15000, maxRedirects: 0 })
 
     return {
       accessToken: response.data.access_token,
       refreshToken: response.data.refresh_token,
       expiresIn: response.data.expires_in,
       tokenType: response.data.token_type,
+      scope: response.data.scope,
     }
   },
 
@@ -50,7 +51,7 @@ export const GoogleOAuthProvider: OAuthProvider = {
       client_id: clientId,
       client_secret: clientSecret,
       grant_type: "refresh_token",
-    })
+    }, { timeout: 15000, maxRedirects: 0 })
 
     return {
       accessToken: response.data.access_token,
@@ -62,6 +63,7 @@ export const GoogleOAuthProvider: OAuthProvider = {
   async testConnection({ accessToken }) {
     try {
       const response = await axios.get(this.userInfoEndpoint!, {
+        timeout: 15000, maxRedirects: 0,
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },

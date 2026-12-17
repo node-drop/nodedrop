@@ -1,6 +1,6 @@
 {
   "name": "google-sheets",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Google Sheets integration node for Node-Drop - Read, write, and manage spreadsheet data",
   "main": "index.js",
   "author": "",

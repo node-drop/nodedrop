@@ -1,3 +1,6 @@
+import { apps, appIds, type AppId } from './credentialApps'
+import { AppLogo } from './AppConnection'
+import { GoogleLogo } from './GoogleConnection'
 import { Input } from '@/components/ui/input'
 import { useCredentialStore } from '@/stores'
 import { CredentialType } from '@/types'
@@ -6,12 +9,14 @@ import { useMemo, useState } from 'react'
 
 interface CredentialTypeSelectionProps {
   onTypeSelect: (credentialType: CredentialType) => void
+  onApp?: (app: AppId) => void
+  onGoogle?: () => void
   suggestedTypes?: string[] // Suggested credential types for this context
   nodeType?: string // Node type for context-specific filtering
 }
 
 export function CredentialTypeSelection({ 
-  onTypeSelect 
+  onTypeSelect, onGoogle, onApp
 }: CredentialTypeSelectionProps) {
   const { credentialTypes } = useCredentialStore()
   const [searchTerm, setSearchTerm] = useState('')
@@ -31,6 +36,10 @@ export function CredentialTypeSelection({
     )
   }, [credentialTypes, searchTerm])
 
+  const showGoogle = onGoogle && ['google', 'gmail', 'search console', 'analytics', 'sheets', 'drive', 'calendar']
+    .some(term => term.includes(searchTerm.toLowerCase().replace(/^google /, '')))
+  const choices = onApp ? appIds.filter(id => id.includes(searchTerm.toLowerCase().trim())) : []
+  const resultCount = filteredCredentials.length + (showGoogle ? 1 : 0) + choices.length
   return (
     <div className="h-full flex flex-col">
       <div className="flex-shrink-0 p-4 pb-0">
@@ -53,12 +62,33 @@ export function CredentialTypeSelection({
         {/* Results count */}
         {searchTerm && (
           <div className="text-xs text-muted-foreground mb-3">
-            {filteredCredentials.length} result{filteredCredentials.length !== 1 ? 's' : ''} found
+            {resultCount} result{resultCount !== 1 ? 's' : ''} found
           </div>
         )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        {showGoogle && (
+          <div className="px-3 pt-2">
+            <button type="button" onClick={onGoogle} className="w-full text-left flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-accent">
+              <GoogleLogo />
+              <span className="text-sm font-medium">Connect Google
+                <span className="block mt-1 text-xs font-normal text-muted-foreground">Analytics, Search Console, Sheets, Drive, Gmail and Calendar</span>
+              </span>
+            </button>
+
+          </div>
+        )}
+        {choices.map(app => (
+          <div className="px-3 pt-2" key={app}>
+            <button type="button" onClick={() => onApp?.(app)} className="w-full text-left flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-accent">
+              <AppLogo app={app} />
+              <span className="text-sm font-medium">Connect {apps[app].name}</span>
+            </button>
+          </div>
+        ))}
+        {(showGoogle || choices.length > 0) && filteredCredentials.length > 0 &&
+          <p className="text-xs font-medium text-muted-foreground mt-5 px-4">Manual credentials</p>}
         {filteredCredentials.length > 0 ? (
           <div className="p-3">
             {filteredCredentials.map((credType, index) => (
@@ -98,7 +128,7 @@ export function CredentialTypeSelection({
               </div>
             ))}
           </div>
-        ) : (
+        ) : resultCount ? null : (
           <div className="p-4">
             <div className="text-center text-muted-foreground">
               <Search className="h-6 w-6 mx-auto mb-2 opacity-50" />

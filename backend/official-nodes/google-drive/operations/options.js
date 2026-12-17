@@ -31,7 +31,7 @@ module.exports = {
                 if (!credentials || !credentialType) {
                     try {
                         credentials = await this.getCredentials("googleOAuth2");
-                        if (credentials && credentials.clientId && credentials.clientSecret) {
+                        if (credentials && (credentials.accessToken || (credentials.clientId && credentials.clientSecret))) {
                             credentialType = "oauth2";
                         }
                     } catch (error) {
@@ -192,7 +192,7 @@ module.exports = {
                 if (!credentials || !credentialType) {
                     try {
                         credentials = await this.getCredentials("googleOAuth2");
-                        if (credentials && credentials.clientId && credentials.clientSecret) {
+                        if (credentials && (credentials.accessToken || (credentials.clientId && credentials.clientSecret))) {
                             credentialType = "oauth2";
                         }
                     } catch (error) {
@@ -322,7 +322,7 @@ module.exports = {
                 if (!credentials || !credentialType) {
                     try {
                         credentials = await this.getCredentials("googleOAuth2");
-                        if (credentials && credentials.clientId && credentials.clientSecret) {
+                        if (credentials && (credentials.accessToken || (credentials.clientId && credentials.clientSecret))) {
                             credentialType = "oauth2";
                         }
                     } catch (error) {

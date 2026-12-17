@@ -1,3 +1,5 @@
+import { assertAppNode } from '../../oauth/appConnection'
+import { assertGoogleNode } from '../../oauth/googleConnection'
 import { measure } from "../../utils/timings";
 import { bounded, DeadlineError, nodeTimeout } from "../execution/Limits";
 import type { LoadedPackage } from './OfficialCatalog'
@@ -865,7 +867,7 @@ export class NodeService {
         credentials || {},
         executingUserId,
         execId,
-        { ...options, workspaceId },
+        { ...options, workspaceId, nodeType },
         workflowId,
         settings,
         options?.nodeId,
@@ -1637,6 +1639,8 @@ export class NodeService {
                 String(credentialId), actor.userId, { workspaceId: actor.workspaceId }
               );
               if (!credential || credential.type !== credentialType) throw new Error("Credential unavailable");
+              assertGoogleNode(nodeType, credentialType, credential.data)
+              assertAppNode(nodeType, credentialType, credential.data)
               return credential.data;
             }
             return credentialId;

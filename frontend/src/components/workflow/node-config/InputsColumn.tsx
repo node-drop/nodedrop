@@ -803,7 +803,7 @@ export function InputsColumn({ node }: InputsColumnProps) {
   if (inputNodes.length === 0) {
     return (
       <div className="flex w-full h-full border-r flex-col">
-        <div className="p-4 border-b h-[72px] flex items-center">
+        <div className="p-4 border-b shrink-0 h-[72px] flex items-center">
           <div className="flex items-center justify-between w-full">
             <div className="flex items-center space-x-2">
               <ArrowLeft className="w-4 h-4 text-gray-500" />
@@ -832,7 +832,7 @@ export function InputsColumn({ node }: InputsColumnProps) {
           </div>
         </div>
 
-        <div className="h-[calc(100dvh-222px)] overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="flex flex-col items-center justify-center h-32 text-center">
             <ArrowLeft className="w-8 h-8 text-muted-foreground/30 mb-2" />
             <p className="text-sm text-muted-foreground">No input connections</p>
@@ -846,7 +846,7 @@ export function InputsColumn({ node }: InputsColumnProps) {
   return (
     <div className="flex w-full h-full border-r flex-col">
       <div className="border-b">
-        <div className="p-4 flex items-center justify-between">
+        <div className="flex min-h-[72px] flex-wrap items-center justify-between gap-2 p-3">
           <div className="flex items-center space-x-2">
             <ArrowLeft className="w-4 h-4 text-muted-foreground" />
             <h3 className="font-medium text-foreground">Inputs</h3>
@@ -854,15 +854,15 @@ export function InputsColumn({ node }: InputsColumnProps) {
           </div>
           <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as any)}>
             <TabsList>
-              <TabsTrigger value="schema" className="flex items-center gap-2 text-xs">
+              <TabsTrigger value="schema" className="flex items-center gap-1 px-1.5 text-xs">
                 <Settings className="h-3 w-3" />
                 Schema
               </TabsTrigger>
-              <TabsTrigger value="json" className="flex items-center gap-2 text-xs">
+              <TabsTrigger value="json" className="flex items-center gap-1 px-1.5 text-xs">
                 <Code className="h-3 w-3" />
                 JSON
               </TabsTrigger>
-              <TabsTrigger value="table" className="flex items-center gap-2 text-xs">
+              <TabsTrigger value="table" className="flex items-center gap-1 px-1.5 text-xs">
                 <Table className="h-3 w-3" />
                 Table
               </TabsTrigger>
@@ -871,8 +871,8 @@ export function InputsColumn({ node }: InputsColumnProps) {
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as any)}>
-        <div className="h-[calc(100dvh-262px)] overflow-y-auto">
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as any)} className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 overflow-y-auto">
 
           {/* Schema Tab - Unified Tree */}
           <TabsContent value="schema" className="m-0 p-0">

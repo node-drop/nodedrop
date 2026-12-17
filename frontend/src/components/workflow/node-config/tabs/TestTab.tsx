@@ -11,7 +11,7 @@ export function TestTab({ node, nodeType }: TestTabProps) {
   const { nodeName, parameters, credentials } = useNodeConfigDialogStore()
 
   return (
-    <div className="h-full p-4">
+    <div className="h-full overflow-y-auto p-4">
       <NodeTester 
         node={{ 
           ...node, 

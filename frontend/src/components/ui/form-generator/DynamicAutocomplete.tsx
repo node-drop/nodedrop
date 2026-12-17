@@ -80,13 +80,17 @@ export function DynamicAutocomplete({
     return JSON.stringify(dependencyValues);
   }, [dependencyValues]);
 
+  const requiresGoogle = nodeType === 'google-analytics-4' || nodeType === 'google-search-console'
+  const requestId = useRef(0)
   const loadOptions = async () => {
+    if (requiresGoogle && !credentials.authentication) return
     // Prevent multiple simultaneous loads
     if (loadingRef.current) {
       console.log('DynamicAutocomplete: Already loading, skipping');
       return;
     }
 
+    const current = ++requestId.current
     loadingRef.current = true;
     setLoading(true);
     setLoadError(null);
@@ -113,7 +117,7 @@ export function DynamicAutocomplete({
         credentials,
       });
 
-      console.log('DynamicAutocomplete: API response', response.data);
+      if (current !== requestId.current) return
 
       // Check if response has the expected structure
       let dataArray: any[] = [];
@@ -144,6 +148,7 @@ export function DynamicAutocomplete({
       setOptions(formattedOptions);
       hasLoadedRef.current = true;
     } catch (err: any) {
+      if (current !== requestId.current) return
       const errorMessage = err.response?.data?.error?.message || err.message || 'Failed to load options';
       setLoadError(errorMessage);
       console.error('Failed to load dynamic options:', {
@@ -164,14 +169,17 @@ export function DynamicAutocomplete({
         },
       ]);
     } finally {
-      setLoading(false);
-      loadingRef.current = false;
+      if (current === requestId.current) {
+        setLoading(false);
+        loadingRef.current = false;
+      }
     }
   };
 
   // Reset when credentials change
   useEffect(() => {
-    console.log('DynamicAutocomplete: Credentials changed, resetting');
+    requestId.current++
+    setLoading(false)
     hasLoadedRef.current = false;
     loadingRef.current = false;
     setOptions([]);
@@ -460,7 +468,7 @@ export function DynamicAutocomplete({
         value={String(value || '')}
         onChange={onChange as (value: string) => void}
         options={options}
-        placeholder={loading ? 'Loading options...' : placeholder || `Select ${displayName}`}
+        placeholder={requiresGoogle && !credentials.authentication ? 'Choose a Google account first' : loading ? 'Loading options...' : placeholder || `Select ${displayName}`}
         searchPlaceholder={searchPlaceholder || `Search ${displayName.toLowerCase()}...`}
         emptyMessage={
           loadError
@@ -470,7 +478,7 @@ export function DynamicAutocomplete({
             : `No ${displayName.toLowerCase()} available`
         }
         noOptionsMessage={loading ? 'Loading...' : 'No matching results'}
-        disabled={disabled || loading}
+        disabled={disabled || loading || (requiresGoogle && !credentials.authentication)}
         error={error}
         clearable={!required}
         refreshable={false}

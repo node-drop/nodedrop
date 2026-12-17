@@ -149,3 +149,20 @@ test('extensions retain previous operations and add GitHub and HTML capabilities
       .options.some((o: any) => o.value === 'createPR')
   ).toBe(true)
 })
+
+test('Google property menus list only verified sites and paginate GA4 properties', async () => {
+  const { SearchConsole, Analytics } = await import('../reports')
+  const context = { getCredentials: async () => ({ accessToken: 'test-token' }) } as any
+  const calls = fixture([
+    { siteEntry: [{ siteUrl: 'sc-domain:example.test' }, { siteUrl: 'no', permissionLevel: 'siteUnverifiedUser' }] },
+    { accountSummaries: [{ displayName: 'First', propertySummaries: [{ displayName: 'Web', property: 'properties/123' }] }], nextPageToken: 'more' },
+    { accountSummaries: [{ propertySummaries: [{ displayName: 'App', property: 'properties/456' }] }] },
+  ])
+  expect(await SearchConsole.loadOptions!.sites.call(context)).toEqual([
+    { name: 'sc-domain:example.test', value: 'sc-domain:example.test' },
+  ])
+  expect(await Analytics.loadOptions!.properties.call(context)).toEqual([
+    { name: 'First · Web · 123', value: '123' }, { name: 'App · 456', value: '456' },
+  ])
+  expect(calls[2].url).toContain('pageToken=more')
+})

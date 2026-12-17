@@ -1,3 +1,6 @@
+import { apps, connectedApp, type AppId, googleAccount, googleApps } from './credentialApps'
+import { AppConnection, AppLogo } from './AppConnection'
+import { GoogleConnection, GoogleLogo } from './GoogleConnection'
 import { CredentialFormSidebar } from '@/components/credential/CredentialFormSidebar'
 import { CredentialsHeader } from '@/components/credential/CredentialsHeader'
 import { CredentialTypeSelection } from '@/components/credential/CredentialTypeSelection'
@@ -67,13 +70,35 @@ export function CredentialsList(_props: CredentialsListProps) {
   const [sharingCredential, setSharingCredential] = useState<Credential | null>(null)
 
   // CRUD handlers (defined early to avoid hoisting issues)
+  const openApp = (app: AppId, credential?: Credential) => {
+    setDetailSidebar({
+      isOpen: true,
+      title: (credential ? 'Manage ' : 'Connect ') + apps[app].name,
+      content: <AppConnection app={app} credential={credential} onConnected={() => {
+        setCredentials(useCredentialStore.getState().credentials)
+        handleCloseDetailSidebar()
+        toast.success(apps[app].name + ' connected')
+      }} />,
+    })
+  }
+  const openGoogle = (credential?: Credential) => {
+    setDetailSidebar({
+      isOpen: true,
+      title: credential ? 'Manage Google account' : 'Connect Google',
+      content: <GoogleConnection credential={credential} onConnected={() => {
+        setCredentials(useCredentialStore.getState().credentials)
+        handleCloseDetailSidebar()
+        toast.success('Google account connected')
+      }} />,
+    })
+  }
   const handleCreateCredential = () => {
     console.log('Create credential clicked')
     setEditingCredential(null)
     setDetailSidebar({
       isOpen: true,
       title: 'Create New Credential',
-      content: <CredentialTypeSelection onTypeSelect={handleTypeSelect} />
+      content: <CredentialTypeSelection onTypeSelect={handleTypeSelect} onGoogle={() => openGoogle()} onApp={openApp} />
     })
   }
   
@@ -98,7 +123,15 @@ export function CredentialsList(_props: CredentialsListProps) {
   }
 
   const handleEditCredential = (credential: Credential) => {
-    console.log('Edit credential clicked:', credential)
+    const app = connectedApp(credential)
+    if (app) {
+      if (!(credential as Credential & { sharedBy?: unknown }).sharedBy) openApp(app, credential)
+      return
+    }
+    if (googleAccount(credential)) {
+      if (!(credential as Credential & { sharedBy?: unknown }).sharedBy) openGoogle(credential)
+      return
+    }
     setEditingCredential(credential)
     
     // Find the credential type for the editing credential
@@ -123,6 +156,7 @@ export function CredentialsList(_props: CredentialsListProps) {
   }
 
   const handleDeleteCredential = async (credential: Credential) => {
+    if (googleAccount(credential) && !window.confirm('Disconnect this Google account from NodeDrop? Workflows using it will need a new connection.')) return
     try {
       await deleteCredentialFromStore(credential.id)
       // Refresh the credentials list
@@ -194,6 +228,7 @@ export function CredentialsList(_props: CredentialsListProps) {
     if (!localSearchTerm) return credentials
     
     return credentials.filter(credential =>
+      googleAccount(credential)?.services.some(key => googleApps[key].toLowerCase().includes(localSearchTerm.toLowerCase())) ||
       credential.name.toLowerCase().includes(localSearchTerm.toLowerCase()) ||
       credential.type.toLowerCase().includes(localSearchTerm.toLowerCase())
     )
@@ -356,6 +391,8 @@ export function CredentialsList(_props: CredentialsListProps) {
     <>
       <div className="divide-y">
         {filteredCredentials.map((credential) => {
+          const app = connectedApp(credential)
+          const account = googleAccount(credential)
           const isOAuthCredential = credential.type === 'googleSheetsOAuth2' || credential.type === 'googleDriveOAuth2'
           
           return (
@@ -374,7 +411,7 @@ export function CredentialsList(_props: CredentialsListProps) {
               <div className="flex items-center gap-2 mb-2">
                 <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                   <div className="shrink-0">
-                    {getCredentialIcon(credential.type)}
+                    {account ? <GoogleLogo /> : app ? <AppLogo app={app} /> : getCredentialIcon(credential.type)}
                   </div>
                   <h4 className="text-sm font-medium break-words min-w-0" style={{ wordBreak: 'break-word', overflowWrap: 'break-word' }}>{credential.name}</h4>
                 </div>
@@ -397,13 +434,13 @@ export function CredentialsList(_props: CredentialsListProps) {
                       return (
                         <>
                           {/* Edit - Only for owners or EDIT permission */}
-                          {(isOwner || permission === 'EDIT') && 
+                          {(isOwner || (!app && !account && permission === 'EDIT')) &&
                            (credential.type !== 'googleSheetsOAuth2' && credential.type !== 'googleDriveOAuth2') && (
                             <DropdownMenuItem
                               onClick={(e) => handleCredentialAction('edit', credential.id, e)}
                             >
                               <Edit className="h-4 w-4 mr-2" />
-                              Edit
+                              {account || app ? 'Manage access' : 'Edit'}
                             </DropdownMenuItem>
                           )}
                           
@@ -427,7 +464,7 @@ export function CredentialsList(_props: CredentialsListProps) {
                               className="text-red-600"
                             >
                               <Trash2 className="h-4 w-4 mr-2" />
-                              Delete
+                              {account ? 'Disconnect' : 'Delete'}
                             </DropdownMenuItem>
                           )}
                           
@@ -444,6 +481,9 @@ export function CredentialsList(_props: CredentialsListProps) {
                 </DropdownMenu>
               </div>
               
+              {account && <div className="text-xs text-muted-foreground break-words mb-2">
+                {account.services.map(s => googleApps[s]).join(' · ')}
+              </div>}
               {/* Badges and Metadata Row - All on one line */}
               <div className="flex items-center justify-between text-[11px] text-muted-foreground ml-6 gap-2">
                 <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -452,7 +492,7 @@ export function CredentialsList(_props: CredentialsListProps) {
                     variant="outline"
                     className="text-[10px] h-4 px-1.5 shrink-0"
                   >
-                    {credential.type}
+                    {account ? 'Google connected' : app ? apps[app].name + ' connected' : credential.type}
                   </Badge>
                   {/* Show "Shared by" if credential is shared WITH you */}
                   {(credential as any).sharedBy && (

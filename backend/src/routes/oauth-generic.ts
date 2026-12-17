@@ -1,3 +1,7 @@
+import { appConfig, appProvider, beginApp, exchangeApp, managedApp } from '../oauth/appConnection'
+import { saveApp } from '../oauth/appStore'
+import { googleClient, googleScopes, googleServices, managedGoogle, type GoogleService } from '../oauth/googleConnection'
+import { googleMetadata, saveGoogleConnection } from '../oauth/googleStore'
 import { getRedisClient } from "../config/redis"
 import { credentialKey, decryptCredential, encryptCredential } from "../utils/credentialCipher"
 import { cloud } from "../cloud/domains"
@@ -18,7 +22,9 @@ const getCredentialService = () => global.credentialService
 interface OAuthSession {
   provider: string
   clientId: string
-  clientSecret: string
+  clientSecret?: string
+  googleServices?: GoogleService[]
+  appVerifier?: string
   credentialName: string
   credentialType: string
   userId: string
@@ -44,6 +50,73 @@ function sessionKey(state: string, user: string, workspace: string) {
     .update(JSON.stringify([state, user, workspace])).digest("hex")
 }
 
+router.get('/oauth/apps/:app/connection', ...canManage, (req: WorkspaceRequest, res, next) => {
+  try {
+    res.json({ success: true, data: appConfig(appProvider(req.params.app), oauthRedirect(req)) })
+  } catch (error) { next(error) }
+})
+
+router.post('/oauth/apps/:app/connect', ...canManage, async (req: WorkspaceRequest, res, next) => {
+  try {
+    const provider = appProvider(req.params.app)
+    const userId = req.user!.id
+    const workspaceId = req.workspace!.workspaceId
+    const credentialId = req.body?.credentialId
+    if (credentialId !== undefined && (typeof credentialId !== 'string' || !managedApp(credentialId))) {
+      throw new AppError('Invalid account.', 400)
+    }
+    const redirectUri = oauthRedirect(req)
+    const state = crypto.randomBytes(32).toString('hex')
+    const { clientId, authorizationUrl, verifier } = beginApp(provider, redirectUri, state)
+    const session: OAuthSession = {
+      provider, clientId, appVerifier: verifier, credentialType: provider, credentialName: provider,
+      userId, workspaceId, credentialId, redirectUri, expiresAt: Date.now() + 600000,
+    }
+    const redis = await getRedisClient()
+    await redis.set(sessionKey(state, userId, workspaceId),
+      encryptCredential({ ...session }, credentialKey(process.env.CREDENTIAL_ENCRYPTION_KEY)), { EX: 600 })
+    res.json({ success: true, data: { authorizationUrl } })
+  } catch (error) { next(error) }
+})
+
+router.get('/oauth/google/connection', ...canManage, (req: WorkspaceRequest, res, next) => {
+  try {
+    const callbackUrl = oauthRedirect(req)
+    const enabled = !!(process.env.GOOGLE_CONNECTION_CLIENT_ID?.trim() && process.env.GOOGLE_CONNECTION_CLIENT_SECRET?.trim())
+    res.json({ success: true, data: { enabled, callbackUrl } })
+  } catch (error) { next(error) }
+})
+
+router.post('/oauth/google/connect', ...canManage, async (req: WorkspaceRequest, res, next) => {
+  try {
+    const userId = req.user!.id
+    const workspaceId = req.workspace!.workspaceId
+    const { credentialId, services } = req.body
+    if (credentialId !== undefined && (typeof credentialId !== 'string' || !credentialId)) {
+      throw new AppError('Invalid account.', 400)
+    }
+    const previous = credentialId ? await googleMetadata(credentialId, userId, workspaceId) : undefined
+    const selected = googleServices(services, previous?.services)
+    const provider = oauthProviderRegistry.get('google')
+    if (!provider) throw new AppError('Google OAuth unavailable.', 503)
+    const { clientId } = googleClient()
+    const state = crypto.randomBytes(32).toString('hex')
+    const redirectUri = oauthRedirect(req)
+    const session: OAuthSession = {
+      provider: 'google', clientId, credentialType: 'googleOAuth2', credentialName: 'Google',
+      userId, workspaceId, credentialId, googleServices: selected, redirectUri, expiresAt: Date.now() + 600000,
+    }
+    // Explicitly carry forward only this connection's services. Google's global
+    // include_granted_scopes can include unrelated grants from another workspace.
+    const url = new URL(provider.getAuthorizationUrl({ clientId, redirectUri, state, scopes: googleScopes(selected) }))
+    if (previous) url.searchParams.set('login_hint', previous.email)
+    const redis = await getRedisClient()
+    await redis.set(sessionKey(state, userId, workspaceId),
+      encryptCredential({ ...session }, credentialKey(process.env.CREDENTIAL_ENCRYPTION_KEY)), { EX: 600 })
+    res.json({ success: true, data: { authorizationUrl: url.href } })
+  } catch (error) { next(error) }
+})
+
 /**
  * Generic OAuth authorization endpoint
  * Works with any registered OAuth provider
@@ -54,6 +127,9 @@ router.post("/oauth/:provider/authorize", ...canManage, async (req: WorkspaceReq
     const workspaceId = req.workspace!.workspaceId
     const { credentialId, services, useCustomScopes, customScopes } = req.body
     if (req.body.workspaceId && req.body.workspaceId !== workspaceId) throw new AppError("Workspace mismatch", 403)
+    if (credentialId && (typeof credentialId !== 'string' || managedGoogle(credentialId) || managedApp(credentialId))) {
+      throw new AppError('Manage this account under Connections.', 400)
+    }
     const existing = credentialId && await getCredentialService().getCredential(credentialId, req.user!.id, {workspaceId})
     if (credentialId && existing?.userId !== req.user!.id) throw new AppError("Credential not found", 404)
     const { clientId, clientSecret } = existing?.data ?? req.body
@@ -143,10 +219,26 @@ router.post(["/oauth/:provider/callback", "/oauth/callback"], ...canManage, asyn
       throw new AppError("Invalid or expired OAuth state", 400)
     }
     const provider = session.provider
-    const oauthProvider = oauthProviderRegistry.get(provider)
-    if (!oauthProvider) throw new AppError("Invalid provider", 400)
     // Only the first valid callback can redeem the provider code.
     if (await redis.getDel(key) !== ciphertext) throw new AppError("Invalid or expired OAuth state", 400)
+    if (session.appVerifier) {
+      const grant = await exchangeApp(appProvider(provider), session.clientId, code, redirectUri, session.appVerifier)
+      const credential = await saveApp(grant, session)
+      res.json({ success: true, data: { credential } })
+      return
+    }
+    const oauthProvider = oauthProviderRegistry.get(provider)
+    if (!oauthProvider) throw new AppError("Invalid provider", 400)
+    if (session.googleServices && provider === 'google') {
+      const client = googleClient()
+      if (client.clientId !== session.clientId) throw new AppError('Google configuration changed. Try again.', 409)
+      const tokens = await oauthProvider.exchangeCodeForTokens({ code, redirectUri, ...client })
+        .catch(() => { throw new AppError('Google authorization failed. Please reconnect.', 400) })
+      const credential = await saveGoogleConnection(oauthProvider, tokens, { ...session, googleServices: session.googleServices })
+      res.json({ success: true, data: { credential: { ...credential, isOwner: true } } })
+      return
+    }
+    if (!session.clientSecret) throw new AppError('Invalid OAuth session.', 400)
     const tokens = await oauthProvider.exchangeCodeForTokens({
       code,
       clientId: session.clientId,
@@ -160,6 +252,7 @@ router.post(["/oauth/:provider/callback", "/oauth/callback"], ...canManage, asyn
       clientSecret: session.clientSecret,
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
+      tokenObtainedAt: new Date().toISOString(),
       tokenType: tokens.tokenType || "Bearer",
       expiresIn: tokens.expiresIn,
     }
@@ -272,6 +365,10 @@ router.post(["/oauth/:provider/refresh", "/:provider/refresh"], ...canManage, as
 function getScopesForService(provider: string, service: string): string[] {
   if (provider === "google") {
     const scopeMap: Record<string, string[]> = {
+      analytics: googleScopes(['analytics']),
+      searchConsole: googleScopes(['searchConsole']),
+      'google-analytics-4': googleScopes(['analytics']),
+      'google-search-console': googleScopes(['searchConsole']),
       gmail: [
         "https://www.googleapis.com/auth/gmail.readonly",
         "https://www.googleapis.com/auth/gmail.send",
@@ -313,7 +410,8 @@ function getScopesForService(provider: string, service: string): string[] {
         "https://www.googleapis.com/auth/userinfo.profile",
       ],
     }
-    return scopeMap[service] || scopeMap.gmail
+    if (!Object.hasOwn(scopeMap, service)) throw new AppError('Unsupported Google service.', 400)
+    return scopeMap[service]
   }
 
   if (provider === "microsoft") {

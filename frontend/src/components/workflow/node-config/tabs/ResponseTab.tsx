@@ -85,7 +85,7 @@ export function ResponseTab({ node }: ResponseTabProps) {
 
   if (!nodeExecutionResult) {
     return (
-      <div className="h-[calc(100dvh-222px)] flex flex-col items-center justify-center p-8 text-center">
+      <div className="h-full flex flex-col items-center justify-center p-8 text-center">
         <div className="rounded-full bg-gray-100 p-6 mb-4">
           <Database className="w-12 h-12 text-gray-400" />
         </div>
@@ -98,7 +98,7 @@ export function ResponseTab({ node }: ResponseTabProps) {
   }
 
   return (
-    <div className="h-[calc(100dvh-222px)] overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <div className="p-4 pb-16 space-y-4">
         {/* Execution Summary Card */}
         <Card>
@@ -180,7 +180,7 @@ export function ResponseTab({ node }: ResponseTabProps) {
           >
             <Copy className="w-3 h-3" />
           </Button>
-          <ScrollArea className="h-[calc(100dvh-420px)] rounded-md border bg-slate-50">
+          <ScrollArea className="h-64 rounded-md border bg-slate-50">
             <pre className="text-xs p-4 font-mono">
               {JSON.stringify(nodeExecutionResult, null, 2)}
             </pre>

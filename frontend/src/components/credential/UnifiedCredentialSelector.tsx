@@ -1,10 +1,20 @@
-import { AutoComplete, AutoCompleteOption } from '@/components/ui/autocomplete'
+import { appIds, apps, connectedApp, googleAccount, googleApps, serviceForNode } from './credentialApps'
+import { AppConnection, AppLogo } from './AppConnection'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { GoogleConnection, GoogleLogo } from './GoogleConnection'
+import { AutoComplete, type AutoCompleteAction, type AutoCompleteOption } from '@/components/ui/autocomplete'
 import { Badge } from '@/components/ui/badge'
 import { useCredentialStore } from '@/stores'
 import { Credential } from '@/types'
 import { Key, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { CredentialModal } from './CredentialModal'
+
+type ListedCredential = Credential & {
+  sharedBy?: { name?: string; email?: string }
+  isOwner?: boolean
+  permission?: string
+}
 
 interface UnifiedCredentialSelectorProps {
   allowedTypes: string[] // Array of credential type names (e.g., ['httpBasicAuth', 'apiKey'])
@@ -36,6 +46,10 @@ export function UnifiedCredentialSelector({
     fetchCredentialTypes
   } = useCredentialStore()
 
+  const googleService = allowedTypes.includes('googleOAuth2') ? serviceForNode(nodeType) : undefined
+  const app = appIds.find(id => allowedTypes.includes(id) && (!nodeType || apps[id].nodes.includes(nodeType)))
+  const accountName = googleService ? 'Google' : app ? apps[app].name : undefined
+  const [connecting, setConnecting] = useState<Credential | 'new' | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [selectedCredentialType, setSelectedCredentialType] = useState<string | null>(null)
   const [isFetchingTypes, setIsFetchingTypes] = useState(false)
@@ -60,18 +74,18 @@ export function UnifiedCredentialSelector({
 
   // Filter credentials that match any of the allowed types
   // Exclude VIEW-only credentials (they can't be used in workflows)
-  const availableCredentials = useMemo(() => {
-    return credentials.filter(cred => {
+  const availableCredentials = useMemo<ListedCredential[]>(() => {
+    return credentials.filter((cred: ListedCredential) => {
       if (!allowedTypes.includes(cred.type)) return false
+      const provider = connectedApp(cred)
+      if (provider && provider !== app) return false
+      const google = googleAccount(cred)
+      if (google && (!googleService || !google.services.includes(googleService))) return false
       
       // If credential is shared with VIEW permission only, exclude it
-      const permission = (cred as any).permission
-      const isSharedWithMe = !!(cred as any).sharedBy
-      if (isSharedWithMe && permission === 'VIEW') return false
-      
-      return true
+      return !(cred.sharedBy && cred.permission === 'VIEW')
     })
-  }, [credentials, allowedTypes])
+  }, [credentials, allowedTypes, googleService, app])
 
   // Convert credentials to AutoComplete options
   const options: AutoCompleteOption[] = useMemo(() => {
@@ -82,13 +96,68 @@ export function UnifiedCredentialSelector({
         label: cred.name,
         value: cred.id,
         metadata: {
-          subtitle: credType?.displayName || cred.type,
+          subtitle: googleAccount(cred) && googleService ? googleApps[googleService] : credType?.displayName || cred.type,
           type: cred.type,
           credentialType: credType
         }
       }
     })
-  }, [availableCredentials, credentialTypes])
+  }, [availableCredentials, credentialTypes, googleService])
+
+  const createManual = (typeName: string) => {
+    setSelectedCredentialType(typeName)
+    setShowCreateModal(true)
+  }
+
+  const accountActions = (): AutoCompleteAction[] | undefined => {
+    if (!accountName || disabled) return undefined
+    const actions: AutoCompleteAction[] = []
+    let hasAccount = !!app && availableCredentials.some(c => connectedApp(c) === app)
+    if (googleService) {
+      const serviceName = googleApps[googleService]
+      for (const credential of credentials as ListedCredential[]) {
+        const account = googleAccount(credential)
+        if (!account || credential.sharedBy || credential.isOwner === false) continue
+        hasAccount = true
+        if (account.services.includes(googleService)) continue
+        actions.push({
+          id: 'allow-' + credential.id,
+          label: account.email + ' Allow ' + serviceName,
+          content: (
+            <>
+              <GoogleLogo />
+              <span className="flex-1 min-w-0">
+                <span className="block truncate font-medium" title={account.email}>{account.email}</span>
+                <span className="block text-xs text-muted-foreground">{serviceName} permission required</span>
+              </span>
+              <Badge variant="outline" className="shrink-0">Allow</Badge>
+            </>
+          ),
+          onSelect: () => setConnecting(credential),
+        })
+      }
+    }
+
+    const label = hasAccount ? 'Connect another ' + accountName + ' account' : googleService ? 'Connect a Google account' : 'Connect ' + accountName
+    actions.push({
+      id: 'connect-' + (app || 'google'),
+      label,
+      content: <>{app ? <AppLogo app={app} /> : <Plus className="size-4 shrink-0" />}{label}</>,
+      onSelect: () => setConnecting('new'),
+    })
+    for (const typeName of new Set(allowedTypes)) {
+      const type = credentialTypes.find(ct => ct.name === typeName)
+      if (!type) continue
+      const title = typeName === 'googleOAuth2' ? 'Set up Google OAuth manually' : 'Set up ' + type.displayName + ' manually'
+      actions.push({
+        id: 'create-' + typeName,
+        label: title,
+        content: <><Key className="size-4 shrink-0" />{title}</>,
+        onSelect: () => createManual(typeName),
+      })
+    }
+    return actions
+  }
 
   const handleCredentialCreated = (credential: Credential) => {
     onChange(credential.id)
@@ -99,11 +168,11 @@ export function UnifiedCredentialSelector({
   // Custom render for options to show credential type
   const renderOption = (option: AutoCompleteOption) => {
     const credential = availableCredentials.find(c => c.id === option.id)
-    const isSharedWithMe = !!(credential as any)?.sharedBy
+    const isSharedWithMe = !!credential?.sharedBy
     
     return (
       <div className="flex items-start gap-2 flex-1 min-w-0">
-        <Key className="w-4 h-4 mt-0.5 text-gray-400 flex-shrink-0" />
+        {credential && googleAccount(credential) ? <GoogleLogo /> : app && credential && connectedApp(credential) ? <AppLogo app={app} /> : <Key className="size-4 mt-0.5 shrink-0 text-muted-foreground" />}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <p className="text-sm truncate font-medium">{option.label}</p>
@@ -116,9 +185,9 @@ export function UnifiedCredentialSelector({
           {option.metadata?.subtitle && (
             <p className="text-xs text-muted-foreground truncate">
               {option.metadata.subtitle}
-              {isSharedWithMe && (credential as any)?.sharedBy && (
+              {isSharedWithMe && credential?.sharedBy && (
                 <span className="ml-1">
-                  • by {(credential as any).sharedBy.name || (credential as any).sharedBy.email}
+                  • by {credential.sharedBy.name || credential.sharedBy.email}
                 </span>
               )}
             </p>
@@ -131,8 +200,18 @@ export function UnifiedCredentialSelector({
   // Custom render for selected value
   const renderSelected = (option: AutoCompleteOption) => {
     const credential = availableCredentials.find(c => c.id === option.id)
-    const isSharedWithMe = !!(credential as any)?.sharedBy
+    const isSharedWithMe = !!credential?.sharedBy
     
+    if (credential && (googleAccount(credential) || connectedApp(credential))) {
+      return (
+        <span className="flex min-w-0 items-center gap-2">
+          {app ? <AppLogo app={app} /> : <GoogleLogo />}
+          <span className="truncate">{option.label}</span>
+          {isSharedWithMe && <Badge variant="secondary">Shared</Badge>}
+        </span>
+      )
+    }
+
     return (
       <div className="flex items-center gap-1.5">
         <span className="font-medium">{option.label}</span>
@@ -155,18 +234,19 @@ export function UnifiedCredentialSelector({
       )}
       
       <div className="flex gap-2">
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <AutoComplete
             value={value || ''}
             onChange={(newValue) => {
               onChange(newValue || undefined)
             }}
             options={options}
-            placeholder={placeholder}
-            searchPlaceholder="Search credentials..."
+            actions={accountActions()}
+            placeholder={accountName ? 'Select ' + accountName + ' account' : placeholder}
+            searchPlaceholder={accountName ? 'Search accounts…' : 'Search credentials...'}
             emptyMessage="No credentials found"
             noOptionsMessage="No matching credentials"
-            icon={<Key className="w-4 h-4" />}
+            icon={accountName ? undefined : <Key className="w-4 h-4" />}
             renderOption={renderOption}
             renderSelected={renderSelected}
             disabled={disabled}
@@ -178,7 +258,7 @@ export function UnifiedCredentialSelector({
         </div>
 
         {/* Create New Credential Button */}
-        {!disabled && allowedTypes.length === 1 && (
+        {!disabled && !accountName && allowedTypes.length === 1 && (
           <button
             type="button"
             onClick={async () => {
@@ -188,8 +268,7 @@ export function UnifiedCredentialSelector({
                 await fetchCredentialTypes()
                 setIsFetchingTypes(false)
               }
-              setSelectedCredentialType(allowedTypes[0])
-              setShowCreateModal(true)
+              createManual(allowedTypes[0])
             }}
             disabled={isFetchingTypes}
             className="h-9 w-9 border border-gray-300 rounded-md hover:bg-gray-50 transition-colors flex items-center justify-center flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -200,7 +279,7 @@ export function UnifiedCredentialSelector({
         )}
 
         {/* Create New with Type Selection - for multiple allowed types */}
-        {!disabled && allowedTypes.length > 1 && (
+        {!disabled && !accountName && allowedTypes.length > 1 && (
           <div className="relative group">
             <button
               type="button"
@@ -231,8 +310,7 @@ export function UnifiedCredentialSelector({
                             await fetchCredentialTypes()
                             setIsFetchingTypes(false)
                           }
-                          setSelectedCredentialType(typeName)
-                          setShowCreateModal(true)
+                          createManual(typeName)
                         }}
                         className="w-full px-3 py-2 text-left hover:bg-gray-50 flex items-center gap-2"
                       >
@@ -247,6 +325,24 @@ export function UnifiedCredentialSelector({
           </div>
         )}
       </div>
+
+      {!disabled && app && (
+        <Dialog open={connecting === 'new'} onOpenChange={open => { if (!open) setConnecting(null) }}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogTitle>Connect {apps[app].name}</DialogTitle>
+            <AppConnection app={app} onConnected={id => { setConnecting(null); onChange(id) }} />
+          </DialogContent>
+        </Dialog>
+      )}
+      {!disabled && googleService && (
+        <Dialog open={!!connecting} onOpenChange={open => { if (!open) setConnecting(null) }}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogTitle>{googleApps[googleService]}</DialogTitle>
+            {connecting && <GoogleConnection service={googleService} credential={connecting === 'new' ? undefined : connecting}
+              onConnected={id => { setConnecting(null); onChange(id) }} />}
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Credential Creation Modal */}
       {selectedCredentialType && (() => {

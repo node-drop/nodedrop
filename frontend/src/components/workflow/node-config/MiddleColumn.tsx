@@ -142,7 +142,7 @@ export function MiddleColumn({ node, nodeType, onDelete, onExecute, readOnly = f
         actions={headerActions}
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
         <div className="flex-1 overflow-hidden">
           <TabsContent value="config" className="h-full mt-0">
             <ConfigTab node={node} nodeType={nodeType} readOnly={readOnly} />

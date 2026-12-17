@@ -71,8 +71,8 @@ export function ConfigTab({ node, nodeType, readOnly = false }: ConfigTabProps) 
   }), [node, nodeName, parameters, credentials])
 
   return (
-    <div className="h-[calc(100dvh-222px)] overflow-y-auto p-4 pb-8 bg-muted/30">
-      <div className="space-y-6 max-w-lg mb-8">
+    <div className="h-full overflow-y-auto p-4 pb-8 bg-muted/30">
+      <div className="mx-auto mb-8 min-w-0 max-w-2xl space-y-6">
         <NodeConfigTab
           node={nodeWithDialogState}
           nodeType={nodeType}

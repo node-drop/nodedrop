@@ -19,6 +19,15 @@ export function OAuthCallback() {
   useEffect(() => {
     if (started.current) return
     started.current = true
+    // The sign-in popup may lose its opener when crossing origins. Correlate
+    // the same-origin return with the initiating dialog via the random OAuth state.
+    function notifyConnectionDialog(message: unknown) {
+      const state = searchParams.get('state')
+      if (!state || !/^[a-f0-9]{64}$/.test(state) || typeof BroadcastChannel === 'undefined') return
+      const channel = new BroadcastChannel('nodedrop-oauth-' + state)
+      channel.postMessage(message)
+      channel.close()
+    }
     const handleOAuthCallback = async () => {
       try {
         const code = searchParams.get('code')
@@ -26,6 +35,7 @@ export function OAuthCallback() {
         const error = searchParams.get('error')
         const errorDescription = searchParams.get('error_description')
 
+        if (error === 'access_denied') throw new Error('Access was declined. No account was connected.')
         if (error) {
           const fullError = errorDescription 
             ? `${error}: ${errorDescription}` 
@@ -44,6 +54,13 @@ export function OAuthCallback() {
         })
 
         if (response.success) {
+          if (/^(gconn|aconn)_/.test(response.data?.credential?.id || '')) {
+            notifyConnectionDialog({ type: 'oauth-success', credential: response.data.credential })
+            setStatus('success')
+            setMessage('Account connected. You can close this window.')
+            setTimeout(() => window.close(), 750)
+            return
+          }
           setStatus('success')
           setMessage('Successfully authenticated!')
           
@@ -62,7 +79,7 @@ export function OAuthCallback() {
               window.close()
             }, 1500)
           } else {
-            toast.success('Google authentication successful')
+            toast.success('Account connected')
             
             // Redirect to credentials page after a short delay
             setTimeout(() => {
@@ -82,6 +99,7 @@ export function OAuthCallback() {
           error.message ||                          // JavaScript Error
           'Authentication failed'                   // Fallback
         
+        notifyConnectionDialog({ type: 'oauth-error', error: errorMessage })
         setMessage(errorMessage)
         
         if (isPopup) {
@@ -134,10 +152,10 @@ export function OAuthCallback() {
             )}
           </CardTitle>
           <CardDescription>
-            {status === 'loading' && 'Completing Google OAuth2 authentication...'}
+            {status === 'loading' && 'Connecting your account…'}
             {status === 'success' && (isPopup 
               ? 'Closing this window...' 
-              : 'Your Google Sheets credentials are now configured.'
+              : 'Your account is now connected.'
             )}
             {status === 'error' && 'There was a problem with the authentication.'}
           </CardDescription>
@@ -164,8 +182,7 @@ export function OAuthCallback() {
               <p className="text-sm text-gray-600">
                 {message.includes('redirect_uri_mismatch') ? (
                   <>
-                    <strong>How to fix:</strong> In your Google Cloud Console, make sure 
-                    your Authorized redirect URI is exactly: 
+                    Check that your provider has registered this exact callback URL.
                     <code className="block mt-2 p-2 bg-gray-100 rounded text-xs">
                       {window.location.origin}/oauth/callback
                     </code>

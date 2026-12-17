@@ -123,6 +123,22 @@ describe('Node configuration dialog', () => {
     open()
     expect(screen.getByRole('dialog', { name: 'HTTP Request Configuration' })).toBeVisible()
   })
+  it('preserves the form when switching between compact panels', async () => {
+    const user = userEvent.setup()
+    open()
+    const field = screen.getByLabelText('Method')
+    change('Method', 'POST')
+    for (const name of ['Inputs', 'Output', 'Config']) {
+      const button = screen.getByRole('button', { name })
+      await user.click(button)
+      expect(button).toHaveAttribute('aria-pressed', 'true')
+    }
+    expect(screen.getByLabelText('Method')).toBe(field)
+    expect(field).toHaveValue('POST')
+    dismiss()
+    saved({ parameters: { ...mockNode.parameters, method: 'POST' } })
+  })
+
   it('opens the current name for editing', () => {
     open()
     fireEvent.click(screen.getByText('HTTP Request'))

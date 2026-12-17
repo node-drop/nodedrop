@@ -32,7 +32,7 @@ export async function initializeNodeSystems(
     const totalNodes = await nodeService.getNodeTypes();
     logger.info(`✅ Loaded ${totalNodes.length} nodes into memory`);
 
-    // Step 3: Register new nodes to database (skip existing)
+    // Step 3: Register new and upgraded core definitions
     logger.info(`📝 Checking for new nodes to register...`);
     await registerNewNodes(nodeService);
 
@@ -45,7 +45,7 @@ export async function initializeNodeSystems(
 }
 
 /**
- * Register nodes that don't exist in database yet
+ * Register missing nodes and newer versions of existing core nodes
  * Uses batch query for efficiency
  * All built-in nodes are marked as core
  * 
@@ -60,23 +60,24 @@ async function registerNewNodes(nodeService: NodeService): Promise<void> {
   // Get all existing CORE node names (workspace_id IS NULL)
   const nodeNames = nodeDefinitions.map(n => n.name);
   const existingNodes = await db
-    .select({ name: nodeTypes.name })
+    .select({ name: nodeTypes.name, version: nodeTypes.version, core: nodeTypes.isCore })
     .from(nodeTypes)
     .where(
       and(inArray(nodeTypes.name, nodeNames), isNull(nodeTypes.workspaceId))
     );
   
-  const existingNames = new Set(existingNodes.map(n => n.name));
-  
-  // Filter to only new nodes
-  const newNodes = nodeDefinitions.filter(n => !existingNames.has(n.name));
+  const installed = new Map(existingNodes.map(node => [node.name, node]));
+  const newNodes = nodeDefinitions.filter(node => {
+    const current = installed.get(node.name);
+    return !current || (current.core && node.version > (current.version ?? 1));
+  });
   
   if (newNodes.length === 0) {
     logger.info(`✅ All ${nodeDefinitions.length} core nodes already in database`);
     return;
   }
 
-  logger.info(`📝 Registering ${newNodes.length} new core nodes...`);
+  logger.info(`📝 Registering ${newNodes.length} new or updated core nodes...`);
   
   let registered = 0;
   for (const node of newNodes) {
@@ -87,7 +88,7 @@ async function registerNewNodes(nodeService: NodeService): Promise<void> {
     registered++;
   }
 
-  logger.info(`✅ Registered ${registered} new core nodes to database`);
+  logger.info(`✅ Registered ${registered} new or updated core nodes to database`);
 }
 
 /**

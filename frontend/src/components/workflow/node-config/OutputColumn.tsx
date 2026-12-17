@@ -155,8 +155,8 @@ export function OutputColumn({ node }: OutputColumnProps) {
   return (
     <div className="flex w-full h-full border-l flex-col bg-background">
       {/* Header */}
-      <div className="flex items-center p-4 border-b bg-muted/30">
-        <div className="flex items-center gap-2">
+      <div className="flex min-h-[72px] shrink-0 items-center border-b bg-muted/30 px-4 py-2 @min-[960px]/panels:pr-14">
+        <div className="flex flex-wrap items-center gap-2">
           <Database className="h-4 w-4 text-muted-foreground" />
           <h3 className="font-semibold text-sm">Output Data</h3>
 
@@ -501,18 +501,18 @@ export function OutputColumn({ node }: OutputColumnProps) {
               ) : (
                 /* Regular JSON/Table/Logs output - Always show tabs even without data */
                 <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as 'json' | 'table' | 'logs')} className="flex-1 flex flex-col min-h-0">
-                  <div className="flex items-center justify-between flex-shrink-0">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
                     <TabsList className="inline-flex h-9 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground w-auto">
-                      <TabsTrigger value="json" className="inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium">
-                        <Database className="h-3 w-3 mr-1" />
+                      <TabsTrigger value="json" className="gap-1 px-2">
+                        <Database className="h-3 w-3" />
                         JSON
                       </TabsTrigger>
-                      <TabsTrigger value="table" className="inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium">
-                        <TableIcon className="h-3 w-3 mr-1" />
+                      <TabsTrigger value="table" className="gap-1 px-2">
+                        <TableIcon className="h-3 w-3" />
                         Table
                       </TabsTrigger>
-                      <TabsTrigger value="logs" className="inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium">
-                        <ScrollText className="h-3 w-3 mr-1" />
+                      <TabsTrigger value="logs" className="gap-1 px-2">
+                        <ScrollText className="h-3 w-3" />
                         Logs
                       </TabsTrigger>
                     </TabsList>

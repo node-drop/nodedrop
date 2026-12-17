@@ -1,3 +1,5 @@
+import { assertAppNode } from '../../oauth/appConnection'
+import { assertGoogleNode } from '../../oauth/googleConnection'
 import {
   NodeExecutionContext,
   NodeHelpers,
@@ -22,6 +24,7 @@ import { variableServiceDrizzle } from "../VariableService.factory";
 import { getBunVMService } from "./BunVMService";
 
 export interface SecureExecutionOptions {
+  nodeType?: string;
   signal?: AbortSignal;
   isCancelled?: () => boolean | Promise<boolean>;
   workspaceId?: string;
@@ -406,6 +409,8 @@ export class SecureExecutionService {
           executionId,
           options.workspaceId
         );
+        assertGoogleNode(options.nodeType, type, credential);
+        assertAppNode(options.nodeType, type, credential);
         return this.sanitizeCredentials(credential);
       },
 
@@ -774,6 +779,8 @@ export class SecureExecutionService {
               userId, workspaceId
             );
 
+          assertGoogleNode(undefined, credentialType, credentialData);
+          assertAppNode(undefined, credentialType, credentialData);
           // Apply authentication to request based on credential type
           const authenticatedOptions = this.applyAuthentication(
             options,

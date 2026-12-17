@@ -5,20 +5,13 @@ import {
   DialogTitle,
   VisuallyHidden,
 } from '@/components/ui/dialog'
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from '@/components/ui/resizable'
 import { useCredentialStore, useNodeConfigDialogStore, useWorkflowStore } from '@/stores'
 import { NodeType, WorkflowNode } from '@/types'
 import { NodeValidator } from '@/utils/nodeValidation'
 import { useDeleteNodes } from '@/hooks/workflow'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
-import { InputsColumn } from './node-config/InputsColumn'
-import { MiddleColumn } from './node-config/MiddleColumn'
-import { OutputColumn } from './node-config/OutputColumn'
+import { NodeConfigPanels } from './node-config/NodeConfigPanels'
 
 interface NodeConfigDialogProps {
   node: WorkflowNode
@@ -150,8 +143,9 @@ export function NodeConfigDialog({ node, nodeType, isOpen, onClose, readOnly = f
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent 
-        className="max-w-[95vw] w-[95vw] h-[85vh] p-0 gap-0"
+      <DialogContent
+        className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none
+          [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-2 lg:[&>[data-slot=dialog-close]]:top-5"
         onKeyDown={handleKeyDown}
       >
         <VisuallyHidden>
@@ -160,34 +154,14 @@ export function NodeConfigDialog({ node, nodeType, isOpen, onClose, readOnly = f
             Configure the properties, inputs, and outputs for this node
           </DialogDescription>
         </VisuallyHidden>
-        <div className="flex-1 flex overflow-hidden">
-          <ResizablePanelGroup direction="horizontal" className="flex-1">
-            {/* Left Column - Inputs */}
-            <ResizablePanel defaultSize={30} minSize={20} maxSize={45}>
-              <InputsColumn node={node} readOnly={readOnly} />
-            </ResizablePanel>
-
-            <ResizableHandle withHandle />
-
-            {/* Middle Column - Node Configuration */}
-            <ResizablePanel defaultSize={25} minSize={25} maxSize={25}>
-              <MiddleColumn 
-                node={node} 
-                nodeType={nodeType} 
-                onDelete={handleDelete}
-                onExecute={handleExecuteFromHere}
-                readOnly={readOnly}
-              />
-            </ResizablePanel>
-
-            <ResizableHandle withHandle />
-
-            {/* Right Column - Outputs */}
-            <ResizablePanel defaultSize={35} minSize={20} maxSize={50}>
-              <OutputColumn node={node} readOnly={readOnly} />
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        </div>
+        <NodeConfigPanels
+          key={node.id}
+          node={node}
+          nodeType={nodeType}
+          onDelete={handleDelete}
+          onExecute={handleExecuteFromHere}
+          readOnly={readOnly}
+        />
       </DialogContent>
     </Dialog>
   )

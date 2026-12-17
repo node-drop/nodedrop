@@ -1,3 +1,7 @@
+import { managedApp } from '../oauth/appConnection';
+import { appAccess } from '../oauth/appStore';
+import { managedGoogle } from '../oauth/googleConnection';
+import { googleAccess } from '../oauth/googleStore';
 import { membershipsFor, canRunInWorkspace } from "./execution/ExecutionAccess";
 import { audit } from "./WorkspaceAudit";
 import { credentialKey, decryptCredential, encryptCredential } from '../utils/credentialCipher';
@@ -223,7 +227,10 @@ export class CredentialServiceDrizzle {
 
     if (!credential.workspaceId) return null;
     await audit(credential.workspaceId, userId, "credential.read", id);
-    const decryptedData = this.decryptData(credential.data);
+    if (managedApp(credential.id) && permission === 'VIEW') throw new AppError('Connection access denied.', 403);
+    const decryptedData = managedApp(credential.id) ? await appAccess(credential) : managedGoogle(credential.id)
+      ? await googleAccess(credential)
+      : this.decryptData(credential.data);
 
     return {
       ...credential,
@@ -306,6 +313,21 @@ export class CredentialServiceDrizzle {
       }
     });
 
+    const accountIds = [...credentialMap.keys()].filter(id => managedGoogle(id) || managedApp(id));
+    if (accountIds.length) {
+      const rows = await db.query.credentials.findMany({
+        where: inArray(credentials.id, accountIds), columns: { id: true, data: true },
+      });
+      for (const row of rows) {
+        if (managedApp(row.id)) {
+          credentialMap.get(row.id).name = this.decryptData(row.data).label;
+          continue;
+        }
+        const { email, services } = this.decryptData(row.data);
+        Object.assign(credentialMap.get(row.id), { name: email, googleAccount: { email, services } });
+      }
+    }
+
     return Array.from(credentialMap.values()).sort((a, b) =>
       a.name.localeCompare(b.name)
     );
@@ -321,6 +343,8 @@ export class CredentialServiceDrizzle {
     },
     workspaceId: string
   ): Promise<CredentialWithData> {
+    if (managedApp(id)) throw new AppError('Reconnect this account under Credentials.', 400);
+    if (managedGoogle(id)) throw new AppError('Manage this account under Google connections.', 400);
     const existingCredential = await db.query.credentials.findFirst({
       where: credentialWrite(id, userId, workspaceId),
     });

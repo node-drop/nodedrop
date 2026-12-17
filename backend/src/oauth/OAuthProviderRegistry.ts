@@ -38,6 +38,7 @@ export interface OAuthProvider {
     accessToken: string
     refreshToken?: string
     expiresIn?: number
+    scope?: string
     tokenType?: string
   }>
   

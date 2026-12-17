@@ -51,7 +51,7 @@ describe('Cloud workspace signup', () => {
     input('Email address', 'Alex@example.test')
     click('Send verification code')
     const field = await screen.findByLabelText('Verification code')
-    expect(field).toHaveFocus()
+    await waitFor(() => expect(field).toHaveFocus())
     expect(fetch).toHaveBeenCalledWith('/api/auth/registration/send-code', expect.objectContaining({
       body: JSON.stringify({ email: 'alex@example.test' }),
     }))

@@ -12,11 +12,21 @@ export interface AutoCompleteOption<T = any> {
   metadata?: Record<string, any>;
 }
 
+// Actions are commands, never selectable values. Opening one must preserve the current selection.
+export interface AutoCompleteAction {
+  id: string;
+  label: string;
+  content: React.ReactNode;
+  onSelect: () => void;
+}
+
 export interface AutoCompleteProps<T = any> {
   // Value and onChange
   value: string;
   onChange: (value: string, option?: AutoCompleteOption<T>) => void;
   
+  actions?: AutoCompleteAction[];
+
   // Data fetching
   options?: AutoCompleteOption<T>[];
   onFetch?: () => Promise<AutoCompleteOption<T>[]>;
@@ -59,6 +69,7 @@ export function AutoComplete<T = any>({
   value,
   onChange,
   options: propOptions = [],
+  actions,
   onFetch,
   onSearch,
   preloadOnMount = false,
@@ -222,6 +233,7 @@ export function AutoComplete<T = any>({
   // Preload on focus
   const handleOpenChange = (open: boolean) => {
     setIsOpen(open);
+    if (!open && actions) setSearchTerm("");
     
     if (open && preloadOnFocus && onFetch && options.length === 0 && !hasLoadedRef.current) {
       hasLoadedRef.current = true;
@@ -247,10 +259,14 @@ export function AutoComplete<T = any>({
     setSearchTerm("");
   };
 
+  // Static action menus must reflect the current grants, including an empty account list.
+  const currentOptions = actions && !onFetch && !onSearch ? propOptions : options;
+  const selection = actions ? currentOptions.find(option => option.id === value) : selectedOption;
+
   // Filter options
   const filteredOptions = searchTerm && !onSearch
-    ? options.filter((opt) => filterFn(opt, searchTerm))
-    : options;
+    ? currentOptions.filter((opt) => filterFn(opt, searchTerm))
+    : currentOptions;
 
   const isLoading = loading || propLoading;
 
@@ -258,28 +274,29 @@ export function AutoComplete<T = any>({
     <div className={cn("space-y-2", className)}>
       <Popover open={isOpen} onOpenChange={handleOpenChange}>
         <div className="flex items-center gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <PopoverTrigger render={<Button
+                type="button"
                 variant="outline"
                 role="combobox"
                 aria-expanded={isOpen}
                 disabled={disabled || isLoading}
                 className={cn(
                   "w-full justify-between h-9 font-normal",
-                  !selectedOption && "text-muted-foreground",
+                  !selection && "text-muted-foreground",
                   error && "border-red-500",
                   triggerClassName
                 )}
               >
                 <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
-                  {selectedOption ? (
+                  {selection ? (
                     <>
                       {icon && <span className="flex-shrink-0">{icon}</span>}
                       <span className="truncate text-sm">
                         {renderSelected ? (
-                          renderSelected(selectedOption)
+                          renderSelected(selection)
                         ) : (
-                          selectedOption.label
+                          selection.label
                         )}
                       </span>
                     </>
@@ -288,7 +305,7 @@ export function AutoComplete<T = any>({
                   )}
                 </div>
                 <div className="flex items-center gap-1 ml-2 flex-shrink-0">
-                  {clearable && selectedOption && !disabled && (
+                  {clearable && selection && !disabled && (
                     <div
                       onClick={(e) => {
                         e.stopPropagation();
@@ -333,7 +350,7 @@ export function AutoComplete<T = any>({
 
         <PopoverContent 
           className="p-0 w-full" 
-          style={{ width: 'var(--anchor-width)' }}
+          style={{ width: actions ? 'min(var(--available-width), max(var(--anchor-width), 18rem))' : 'var(--anchor-width)' }}
           align="start"
         >
           <Command>
@@ -396,13 +413,14 @@ export function AutoComplete<T = any>({
                       <CommandItem
                         key={option.id}
                         value={option.id}
+                        keywords={[option.label, String(option.metadata?.subtitle || '')]}
                         onSelect={() => handleSelect(option)}
                         disabled={disabled}
                       >
                         <Check
                           className={cn(
                             "mr-2 h-4 w-4",
-                            selectedOption?.id === option.id ? "opacity-100" : "opacity-0"
+                            selection?.id === option.id ? "opacity-100" : "opacity-0"
                           )}
                         />
                         {renderOption ? (
@@ -423,6 +441,25 @@ export function AutoComplete<T = any>({
                       </CommandItem>
                     ))}
                   </CommandGroup>
+                  {!!actions?.length && (
+                    <CommandGroup className={filteredOptions.length ? "border-t" : undefined}>
+                      {actions.map(action => (
+                        <CommandItem
+                          key={action.id}
+                          value={action.id}
+                          keywords={[action.label]}
+                          className="cursor-pointer gap-2"
+                          disabled={disabled}
+                          onSelect={() => {
+                            handleOpenChange(false);
+                            action.onSelect();
+                          }}
+                        >
+                          {action.content}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  )}
                 </>
               )}
             </CommandList>

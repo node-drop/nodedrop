@@ -1,8 +1,3 @@
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from '@/components/ui/resizable'
 import { useNodeConfigDialogStore, useWorkflowStore } from '@/stores'
 import { useNodeTypes } from '@/stores/nodeTypes'
 import { NodeExecutionResult, NodeType } from '@/types'
@@ -10,9 +5,7 @@ import {
   FileText
 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
-import { InputsColumn } from '../node-config/InputsColumn'
-import { MiddleColumn } from '../node-config/MiddleColumn'
-import { OutputColumn } from '../node-config/OutputColumn'
+import { NodeConfigPanels } from '../node-config/NodeConfigPanels'
 
 interface InspectTabContentProps {
   displayResults: NodeExecutionResult[]
@@ -67,31 +60,13 @@ export function InspectTabContent({ displayResults }: InspectTabContentProps) {
 
   return (
     <div className="absolute inset-0 flex overflow-hidden">
-      <ResizablePanelGroup direction="horizontal" className="flex-1">
-        {/* Left Column - Inputs */}
-        <ResizablePanel defaultSize={30} minSize={20} maxSize={45}>
-          <InputsColumn node={selectedNode} />
-        </ResizablePanel>
-
-        <ResizableHandle withHandle />
-
-        {/* Middle Column - Node Configuration */}
-        <ResizablePanel defaultSize={25} minSize={25} maxSize={25}>
-          <MiddleColumn 
-            node={selectedNode} 
-            nodeType={selectedNodeType}
-            onDelete={() => {}}
-            onExecute={() => {}}
-          />
-        </ResizablePanel>
-
-        <ResizableHandle withHandle />
-
-        {/* Right Column - Outputs */}
-        <ResizablePanel defaultSize={35} minSize={20} maxSize={50}>
-          <OutputColumn node={selectedNode} />
-        </ResizablePanel>
-      </ResizablePanelGroup>
+      <NodeConfigPanels
+        key={selectedNode.id}
+        node={selectedNode}
+        nodeType={selectedNodeType}
+        onDelete={() => {}}
+        onExecute={() => {}}
+      />
     </div>
   )
 }

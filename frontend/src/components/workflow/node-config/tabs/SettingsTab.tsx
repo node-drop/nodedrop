@@ -19,7 +19,7 @@ export function SettingsTab({ nodeType, readOnly = false }: SettingsTabProps) {
   }, [readOnly, nodeSettings, updateNodeSettings])
 
   return (
-    <div className="h-[calc(100dvh-222px)] overflow-y-auto p-4">
+    <div className="h-full overflow-y-auto p-4">
       <div className="p-6 space-y-6">
         <NodeSettingsForm
           nodeType={nodeType}

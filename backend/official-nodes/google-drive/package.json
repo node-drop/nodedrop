@@ -1,6 +1,6 @@
 {
   "name": "google-drive",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Google Drive Node for workflow automation - Upload, download, list, and manage files and folders",
   "main": "index.js",
   "author": "",

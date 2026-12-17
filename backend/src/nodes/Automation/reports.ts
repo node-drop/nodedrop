@@ -40,7 +40,7 @@ const dateFields = [
 export const SearchConsole = define(
   'google-search-console',
   'Google Search Console',
-  'Read property metrics and inspect indexing. Use webmasters.readonly scope.',
+  'Read property metrics and inspect indexing.',
   {
     pages: (a, c) => search(a, c, ['page']),
     queries: (a, c) => search(a, c, ['query']),
@@ -69,7 +69,11 @@ export const SearchConsole = define(
       )
     },
   },
-  [field('site', 'Search Console property', 'sc-domain:example.com'), ...dateFields],
+  [{
+    ...field('site', 'Search Console property', 'Choose a property', true),
+    type: 'autocomplete', typeOptions: { loadOptionsMethod: 'sites', loadOptionsDependsOn: ['authentication'] },
+    displayOptions: { show: { operation: ['pages', 'queries', 'performance', 'compare', 'inspect'] } },
+  }, ...dateFields],
   'googleOAuth2',
   '{"limit":500,"offset":0}'
 )
@@ -105,7 +109,7 @@ async function report(a: Data, c: Context, dimensions: string[]) {
 export const Analytics = define(
   'google-analytics-4',
   'Google Analytics 4',
-  'Read visits, acquisition, landing pages and conversion reports with analytics.readonly.',
+  'Read visits, acquisition, landing pages and conversion reports.',
   {
     traffic: (a, c) => report(a, c, ['date']),
     pages: (a, c) => report(a, c, ['landingPage']),
@@ -125,10 +129,43 @@ export const Analytics = define(
       return { current, previous }
     },
   },
-  [field('property', 'Property ID', '123456789', true), ...dateFields],
+  [{
+    ...field('property', 'Analytics property', 'Choose a property', true),
+    type: 'autocomplete', typeOptions: { loadOptionsMethod: 'properties', loadOptionsDependsOn: ['authentication'] },
+  }, ...dateFields],
   'googleOAuth2',
   '{"dimensions":["date"],"metrics":["sessions"]}'
 )
+
+SearchConsole.version = 2
+SearchConsole.loadOptions = {
+  async sites() {
+    const { siteEntry } = await request(gsc, await token(this, 'googleOAuth2'))
+    return (siteEntry || []).filter((s: Data) => s.siteUrl && s.permissionLevel !== 'siteUnverifiedUser')
+      .map((s: Data) => ({ name: s.siteUrl, value: s.siteUrl }))
+  },
+}
+
+Analytics.version = 2
+Analytics.loadOptions = {
+  async properties() {
+    const access = await token(this, 'googleOAuth2')
+    const options: { name: string; value: string }[] = []
+    const query = new URLSearchParams({ pageSize: '200' })
+    for (let page = 0; page < 50; page++) {
+      const result = await request('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?' + query, access)
+      for (const account of result.accountSummaries || []) {
+        for (const summary of account.propertySummaries || []) {
+          const id = /^properties\/(\d+)$/.exec(summary.property)?.[1]
+          if (id) options.push({ name: [account.displayName, summary.displayName, id].filter(Boolean).join(' · '), value: id })
+        }
+      }
+      if (!result.nextPageToken) return options
+      query.set('pageToken', result.nextPageToken)
+    }
+    throw Error('Too many Analytics accounts to display.')
+  },
+}
 
 export async function stripeList(a: Data, c: Context, resource: string, summary = false) {
   const secret = await token(c, 'apiKey')
