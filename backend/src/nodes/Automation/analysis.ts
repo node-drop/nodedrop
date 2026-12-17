@@ -39,8 +39,15 @@ export const SEOAnalysis = define("seo-analysis","SEO Analysis","Rank opportunit
     return {pages:pages.map(p=>{
       const url=validUrl(p.url||p.page)
       const internalLinks:string[]=[]
-      for(const link of p.links||[]){
-        try{const u=new URL(link,url);if(u.origin===new URL(url).origin)internalLinks.push(u.href)}catch{}
+      const base = new URL(url)
+      for (const link of p.links || []) {
+        let target: URL
+        try {
+          target = new URL(link, base)
+        } catch {
+          continue // Skip malformed links without discarding the rest of the audit.
+        }
+        if (target.origin === base.origin) internalLinks.push(target.href)
       }
       return {url,missing:["title","description"].filter(k=>!p[k]?.trim()),duplicateTitle:(titles.get(p.title?.trim().toLowerCase())||0)>1,
         noindex:/noindex/i.test(p.robots||""),internalLinks:[...new Set(internalLinks)]}
