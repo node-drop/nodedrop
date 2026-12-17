@@ -139,9 +139,16 @@ export async function capacity({ account, sql, compose, providerKey, startHybrid
     await delay(550);
     const stats = await account.call("system/operations");
     assert.ok(stats.redis.connected);
-    const processes = stats.processes.filter(p => p.role === "api" || mode !== "direct");
+    // The first sample is live from the serving API. Heartbeats from its
+    // predecessor can remain in Redis for 30 seconds after startHybrid().
+    const [api, ...peers] = stats.processes;
+    assert.equal(api.role, "api");
+    const workers = peers.filter(p => p.role === "worker" && api.timestamp - p.timestamp < 2500);
+    const processes = mode === "direct" ? [api] : [api, ...workers];
+    assert.equal(processes.length, {direct:1, "dedicated-1":2, "dedicated-3":4}[mode]);
     const sum = fn => processes.reduce((total, p) => total + fn(p), 0);
     const metrics = {
+      ids: processes.map(p => p.id).sort(),
       cpuMs: sum(p => (p.cpuMicros.user + p.cpuMicros.system) / 1000),
       peakMiB: sum(p => p.peakRssKiB) / 1024,
       redisBytes: stats.redis.receivedBytes + stats.redis.sentBytes,
@@ -153,7 +160,11 @@ export async function capacity({ account, sql, compose, providerKey, startHybrid
     return metrics;
   }
   function delta(start, end) {
-    const d = key => end[key] - start[key];
+    assert.deepEqual(end.ids, start.ids, "Process changed within a measured stage");
+    const d = key => {
+      assert.ok(end[key] >= start[key], key + " counter reset within a measured stage");
+      return end[key] - start[key];
+    };
     const resources = { cpuMs: Math.round(d("cpuMs")), peakMiB: Math.round(end.peakMiB),
       redisBytes: d("redisBytes"), retries: d("retryCount"), errors: 0 };
     for (const key of ["queueWait", "provider", "node", "poolWait", "persistence", "publish", "redisState"]) {
@@ -166,7 +177,7 @@ export async function capacity({ account, sql, compose, providerKey, startHybrid
       compose(["up", "--wait", "--wait-timeout", "110", "--no-build", "--no-deps","--scale", "nodedrop-worker=3", "-d","nodedrop-worker"]);
     }
     if (mode === "direct") await startHybrid();
-    // Discard heartbeats left behind when Compose replaced a replica.
+    // Let new replicas publish a heartbeat before measurement.
     if (mode === "dedicated-3") await delay(1000);
     for (const graph of cases) {
       await run(mode, graph);

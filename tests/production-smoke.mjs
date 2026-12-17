@@ -708,6 +708,10 @@ async function run() {
     console.log("Browser recovery worker", exec("nodedrop-worker", "hostname"));
     return;
   }
+  if (process.argv.includes("--retention")) {
+    const { retention } = await import("./retention.mjs");
+    return retention({ a, sql, exec });
+  }
   const b = await account();
   if (process.argv.includes("--operations")) {
     const { operations } = await import("./operations-drill.mjs");
@@ -983,6 +987,9 @@ const redisEnv = process.argv.length <= 3 || process.argv.includes("--capacity")
 } : process.argv.includes("--operations") ? {
   EXECUTION_WORKSPACE_CONCURRENCY: "2", NODE_TIMEOUT_MS: "3200", WORKFLOW_TIMEOUT_MS: "4500",
   OPERATIONS_INTERVAL_MS: "2000", CLEANUP_BATCH: "2", EXECUTION_RETENTION_DAYS: "30",
+} : process.argv.includes("--retention") ? {
+  OPERATIONS_INTERVAL_MS: "600", CLEANUP_BATCH: "4", EXECUTION_RETENTION_DAYS: "30",
+  EXECUTION_COMPLETION_TTL: "2", QUEUE_KEEP_COMPLETED: "12", LOG_FILE_BYTES: "131072", LOG_FILE_COUNT: "2",
 } : checkRedis ? {
   REDIS_URL: "redis://default:" + encodeURIComponent(redisPassword) + "@redis:6382/8",
   ENABLE_SOCKET_REDIS_ADAPTER: "true",
