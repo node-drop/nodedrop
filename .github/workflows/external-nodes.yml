@@ -28,7 +28,7 @@ jobs:
       - run: bun run --cwd frontend test --run LoginForm.test CustomNodesPage.test CustomNodeList.test CustomNodeSystem.test
       - run: docker build -t nodedrop-nodes:review .
       - run: node tests/production-smoke.mjs nodedrop-nodes:review --catalog
-      - run: node tests/production-smoke.mjs nodedrop-nodes:review --cloud
       - run: npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
       - run: node tests/browser/node_modules/playwright/cli.js install --with-deps chromium
+      - run: node tests/production-smoke.mjs nodedrop-nodes:review --cloud
       - run: node tests/production-smoke.mjs nodedrop-nodes:review --marketplace --ui

@@ -65,6 +65,9 @@ const mockWorkflow: Workflow = {
 
 describe('WorkflowStore', () => {
   beforeEach(() => {
+    // setWorkflow schedules a paused-run lookup after 500 ms. Keep that work
+    // inside its test so it cannot make real requests during suite teardown.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     // Reset store state before each test
     useWorkflowStore.setState({
       workflow: null,
@@ -95,6 +98,11 @@ describe('WorkflowStore', () => {
     
     // Clear all mocks
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.clearAllTimers()
+    vi.useRealTimers()
   })
 
   describe('setWorkflow', () => {
@@ -729,6 +737,7 @@ describe('WorkflowStore', () => {
         expect(state.isExporting).toBe(true)
         expect(state.exportProgress).toBeGreaterThan(0)
 
+        await vi.advanceTimersByTimeAsync(100)
         await exportPromise
 
         // Check final state (still in progress until setTimeout completes)
@@ -822,6 +831,7 @@ describe('WorkflowStore', () => {
         expect(state.isImporting).toBe(true)
         expect(state.importProgress).toBeGreaterThan(0)
 
+        await vi.advanceTimersByTimeAsync(100)
         await importPromise
 
         // Check final state (still in progress until setTimeout completes)
