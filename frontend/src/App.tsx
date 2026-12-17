@@ -20,6 +20,7 @@ const AcceptInvitationPage = lazy(() => import('@/pages/AcceptInvitationPage').t
 const WorkflowEditorPage = lazy(() => import('@/pages/WorkflowEditorPage').then(m => ({ default: m.WorkflowEditorPage })))
 const WorkflowEditorLayout = lazy(() => import('@/components/layouts/WorkflowEditorLayout').then(m => ({ default: m.WorkflowEditorLayout })))
 const WorkspacePage = lazy(() => import('@/pages/WorkspacePage').then(m => ({ default: m.WorkspacePage })))
+const AutomationsPage = lazy(() => import('@/pages/AutomationsPage'))
 const ExecutionsPage = lazy(() => import('@/pages/ExecutionsPage').then(m => ({ default: m.ExecutionsPage })))
 const BackupPage = lazy(() => import('@/pages/BackupPage').then(m => ({ default: m.BackupPage })))
 const WebhookRequestsPage = lazy(() => import('@/pages/WebhookRequestsPage').then(m => ({ default: m.WebhookRequestsPage })))
@@ -161,6 +162,7 @@ function App() {
                     {cloudRouting()?.slug && <Route path="billing" element={<BillingPage />} />}
                     <Route path="workspace" element={<WorkspacePage />} />
                     <Route path="executions" element={<ExecutionsPage />} />
+                    <Route path="automations" element={<AutomationsPage />} />
                     <Route path="performance" element={<Navigate to="/executions" replace />} />
                     <Route path="backup" element={<BackupPage />} />
                     <Route path="webhook-requests" element={<WebhookRequestsPage />} />

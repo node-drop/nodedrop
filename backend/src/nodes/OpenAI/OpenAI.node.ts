@@ -72,6 +72,12 @@ export const OpenAINode: NodeDefinition = {
     },
   ],
   properties: [
+    {name:"task",displayName:"Task",type:"options",default:"chat",options:[
+      {name:"Chat",value:"chat"},{name:"Generate image",value:"image"},{name:"Analyze image",value:"vision"}]},
+    {name:"agentProfile",displayName:"Workspace agent profile",type:"string",default:"",description:"Optional reusable instructions, knowledge and model."},
+    {name:"imageModel",displayName:"Image model",type:"string",default:"gpt-image-1",displayOptions:{show:{task:["image"]}}},
+    {name:"imageUrl",displayName:"Image URL or data URI",type:"string",default:"",displayOptions:{show:{task:["vision"]}}},
+    {name:"responseSchema",displayName:"Strict JSON Schema",type:"json",default:"{}",displayOptions:{show:{task:["chat","vision"]}}},
     {
       displayName: "Authentication",
       name: "authentication",
@@ -249,8 +255,11 @@ export const OpenAINode: NodeDefinition = {
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
     // Get parameters
-    const model = this.getNodeParameter("model") as string;
-    const systemPrompt = this.getNodeParameter("systemPrompt") as string;
+    const agent=this.getNodeParameter("agentProfile")
+    const task=this.getNodeParameter("task")||"chat"
+    const profile=agent?await (await import("../Automation/records")).profileFor(this,agent):undefined
+    const model = profile?.model || this.getNodeParameter("model") as string;
+    const systemPrompt = [profile?.instructions,profile?.knowledge,this.getNodeParameter("systemPrompt")].filter(Boolean).join("\n");
     const temperature = this.getNodeParameter("temperature") as number;
     const maxTokens = this.getNodeParameter("maxTokens") as number;
     const enableMemory = this.getNodeParameter("enableMemory") as boolean;
@@ -294,6 +303,13 @@ export const OpenAINode: NodeDefinition = {
       throw new Error("User message cannot be empty");
     }
 
+    if(task==="image"){
+      if(!profile)await (await import("../Automation/records")).permit(this,"image")
+      const generated=await openai.images.generate({model:this.getNodeParameter("imageModel")||"gpt-image-1",prompt:[systemPrompt,userMessage].filter(Boolean).join("\n"),n:1},{maxRetries:0,signal:this.signal})
+      const image=generated.data?.[0]
+      if(!image?.b64_json&&!image?.url)throw Error("Image provider returned no image")
+      return [{main:[{json:{url:image.url,base64:image.b64_json}}]}]
+    }
     // Get memory manager
     const memoryManager = MemoryManager.getInstance();
 
@@ -366,6 +382,13 @@ export const OpenAINode: NodeDefinition = {
         requestOptions.response_format = { type: "json_object" };
       }
 
+      if(task==="vision"){
+        const url=this.getNodeParameter("imageUrl")
+        if(typeof url!=="string"||! /^(https:\/\/|data:image\/(png|jpeg|webp);base64,)/.test(url))throw Error("Provide an HTTPS image or data URI")
+        requestOptions.messages.at(-1).content=[{type:"text",text:userMessage},{type:"image_url",image_url:{url}}]
+      }
+      const schema=(await import("../Automation/common")).object(this.getNodeParameter("responseSchema"))
+      if(Object.keys(schema).length)requestOptions.response_format={type:"json_schema",json_schema:{name:"result",strict:true,schema}}
       // Add advanced options if provided
       if (options.topP !== undefined && options.topP !== 1) {
         requestOptions.top_p = options.topP;

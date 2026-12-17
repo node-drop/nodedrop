@@ -10,6 +10,7 @@ interface MonitoringLayoutProps {
 }
 
 const navigationItems = [
+  { title: 'Automations', href: '/automations', icon: Activity },
   {
     title: 'Executions',
     href: '/executions',

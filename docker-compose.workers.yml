@@ -73,6 +73,7 @@ services:
       - EXECUTION_COMPLETION_TTL=${EXECUTION_COMPLETION_TTL:-3600}
       # Worker mode flag - disables HTTP server, only processes queue
       - WORKER_MODE=worker-only
+      - NODEDROP_COOLIFY_ORIGIN=${NODEDROP_COOLIFY_ORIGIN:-}
     volumes:
       - custom_nodes_data:/app/backend/custom-nodes
       - temp_data:/app/backend/temp

@@ -980,6 +980,25 @@ export class ExecutionServiceDrizzle {
   /**
    * Retry execution
    */
+  async replaySteps(executionId:string,userId:string,workspaceId:string,nodeId:string,mode:string){
+    const source=await db.query.executions.findFirst({
+      where:and(eq(executions.id,executionId),executionScope(userId,workspaceId,true))
+    })
+    if(!source)throw new AppError("Execution not found",404)
+    if(!["SUCCESS","ERROR","CANCELLED"].includes(source.status)||(source.error as any)?.code==="OUTCOME_UNKNOWN")
+      throw new AppError("Resolve the current execution first",409)
+    const snapshot=source.workflowSnapshot
+    if(source.snapshotVersion!==RUN_SNAPSHOT_VERSION||!isRunSnapshot(snapshot))throw new AppError("Missing run snapshot",409)
+    const records=await db.query.nodeExecutions.findMany({where:eq(nodeExecutions.executionId,executionId),
+      columns:{nodeId:true,status:true,outputData:true}})
+    const {replayPlan}=await import("./ReplayPlan")
+    const plan=replayPlan(snapshot,nodeId,mode,records,source.triggerData)
+    const useQueue=queueRequired(snapshot.queued)
+    const id=await this.realtimeEngine.startExecution(source.workflowId,userId,plan.triggerNodeId,plan.triggerData,
+      plan.nodes,plan.connections,{workspaceId,useQueue,saveToDatabase:true,captureSnapshot:true})
+    return {executionId:id,sourceExecutionId:executionId,status:useQueue?"queued":"started"}
+  }
+
   async retryExecution(
     executionId: string,
     userId: string,

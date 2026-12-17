@@ -771,6 +771,12 @@ router.post(
   })
 );
 
+router.post("/:id/replay",requireAuth,requireWorkspace,requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  validateParams(IdParamSchema),asyncHandler(async(req:WorkspaceRequest,res:Response)=>{
+    const data=await getExecutionService().replaySteps(req.params.id,req.user!.id,req.workspace!.workspaceId,req.body.nodeId,req.body.mode)
+    res.status(201).json({success:true,data})
+  }))
+
 // GET /api/executions/stats - Get execution statistics
 router.get(
   "/stats",

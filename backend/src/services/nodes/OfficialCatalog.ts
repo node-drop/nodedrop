@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs'
+import { extendOfficial } from '../../nodes/Automation/extensions'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { parseManifest, type Manifest } from '@nodedrop/node-sdk'
@@ -79,7 +80,7 @@ export function exportOf(file: string) {
 }
 
 export function definitions(dir: string, manifest: Manifest): NodeDefinition[] {
-  const nodes = manifest.nodes.map(file => exportOf(path.join(dir, file)))
+  const nodes = manifest.nodes.map(file => extendOfficial(exportOf(path.join(dir, file))))
   if (new Set(nodes.map(n => n.name)).size !== nodes.length) throw Error('Duplicate node name in ' + manifest.name)
   return nodes
 }

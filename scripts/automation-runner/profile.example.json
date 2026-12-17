@@ -1,0 +1,37 @@
+{
+  "server": "http://127.0.0.1:5719",
+  "profiles": {
+    "website": {
+      "root": "C:/path/to/your/repository",
+      "ref": "HEAD",
+      "files": [
+        "test.js"
+      ],
+      "allow": [
+        "repository.inspect",
+        "repository.read",
+        "repository.diff",
+        "repository.search",
+        "ai-coding-agent.replace",
+        "build-test.test",
+        "browser-automation.inspect",
+        "browser-automation.verify",
+        "browser-automation.screenshot",
+        "browser-automation.compare"
+      ],
+      "image": "node:24-bookworm-slim",
+      "commands": {
+        "test": [
+          "node",
+          "test.js"
+        ]
+      },
+      "url": "https://example.com/",
+      "channel": "chrome",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  }
+}

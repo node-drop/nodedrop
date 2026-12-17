@@ -465,27 +465,16 @@ export class WaitJobManager {
     const { executionId, workflowId, nodeId, userId, resumeAt, inputData, reason, webhookOptions } = options;
 
     try {
-      // Deduplication: Cancel any existing pending wait for the same workflow+node
-      // Internal jobs are bound to an individual execution.
+      // Only public webhooks share a workflow-wide callback slot.
       if (webhookOptions?.authConfig?.type !== "internal") {
-      const existingWaits = await this.db
-        .select()
-        .from(schema.scheduledWaits)
-        .where(
-          and(
-            eq(schema.scheduledWaits.workflowId, workflowId),
-            eq(schema.scheduledWaits.nodeId, nodeId),
-            eq(schema.scheduledWaits.status, 'pending')
-          )
-        );
-
-      if (existingWaits.length > 0) {
-        logger.info(`Found ${existingWaits.length} existing pending waits for workflow ${workflowId}, node ${nodeId} - cancelling`);
-        for (const existingWait of existingWaits) {
-          await this.cancelWait(existingWait.id);
+        const previous = await this.db.select().from(schema.scheduledWaits).where(and(
+          eq(schema.scheduledWaits.workflowId, workflowId),
+          eq(schema.scheduledWaits.nodeId, nodeId),
+          eq(schema.scheduledWaits.status, 'pending')
+        ));
+        for (const wait of previous) {
+          if ((wait.webhookOptions as any)?.authConfig?.type !== "internal") await this.cancelWait(wait.id);
         }
-      }
-
       }
       // Create wait record in database with webhook options
       const [waitRecord] = await this.db

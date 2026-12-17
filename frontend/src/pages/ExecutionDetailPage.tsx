@@ -31,6 +31,8 @@ import {
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ReactFlowProvider } from '@xyflow/react'
+import { apiClient } from '@/services/api'
+import { toast } from 'sonner'
 
 export function ExecutionDetailPage() {
   const { executionId } = useParams<{ executionId: string }>()
@@ -175,9 +177,18 @@ export function ExecutionDetailPage() {
     }
   }
 
-  const handleRetry = async () => {
-    // TODO: Implement retry functionality
-    console.log('Retry execution:', executionId)
+  const [step,setStep]=useState('')
+  const [replaying,setReplaying]=useState(false)
+  const replay=async(mode:string)=>{
+    if(!execution||replaying)return
+    if(!window.confirm(mode==='retry'?'Retry the whole saved workflow? This can repeat actions.':'Run the selected steps from the saved version? This can consume model or runner quota.'))return
+    setReplaying(true)
+    try{
+      const result=await apiClient.post<{executionId:string}>('/executions/'+executionId+'/'+(mode==='retry'?'retry':'replay'),{mode,nodeId:step})
+      if(!result.data?.executionId)throw Error('No run started')
+      navigate('/workflows/'+execution.workflowId+'/executions/'+result.data.executionId)
+    }catch(error){toast.error(error instanceof Error?error.message:'Cannot replay this step')}
+    finally{setReplaying(false)}
   }
 
   const handleExport = async () => {
@@ -277,7 +288,7 @@ export function ExecutionDetailPage() {
                   <MoreHorizontal className="w-4 h-4" />
                 </Button>} />
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={handleRetry}>
+                <DropdownMenuItem disabled={replaying} onClick={()=>void replay('retry')}>
                   <RefreshCw className="w-4 h-4 mr-2" />
                   Retry Execution
                 </DropdownMenuItem>
@@ -294,6 +305,15 @@ export function ExecutionDetailPage() {
           </div>
         </div>
 
+        {execution.nodeExecutions?.length && ['error','cancelled','success'].includes(execution.status.toLowerCase()) ? (
+          <div className="flex items-center flex-wrap gap-2 px-4 py-2 border-b text-sm">
+            <select className="border rounded-md p-1 bg-background max-w-60" aria-label="Saved step" value={step} onChange={e=>setStep(e.target.value)}>
+              <option value="">Select a saved step</option>
+              {execution.nodeExecutions.map((n,i)=><option value={n.nodeId} key={i}>{n.nodeId}</option>)}
+            </select>
+            {['only','from','through'].map((m,i)=><Button key={m} size="sm" variant="outline" disabled={!step||replaying} onClick={()=>void replay(m)}>{['Run this step','Run from here','Run until here'][i]}</Button>)}
+          </div>
+        ):null}
         {/* Execution Statistics */}
         <div className="flex items-center gap-6 px-6 py-3 bg-muted/50 border-t">
           <div className="flex items-center gap-2">

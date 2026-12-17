@@ -216,6 +216,10 @@ export function NavUser({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              <DropdownMenuItem onClick={() => navigate('/automations')}>
+                <Activity />
+                Automations
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate('/executions')}>
                 <Activity />
                 Executions

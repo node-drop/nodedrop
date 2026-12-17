@@ -161,7 +161,18 @@ async function startHybrid() {
   const hybridPort = compose(["port", "nodedrop", "5678"]);
   assert.match(hybridPort, /^127\.0\.0\.1:\d+$/);
   base = "http://" + hybridPort;
-  const hybridHealth = await (await fetch(base + "/readyz")).json();
+  // After recreation a reused loopback port can still have a pooled socket to the old API.
+  let healthResponse;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      healthResponse = await fetch(base + "/readyz", { headers: { connection: "close" } });
+      if (healthResponse.ok) break;
+    } catch (error) {
+      if (attempt === 4) throw error;
+    }
+    await delay(500);
+  }
+  const hybridHealth = await healthResponse.json();
   assert.equal(hybridHealth.worker.status, "running");
   assert.equal(hybridHealth.worker.concurrency, 5);
 }
@@ -486,6 +497,15 @@ async function run() {
     return;
   }
   const a = await account();
+  if (process.argv.includes("--automation")) {
+    const { verifyAutomations } = await import("./automation-drill.mjs");
+    const {createHash}=await import("node:crypto");
+    const runnerKey=secret();
+    const runnerConfig=JSON.stringify([{sha256:createHash("sha256").update(runnerKey).digest("hex"),workspace:a.ws,profiles:["fixture"]}]);
+    writeFileSync(override,readFileSync(override,"utf8").replace('"SMTP_REQUIRE_TLS": "false"',
+      '"NODEDROP_RUNNERS": '+JSON.stringify(runnerConfig)+', "SMTP_REQUIRE_TLS": "false"'));
+    return verifyAutomations({ a, account, origin, sql, literal, startHybrid, runnerKey, endpoint:()=>base });
+  }
   if (process.argv.includes("--resize")) {
     const { resizeUnderLoad } = await import("./staging-drills.mjs");
     return resizeUnderLoad({ a, sql, literal, compose, env });

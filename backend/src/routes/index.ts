@@ -39,6 +39,7 @@ import webhookRoutes from "./webhook";
 import webhookLogsRoutes from "./webhook-logs";
 import { workflowRoutes } from "./workflows";
 import workspaceRoutes from "./workspaces";
+import automations from "./automations";
 
 export function setupRoutes(app: Express): void {
   // Debug routes (remove in production)
@@ -47,6 +48,8 @@ export function setupRoutes(app: Express): void {
   // Auth & Users
   app.use("/api/auth", authRoutes);
   app.use("/api/users", userRoutes);
+
+  app.use("/api/automations", automations);
 
   // System
   app.use("/api/system", systemRoutes);

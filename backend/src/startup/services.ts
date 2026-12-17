@@ -167,6 +167,8 @@ async function initializeWaitJobs(
     );
 
     await waitJobManager.initialize();
+    const { startAutomationDispatch } = await import("../routes/automations");
+    startAutomationDispatch(waitJobManager);
     logger.info(`✅ Initialized wait job manager`);
   } catch (error) {
     logger.error(`❌ Failed to initialize WaitJobManager`, { error });

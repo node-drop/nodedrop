@@ -1,3 +1,4 @@
+import { automationTemplates } from './automationTemplates'
 // Import sample workflow templates exported from the workflow editor
 import loopNodeTest from './samples/loop_node_test_20251208T142252.json'
 import aiAgentNodeTest from './samples/ai_agent_node_test_20251210T094520.json'
@@ -181,6 +182,7 @@ function createTemplate(
 
 // Export all sample templates
 export const sampleTemplates: Template[] = [
+  ...automationTemplates,
   createTemplate(aiAgentNodeTest as WorkflowExport, templateMetadata['ai-agent-node-test']),
   createTemplate(loopNodeTest as WorkflowExport, templateMetadata['loop-node-test']),
   createTemplate(ifElseNodeTest as WorkflowExport, templateMetadata['ifelse-node-test']),
