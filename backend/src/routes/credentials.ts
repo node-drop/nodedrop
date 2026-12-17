@@ -76,7 +76,8 @@ router.get(
         try {
           const shares = await getCredentialService().getCredentialShares(
             cred.id,
-            req.user!.id
+            req.user!.id,
+            req.workspace!.workspaceId
           );
           return {
             ...cred,
@@ -509,7 +510,8 @@ router.get(
 
     const shares = await getCredentialService().getCredentialShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({
@@ -542,9 +544,9 @@ router.post(
     const share = await getCredentialService().shareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
-      permission,
-      req.user!.id
+      permission
     );
 
     res.status(201).json({
@@ -574,6 +576,7 @@ router.put(
     const updatedShare = await getCredentialService().updateSharePermission(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
       permission
     );
@@ -599,6 +602,7 @@ router.delete(
     await getCredentialService().unshareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId
     );
 
@@ -627,7 +631,8 @@ router.get(
 
     const shares = await TeamService.getCredentialTeamShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({

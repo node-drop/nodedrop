@@ -1,4 +1,6 @@
-import { eq, and, or } from 'drizzle-orm';
+import { membershipsFor, workflowScope } from './execution/ExecutionAccess';
+import { workspaceMembers } from '../db/schema/workspace';
+import { eq, and, or, inArray } from 'drizzle-orm';
 import { db } from '../db/client';
 import { teams, teamMembers } from '../db/schema/teams';
 import { users } from '../db/schema/auth';
@@ -358,13 +360,15 @@ export class TeamServiceDrizzle {
         where: eq(teams.id, teamId),
       });
 
-      if (!team) {
+      if (!team?.workspaceId) {
         throw new AppError('Team not found', 404);
       }
 
       // Find user by email
       const targetUser = await db.query.users.findFirst({
-        where: eq(users.email, data.email),
+        where: and(eq(users.email, data.email), eq(users.active, true),
+          inArray(users.id, db.select({ id: workspaceMembers.userId }).from(workspaceMembers)
+            .where(eq(workspaceMembers.workspaceId, team.workspaceId)))),
       });
 
       if (!targetUser) {
@@ -590,32 +594,36 @@ export class TeamServiceDrizzle {
     }
   }
 
-  /**
-   * Share credential with team
-   */
+  private async requireTeamScope(teamId: string, userId: string, workspaceId: string, write: boolean) {
+    const [team] = await db.select({ id: teams.id }).from(teams)
+      .innerJoin(teamMembers, eq(teamMembers.teamId, teams.id))
+      .where(and(eq(teams.id, teamId), eq(teams.workspaceId, workspaceId),
+        eq(teamMembers.userId, userId), inArray(teams.workspaceId, membershipsFor(userId, write)),
+        write ? inArray(teamMembers.role, ['OWNER', 'ADMIN', 'MEMBER']) : undefined)).limit(1);
+    if (!team) throw new AppError("Team not found", 404);
+  }
+
   async shareCredentialWithTeam(
     credentialId: string,
     teamId: string,
     userId: string,
+    workspaceId: string,
     permission: 'USE' | 'VIEW' | 'EDIT' = 'USE'
   ): Promise<any> {
     try {
+      await this.requireTeamScope(teamId, userId, workspaceId, true);
       // Verify user owns the credential
       const credential = await db.query.credentials.findFirst({
         where: and(
           eq(credentials.id, credentialId),
-          eq(credentials.userId, userId)
+          eq(credentials.userId, userId),
+          eq(credentials.workspaceId, workspaceId),
+          inArray(credentials.workspaceId, membershipsFor(userId, true))
         ),
       });
 
       if (!credential) {
         throw new AppError('Credential not found or access denied', 404);
-      }
-
-      // Verify user has access to team
-      const isMember = await this.isTeamMember(teamId, userId);
-      if (!isMember) {
-        throw new AppError('Access denied to team', 403);
       }
 
       // Check if already shared
@@ -664,14 +672,18 @@ export class TeamServiceDrizzle {
   async unshareCredentialFromTeam(
     credentialId: string,
     teamId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<{ success: boolean }> {
     try {
+      await this.requireTeamScope(teamId, userId, workspaceId, true);
       // Verify user owns the credential
       const credential = await db.query.credentials.findFirst({
         where: and(
           eq(credentials.id, credentialId),
-          eq(credentials.userId, userId)
+          eq(credentials.userId, userId),
+          eq(credentials.workspaceId, workspaceId),
+          inArray(credentials.workspaceId, membershipsFor(userId, true))
         ),
       });
 
@@ -703,17 +715,15 @@ export class TeamServiceDrizzle {
    */
   async getTeamCredentialShares(
     teamId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<any[]> {
     try {
-      // Verify user has access to team
-      const isMember = await this.isTeamMember(teamId, userId);
-      if (!isMember) {
-        throw new AppError('Access denied to team', 403);
-      }
-
+      await this.requireTeamScope(teamId, userId, workspaceId, false);
       const shares = await db.query.credentialShares.findMany({
-        where: eq(credentialShares.sharedWithTeamId, teamId),
+        where: and(eq(credentialShares.sharedWithTeamId, teamId),
+          inArray(credentialShares.credentialId, db.select({ id: credentials.id }).from(credentials)
+            .where(eq(credentials.workspaceId, workspaceId)))),
         with: {
           credential: {
             columns: {
@@ -745,14 +755,17 @@ export class TeamServiceDrizzle {
    */
   async getCredentialTeamShares(
     credentialId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<any[]> {
     try {
       // Verify user owns the credential
       const credential = await db.query.credentials.findFirst({
         where: and(
           eq(credentials.id, credentialId),
-          eq(credentials.userId, userId)
+          eq(credentials.userId, userId),
+          eq(credentials.workspaceId, workspaceId),
+          inArray(credentials.workspaceId, membershipsFor(userId))
         ),
       });
 
@@ -763,7 +776,8 @@ export class TeamServiceDrizzle {
       const shares = await db.query.credentialShares.findMany({
         where: and(
           eq(credentialShares.credentialId, credentialId),
-          // Only get shares where sharedWithTeamId is not null
+          inArray(credentialShares.sharedWithTeamId, db.select({ id: teams.id }).from(teams)
+            .where(eq(teams.workspaceId, workspaceId)))
         ),
         with: {
           sharedWithTeam: {
@@ -788,14 +802,18 @@ export class TeamServiceDrizzle {
     credentialId: string,
     teamId: string,
     userId: string,
+    workspaceId: string,
     newPermission: 'USE' | 'VIEW' | 'EDIT'
   ): Promise<any> {
     try {
+      await this.requireTeamScope(teamId, userId, workspaceId, true);
       // Verify user owns the credential
       const credential = await db.query.credentials.findFirst({
         where: and(
           eq(credentials.id, credentialId),
-          eq(credentials.userId, userId)
+          eq(credentials.userId, userId),
+          eq(credentials.workspaceId, workspaceId),
+          inArray(credentials.workspaceId, membershipsFor(userId, true))
         ),
       });
 
@@ -835,14 +853,16 @@ export class TeamServiceDrizzle {
   async assignWorkflowToTeam(
     workflowId: string,
     teamId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<any> {
     try {
+      await this.requireTeamScope(teamId, userId, workspaceId, true);
       // Verify user owns the workflow
       const workflow = await db.query.workflows.findFirst({
         where: and(
           eq(workflows.id, workflowId),
-          eq(workflows.userId, userId)
+          workflowScope(userId, workspaceId, true)
         ),
       });
 
@@ -850,17 +870,11 @@ export class TeamServiceDrizzle {
         throw new AppError('Workflow not found or access denied', 404);
       }
 
-      // Verify user has access to team
-      const isMember = await this.isTeamMember(teamId, userId);
-      if (!isMember) {
-        throw new AppError('Access denied to team', 403);
-      }
-
       // Update workflow
       const updatedWorkflow = await db
         .update(workflows)
         .set({ teamId })
-        .where(eq(workflows.id, workflowId))
+        .where(and(eq(workflows.id, workflowId), workflowScope(userId, workspaceId, true)))
         .returning();
 
       if (!updatedWorkflow[0]) {
@@ -881,14 +895,17 @@ export class TeamServiceDrizzle {
    */
   async removeWorkflowFromTeam(
     workflowId: string,
-    userId: string
+    teamId: string,
+    userId: string,
+    workspaceId: string
   ): Promise<any> {
     try {
+      await this.requireTeamScope(teamId, userId, workspaceId, true);
       // Verify user owns the workflow
       const workflow = await db.query.workflows.findFirst({
         where: and(
           eq(workflows.id, workflowId),
-          eq(workflows.userId, userId)
+          workflowScope(userId, workspaceId, true)
         ),
       });
 
@@ -900,7 +917,7 @@ export class TeamServiceDrizzle {
       const updatedWorkflow = await db
         .update(workflows)
         .set({ teamId: null })
-        .where(eq(workflows.id, workflowId))
+        .where(and(eq(workflows.id, workflowId), eq(workflows.teamId, teamId), workflowScope(userId, workspaceId, true)))
         .returning();
 
       if (!updatedWorkflow[0]) {
@@ -919,16 +936,11 @@ export class TeamServiceDrizzle {
   /**
    * Get team workflows
    */
-  async getTeamWorkflows(teamId: string, userId: string): Promise<any[]> {
+  async getTeamWorkflows(teamId: string, userId: string, workspaceId: string): Promise<any[]> {
     try {
-      // Verify user has access to team
-      const isMember = await this.isTeamMember(teamId, userId);
-      if (!isMember) {
-        throw new AppError('Access denied to team', 403);
-      }
-
+      await this.requireTeamScope(teamId, userId, workspaceId, false);
       const teamWorkflows = await db.query.workflows.findMany({
-        where: eq(workflows.teamId, teamId),
+        where: and(eq(workflows.teamId, teamId), eq(workflows.workspaceId, workspaceId)),
         with: {
           user: {
             columns: { id: true, name: true, email: true },

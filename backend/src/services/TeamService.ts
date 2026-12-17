@@ -21,14 +21,14 @@ export interface ITeamService {
   isTeamMember(teamId: string, userId: string): Promise<boolean>;
   getTeamRole(teamId: string, userId: string): Promise<string | null>;
   canManageMembers(teamId: string, userId: string): Promise<boolean>;
-  shareCredentialWithTeam(credentialId: string, teamId: string, userId: string, permission?: string): Promise<any>;
-  unshareCredentialFromTeam(credentialId: string, teamId: string, userId: string): Promise<any>;
-  getTeamCredentialShares(teamId: string, userId: string): Promise<any[]>;
-  getCredentialTeamShares(credentialId: string, userId: string): Promise<any[]>;
-  updateTeamCredentialPermission(credentialId: string, teamId: string, userId: string, newPermission: string): Promise<any>;
-  assignWorkflowToTeam(workflowId: string, teamId: string, userId: string): Promise<any>;
-  removeWorkflowFromTeam(workflowId: string, userId: string): Promise<any>;
-  getTeamWorkflows(teamId: string, userId: string): Promise<any[]>;
+  shareCredentialWithTeam: TeamServiceDrizzle["shareCredentialWithTeam"];
+  unshareCredentialFromTeam: TeamServiceDrizzle["unshareCredentialFromTeam"];
+  getTeamCredentialShares: TeamServiceDrizzle["getTeamCredentialShares"];
+  getCredentialTeamShares: TeamServiceDrizzle["getCredentialTeamShares"];
+  updateTeamCredentialPermission: TeamServiceDrizzle["updateTeamCredentialPermission"];
+  assignWorkflowToTeam: TeamServiceDrizzle["assignWorkflowToTeam"];
+  removeWorkflowFromTeam: TeamServiceDrizzle["removeWorkflowFromTeam"];
+  getTeamWorkflows: TeamServiceDrizzle["getTeamWorkflows"];
 }
 
 /**
@@ -147,77 +147,12 @@ export class TeamService {
     return teamService.canManageMembers(teamId, userId);
   }
 
-  /**
-   * Share credential with team
-   */
-  static async shareCredentialWithTeam(
-    credentialId: string,
-    teamId: string,
-    userId: string,
-    permission?: string
-  ): Promise<any> {
-    return teamService.shareCredentialWithTeam(credentialId, teamId, userId, permission);
-  }
-
-  /**
-   * Unshare credential from team
-   */
-  static async unshareCredentialFromTeam(
-    credentialId: string,
-    teamId: string,
-    userId: string
-  ): Promise<any> {
-    return teamService.unshareCredentialFromTeam(credentialId, teamId, userId);
-  }
-
-  /**
-   * Get team credential shares
-   */
-  static async getTeamCredentialShares(teamId: string, userId: string): Promise<any[]> {
-    return teamService.getTeamCredentialShares(teamId, userId);
-  }
-
-  /**
-   * Get credentials shared with a specific team
-   */
-  static async getCredentialTeamShares(credentialId: string, userId: string): Promise<any[]> {
-    return teamService.getCredentialTeamShares(credentialId, userId);
-  }
-
-  /**
-   * Update team credential share permission
-   */
-  static async updateTeamCredentialPermission(
-    credentialId: string,
-    teamId: string,
-    userId: string,
-    newPermission: string
-  ): Promise<any> {
-    return teamService.updateTeamCredentialPermission(credentialId, teamId, userId, newPermission);
-  }
-
-  /**
-   * Assign workflow to team
-   */
-  static async assignWorkflowToTeam(
-    workflowId: string,
-    teamId: string,
-    userId: string
-  ): Promise<any> {
-    return teamService.assignWorkflowToTeam(workflowId, teamId, userId);
-  }
-
-  /**
-   * Remove workflow from team (make it personal)
-   */
-  static async removeWorkflowFromTeam(workflowId: string, userId: string): Promise<any> {
-    return teamService.removeWorkflowFromTeam(workflowId, userId);
-  }
-
-  /**
-   * Get team workflows
-   */
-  static async getTeamWorkflows(teamId: string, userId: string): Promise<any[]> {
-    return teamService.getTeamWorkflows(teamId, userId);
-  }
+  static shareCredentialWithTeam = teamService.shareCredentialWithTeam.bind(teamService);
+  static unshareCredentialFromTeam = teamService.unshareCredentialFromTeam.bind(teamService);
+  static getTeamCredentialShares = teamService.getTeamCredentialShares.bind(teamService);
+  static getCredentialTeamShares = teamService.getCredentialTeamShares.bind(teamService);
+  static updateTeamCredentialPermission = teamService.updateTeamCredentialPermission.bind(teamService);
+  static assignWorkflowToTeam = teamService.assignWorkflowToTeam.bind(teamService);
+  static removeWorkflowFromTeam = teamService.removeWorkflowFromTeam.bind(teamService);
+  static getTeamWorkflows = teamService.getTeamWorkflows.bind(teamService);
 }
