@@ -1,6 +1,8 @@
+
 import express, { Response } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from "../middleware/workspace";
+import { requireAuth } from "../middleware/auth";
 import {
     ExecutionTimeoutManager,
     ManualInterventionResponse,
@@ -9,7 +11,6 @@ import { SocketService } from "../services/SocketService";
 import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
 
 const router = express.Router();
-const executionService = getExecutionServiceInstance();
 
 
 // Initialize timeout manager (will be enhanced with proper dependency injection)
@@ -23,12 +24,13 @@ const timeoutManager = new ExecutionTimeoutManager(socketService);
 router.get(
   "/interventions",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const userId = req.user!.id;
 
     try {
       const pendingInterventions = await timeoutManager.getPendingInterventions(
-        userId
+        userId, req.workspace!.workspaceId
       );
 
       res.json({
@@ -53,12 +55,18 @@ router.get(
 router.post(
   "/interventions/:interventionId/respond",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { interventionId } = req.params;
     const { approved, input, choice } = req.body;
     const userId = req.user!.id;
 
     // Validate input
+    const runId = timeoutManager.interventionExecutionId(interventionId);
+    if (!runId || !await getExecutionServiceInstance().getExecution(runId, userId, { workspaceId: req.workspace!.workspaceId })) {
+      return res.status(404).json({ error: "Intervention not found" });
+    }
     if (typeof approved !== "boolean") {
       return res
         .status(400)
@@ -103,7 +111,9 @@ router.post(
 router.post(
   "/:executionId/extend-timeout",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const { additionalMinutes = 30 } = req.body;
     const userId = req.user!.id;
@@ -116,7 +126,7 @@ router.post(
     }
 
     // Check if execution belongs to user
-    const execution = await executionService.getExecution(executionId, userId);
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId: req.workspace!.workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
@@ -157,12 +167,13 @@ router.post(
 router.get(
   "/:executionId/timeout-status",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const userId = req.user!.id;
 
     // Check if execution belongs to user
-    const execution = await executionService.getExecution(executionId, userId);
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId: req.workspace!.workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
@@ -210,31 +221,23 @@ router.get(
 router.post(
   "/:executionId/force-cancel",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
-    const { reason = "Manual cancellation" } = req.body;
+
     const userId = req.user!.id;
 
     // Check if execution belongs to user
-    const execution = await executionService.getExecution(executionId, userId);
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId: req.workspace!.workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
     }
 
     try {
-      // Update execution to cancelled status
-      await executionService.updateExecutionStatus(
-        executionId,
-        "CANCELLED",
-        new Date(),
-        {
-          type: "force_cancel",
-          reason,
-          timestamp: new Date().toISOString(),
-          cancelledBy: userId,
-        }
-      );
+      const result = await getExecutionServiceInstance().cancelExecution(executionId, userId, req.workspace!.workspaceId);
+      if (!result.success) return res.status(409).json({ error: "Execution could not be cancelled" });
 
       // Clear any active timeouts
       timeoutManager.clearExecutionTimeout(executionId);
@@ -260,7 +263,9 @@ router.post(
 router.post(
   "/:executionId/request-intervention",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const { nodeId, type, message, options, timeout, requiredRole, metadata } =
       req.body;
@@ -280,7 +285,7 @@ router.post(
     }
 
     // Check if execution belongs to user
-    const execution = await executionService.getExecution(executionId, userId);
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId: req.workspace!.workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });

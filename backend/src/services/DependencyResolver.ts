@@ -1,11 +1,6 @@
 import { Connection } from '../types/database';
 import { logger } from '../utils/logger';
-import { 
-  CircularDependencyError, 
-  MissingDependencyError, 
-  InvalidFlowStateError,
-  FlowExecutionErrorType 
-} from '../utils/errors/FlowExecutionError';
+import { CircularDependencyError, MissingDependencyError, InvalidFlowStateError } from '../utils/errors/FlowExecutionError';
 
 export interface CircularDependency {
   nodes: string[];

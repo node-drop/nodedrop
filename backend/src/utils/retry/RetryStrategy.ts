@@ -47,14 +47,7 @@ export class RetryHandler {
 
     for (let attempt = 0; attempt <= effectiveStrategy.maxRetries; attempt++) {
       try {
-        const result = await operation();
-        
-        // Log successful retry if this wasn't the first attempt
-        if (attempt > 0) {
-
-        }
-        
-        return result;
+        return await operation();
       } catch (error) {
         const httpError = error as HttpExecutionError;
         lastError = httpError;

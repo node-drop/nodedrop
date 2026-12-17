@@ -541,6 +541,7 @@ export function BaseNodeWrapper({
               workflowExecutionStatus={executionState.status}
               onExecute={handleExecuteNode}
               onRetry={handleRetryNode}
+              onToggleDisabled={handleToggleDisabled}
               isReadOnly={isReadOnly}
             />
 

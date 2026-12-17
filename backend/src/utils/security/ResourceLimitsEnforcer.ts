@@ -1,4 +1,4 @@
-import { logger } from '../logger';
+
 
 export interface ResourceUsage {
   memoryUsed: number;
@@ -56,7 +56,7 @@ export class ResourceLimitsEnforcer {
   public static enforceTimeoutLimit<T>(
     operation: Promise<T>,
     timeout: number,
-    executionId?: string
+    _executionId?: string
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {

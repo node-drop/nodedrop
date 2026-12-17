@@ -41,7 +41,7 @@ export async function initializeEdition(): Promise<void> {
         currentFeatures = data.data.features || getEditionFeatures(currentEdition);
       }
     }
-  } catch (error) {
+  } catch {
     // Fallback to env var / default
     console.warn('Failed to fetch edition info, using default:', currentEdition);
   }

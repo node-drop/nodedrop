@@ -1,3 +1,4 @@
+import { redisChannel, redisUrl as configuredRedisUrl } from "../config/execution";
 import { Server as HTTPServer } from "http";
 import { Socket, Server as SocketIOServer } from "socket.io";
 import {
@@ -8,8 +9,10 @@ import {
 import { logger } from "../utils/logger";
 import { db } from "../db/client";
 import { sessions } from "../db/schema/auth";
-import { workflows } from "../db/schema/workflows";
-import { eq } from "drizzle-orm";
+import { executions } from "../db/schema/executions";
+import { authorizedWorkflow, executionScope } from "./execution/ExecutionAccess";
+import { getExecutionStateStore } from "./execution/ExecutionStateStore";
+import { and, eq } from "drizzle-orm";
 import { EventBufferService } from "./EventBufferService";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { createClient } from "redis";
@@ -51,6 +54,12 @@ export interface AdapterStatus {
 }
 
 export class SocketService {
+  private draining = false;
+
+  beginDrain(): void {
+    this.draining = true;
+  }
+
   private io: SocketIOServer;
 
   // Event buffering for late subscribers (deprecated - will be removed)
@@ -72,7 +81,7 @@ export class SocketService {
 
   constructor(httpServer: HTTPServer, config?: SocketServiceConfig) {
     // Read configuration from environment variables or config parameter
-    const redisUrl = config?.redisUrl || process.env.REDIS_URL || "redis://localhost:6379";
+    const redisUrl = config?.redisUrl || configuredRedisUrl();
     const enableAdapter = config?.enableRedisAdapter ?? 
       (process.env.ENABLE_SOCKET_REDIS_ADAPTER === "true");
     const bufferRetentionMs = config?.bufferRetentionMs ?? 
@@ -136,7 +145,7 @@ export class SocketService {
     redisPassword?: string
   ): Promise<void> {
     try {
-      logger.info("Initializing Socket.IO Redis adapter...", { redisUrl });
+      logger.info("Initializing Socket.IO Redis adapter...");
 
       // Create separate Redis clients for pub and sub
       // Socket.IO adapter requires separate clients for publishing and subscribing
@@ -165,7 +174,9 @@ export class SocketService {
       ]);
 
       // Create and attach the adapter
-      this.redisAdapter = createAdapter(this.redisPubClient, this.redisSubClient);
+      this.redisAdapter = createAdapter(this.redisPubClient, this.redisSubClient, {
+        key: redisChannel("socket.io", { REDIS_URL: redisUrl }),
+      });
       this.io.adapter(this.redisAdapter);
 
       this.adapterEnabled = true;
@@ -181,7 +192,7 @@ export class SocketService {
       if (this.redisPubClient) {
         try {
           await this.redisPubClient.quit();
-        } catch (e) {
+        } catch {
           // Ignore cleanup errors
         }
         this.redisPubClient = undefined;
@@ -190,7 +201,7 @@ export class SocketService {
       if (this.redisSubClient) {
         try {
           await this.redisSubClient.quit();
-        } catch (e) {
+        } catch {
           // Ignore cleanup errors
         }
         this.redisSubClient = undefined;
@@ -207,6 +218,7 @@ export class SocketService {
    */
   private setupAuthentication(): void {
     this.io.use(async (socket: any, next) => {
+      if (this.draining) return next(new Error("Server shutting down"));
       try {
         const token =
           socket.handshake.auth.token ||
@@ -263,7 +275,14 @@ export class SocketService {
   private setupConnectionHandlers(): void {
     this.io.on("connection", (socket: Socket) => {
       const authSocket = socket as AuthenticatedSocket;
-      // User connected silently
+      // Existing clients keep receiving final updates while producers stop.
+      socket.use((_packet, next) => {
+        if (this.draining) {
+          socket.disconnect(true);
+          return;
+        }
+        next();
+      });
 
       // Join user-specific room for targeted broadcasts
       socket.join(`user:${authSocket.userId}`);
@@ -330,8 +349,21 @@ export class SocketService {
     );
 
     try {
-      // Join execution-specific room
-      socket.join(`execution:${executionId}`);
+      if (typeof executionId !== "string" || !executionId || executionId.length > 200) {
+        throw new Error("Invalid execution ID");
+      }
+      const [record] = await db.select({ id: executions.id }).from(executions)
+        .where(and(eq(executions.id, executionId), executionScope(socket.userId))).limit(1);
+      if (!record) {
+        // Transient single-node tests and runs with history disabled have no row.
+        const context = global.realtimeExecutionEngine?.getExecutionStatus(executionId) ??
+          await getExecutionStateStore().getState(executionId);
+        if (!context || context.userId !== socket.userId || context.saveToDatabase !== false ||
+            !await authorizedWorkflow(context.workflowId, socket.userId, false, "workspaceId" in context ? context.workspaceId || undefined : undefined)) {
+          throw new Error("Execution unavailable");
+        }
+      }
+      await socket.join(`execution:${executionId}`);
 
       // Send any buffered events for this execution to the new subscriber
       if (this.eventBufferService) {
@@ -417,12 +449,20 @@ export class SocketService {
   /**
    * Handle workflow subscription
    */
-  private handleWorkflowSubscription(
+  private async handleWorkflowSubscription(
     socket: AuthenticatedSocket,
     workflowId: string
-  ): void {
-    // Join workflow-specific room
-    socket.join(`workflow:${workflowId}`);
+  ): Promise<void> {
+    try {
+      if (typeof workflowId !== "string" || !await authorizedWorkflow(workflowId, socket.userId, false)) {
+        socket.emit("subscription-error", { error: "Workflow unavailable" });
+        return;
+      }
+      await socket.join(`workflow:${workflowId}`);
+    } catch {
+      socket.emit("subscription-error", { error: "Workflow unavailable" });
+      return;
+    }
 
     // Confirm subscription
     socket.emit("workflow-subscribed", {
@@ -547,7 +587,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting node execution event for ${executionId}:${nodeId}:`,
-      eventType
+      { event: eventType }
     );
 
     this.io.to(`execution:${executionId}`).emit("node-execution-event", {
@@ -578,7 +618,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting node state update for ${executionId}:${nodeId}:`,
-      status
+      { status }
     );
 
     const eventData: ExecutionEventData = {
@@ -621,7 +661,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting execution flow status for ${executionId}:`,
-      flowStatus.overallStatus
+      { event: flowStatus.overallStatus }
     );
 
     const eventData: ExecutionEventData = {
@@ -865,15 +905,14 @@ export class SocketService {
         throw new Error("Trigger node ID is required");
       }
 
-      // Get workspaceId from workflow if it exists (for saved workflows)
-      let workspaceId: string | null = null;
-      if (data.workflowId && data.workflowId !== "new") {
-        const workflow = await db.query.workflows.findFirst({
-          where: eq(workflows.id, data.workflowId),
-          columns: { workspaceId: true },
-        });
-        workspaceId = workflow?.workspaceId || null;
+      const workflow = typeof data.workflowId === "string"
+        ? await authorizedWorkflow(data.workflowId, socket.userId, true)
+        : undefined;
+      if (!workflow?.workspaceId) {
+        callback?.({ success: false, error: "Save a workflow you own before starting it" });
+        return;
       }
+      const workspaceId = workflow.workspaceId;
 
       // Start execution (returns immediately with execution ID)
       const executionId = await globalAny.realtimeExecutionEngine.startExecution(
@@ -883,7 +922,7 @@ export class SocketService {
         data.triggerData,
         data.workflowData.nodes,
         data.workflowData.connections,
-        { ...data.options, workspaceId } // Pass options including saveToDatabase and workspaceId
+        { saveToDatabase: data.options?.saveToDatabase !== false, captureSnapshot: true, workspaceId }
       );
 
       // Return execution ID immediately

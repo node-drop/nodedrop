@@ -96,7 +96,9 @@ export function validateImportFile(file: FileInfo): ValidationError[] {
   const isJsonType = file.type === "application/json";
   const hasJsonExtension = file.name.toLowerCase().endsWith(".json");
 
-  if (!isJsonType && !hasJsonExtension) {
+  const hasWorkflowExtension = file.name.toLowerCase().endsWith(".workflow");
+
+  if (!isJsonType && !hasJsonExtension && !hasWorkflowExtension) {
     errors.push({
       field: "file",
       message: "File must be a JSON file",

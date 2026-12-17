@@ -3,9 +3,23 @@ import { eq, and, gte, lte, inArray, count, desc, asc } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { EventEmitter } from "events";
 
-export interface ExecutionHistoryQuery {
+type HistoryScope = { userId: string; workspaceId: string };
+
+// History and debugging include workflow internals. Keep the owner check
+// as well as the active workspace, including when a user belongs to both.
+function historyFilter(scope: HistoryScope) {
+  return and(
+    eq(schema.executions.workspaceId, scope.workspaceId),
+    inArray(schema.executions.workflowId, db.select({ id: schema.workflows.id })
+      .from(schema.workflows).where(and(
+        eq(schema.workflows.workspaceId, scope.workspaceId),
+        eq(schema.workflows.userId, scope.userId)
+      )))
+  );
+}
+
+export interface ExecutionHistoryQuery extends HistoryScope {
   workflowId?: string;
-  userId?: string;
   status?: string[];
   executionType?: string[];
   dateRange?: {
@@ -109,6 +123,13 @@ export class ExecutionHistoryService extends EventEmitter {
     super();
   }
 
+  async canRead(executionId: string, scope: HistoryScope) {
+    return !!await db.query.executions.findFirst({
+      columns: { id: true },
+      where: and(historyFilter(scope), eq(schema.executions.id, executionId)),
+    });
+  }
+
   /**
    * Query execution history with filtering and pagination
    */
@@ -119,7 +140,6 @@ export class ExecutionHistoryService extends EventEmitter {
   }> {
     const {
       workflowId,
-      userId,
       status = [],
       executionType = [],
       dateRange,
@@ -129,43 +149,12 @@ export class ExecutionHistoryService extends EventEmitter {
       sortOrder = "desc",
     } = query;
 
-    // Build where clause
-    const where: any = {};
-
-    if (workflowId) {
-      where.workflowId = workflowId;
-    }
-
-    if (userId) {
-      where.workflow = { userId };
-    }
-
-    if (status.length > 0) {
-      where.status = { in: status };
-    }
-
-    if (executionType.length > 0) {
-      where.executionType = { in: executionType };
-    }
-
-    if (dateRange) {
-      where.startedAt = {
-        gte: dateRange.startDate,
-        lte: dateRange.endDate,
-      };
-    }
-
-    // Build Drizzle where conditions
-    const whereConditions: any[] = [];
+    const whereConditions = [historyFilter(query)];
 
     if (workflowId) {
       whereConditions.push(eq(schema.executions.workflowId, workflowId));
     }
 
-    if (userId) {
-      // Join with workflow to filter by userId
-      whereConditions.push(eq(schema.workflows.userId, userId));
-    }
 
     if (status.length > 0) {
       whereConditions.push(inArray(schema.executions.status, status));
@@ -255,15 +244,12 @@ export class ExecutionHistoryService extends EventEmitter {
    * Get detailed execution analytics
    */
   async getExecutionAnalytics(
-    userId?: string,
+    scope: HistoryScope,
     workflowId?: string,
     timeRange?: { startDate: Date; endDate: Date }
   ): Promise<ExecutionAnalytics> {
-    const whereConditions: any[] = [];
+    const whereConditions = [historyFilter(scope)];
 
-    if (userId) {
-      whereConditions.push(eq(schema.workflows.userId, userId));
-    }
 
     if (workflowId) {
       whereConditions.push(eq(schema.executions.workflowId, workflowId));
@@ -383,10 +369,10 @@ export class ExecutionHistoryService extends EventEmitter {
    * Get comprehensive debug information for an execution
    */
   async getExecutionDebugInfo(
-    executionId: string
+    executionId: string, scope: HistoryScope
   ): Promise<ExecutionDebugInfo | null> {
     const execution = await db.query.executions.findFirst({
-      where: eq(schema.executions.id, executionId),
+      where: and(historyFilter(scope), eq(schema.executions.id, executionId)),
       with: {
         workflow: true,
         nodeExecutions: {
@@ -436,7 +422,7 @@ export class ExecutionHistoryService extends EventEmitter {
     const executionPath = (execution as any).flowExecutionPath || [];
 
     // Get execution logs
-    const logs = this.executionLogs.get(executionId) || [];
+
 
     return {
       execution,
@@ -511,8 +497,9 @@ export class ExecutionHistoryService extends EventEmitter {
   /**
    * Export execution data for debugging
    */
-  async exportExecutionData(executionId: string): Promise<any> {
-    const debugInfo = await this.getExecutionDebugInfo(executionId);
+  async exportExecutionData(executionId: string, scope: HistoryScope) {
+    const debugInfo = await this.getExecutionDebugInfo(executionId, scope);
+    if (!debugInfo) return null;
     const logs = this.getExecutionLogs(executionId);
 
     return {
@@ -528,16 +515,14 @@ export class ExecutionHistoryService extends EventEmitter {
    */
   async searchExecutionsByError(
     errorPattern: string,
-    userId?: string,
+    scope: HistoryScope,
     limit: number = 50
   ): Promise<any[]> {
-    const whereConditions: any[] = [
+    const whereConditions = [
+      historyFilter(scope),
       inArray(schema.executions.status, ["ERROR", "FAILED"]),
     ];
 
-    if (userId) {
-      whereConditions.push(eq(schema.workflows.userId, userId));
-    }
 
     const whereClause = whereConditions.length > 0 ? and(...whereConditions) : undefined;
 

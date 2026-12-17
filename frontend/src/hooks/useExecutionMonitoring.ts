@@ -199,7 +199,7 @@ export const useExecutionMonitor = (executionId: string | null) => {
 
   return {
     ...monitoring,
-    isMonitoring: monitoring.currentExecution === executionId
+    isMonitoring: !!executionId && monitoring.isConnected && monitoring.currentExecution === executionId
   };
 };
 

@@ -25,7 +25,7 @@ export {
   createAsyncErrorHandler,
 } from "@nodedrop/utils";
 
-import type { ErrorCategory, RetryOptions as SharedRetryOptions } from "@nodedrop/utils";
+import type { ErrorCategory } from "@nodedrop/utils";
 
 /**
  * Backend-specific ErrorInfo interface

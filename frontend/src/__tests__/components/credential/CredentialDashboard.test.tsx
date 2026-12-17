@@ -142,8 +142,10 @@ describe('CredentialDashboard', () => {
     )
 
     expect(screen.getByText('2')).toBeInTheDocument() // Total credentials
-    expect(screen.getByText('1')).toBeInTheDocument() // Expiring credentials
-    expect(screen.getByText('1')).toBeInTheDocument() // Shared credentials
+    for (const stat of ['Expiring Soon', 'Shared']) {
+      const label = screen.getByText(stat, { selector: 'p' })
+      expect(label.nextElementSibling).toHaveTextContent(/^1$/)
+    }
   })
 
   it('filters credentials by search term', async () => {

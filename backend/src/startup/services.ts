@@ -48,6 +48,10 @@ export async function initializeServices(params: InitServicesParams): Promise<vo
 
   const credentialService = getCredentialService();
 
+  await initializeExecutionQueue();
+  await executionService.initializeQueue();
+  await realtimeExecutionEngine.initializeQueue();
+
   // Initialize Git storage
   await initializeGitStorage();
 
@@ -71,9 +75,6 @@ export async function initializeServices(params: InitServicesParams): Promise<vo
 
   // Initialize ExecutionEventBridge
   await initializeEventBridge(socketService);
-
-  // Initialize ExecutionQueueService
-  await initializeExecutionQueue();
 
   // Initialize ExecutionWorker
   await initializeExecutionWorker(nodeService);
@@ -160,6 +161,7 @@ async function initializeWaitJobs(
             executionId,
             error: error instanceof Error ? error.message : "Unknown error",
           });
+          throw error;
         }
       }
     );

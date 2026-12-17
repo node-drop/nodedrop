@@ -38,6 +38,7 @@ export function FieldRenderer({
   nodeId,
   nodeType,
 }: FormFieldRendererProps) {
+  const [copied, setCopied] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   const handleChange = (newValue: any) => {
@@ -305,7 +306,7 @@ export function FieldRenderer({
     case 'string':
       // If readonly, show with copy button (same as text type)
       if (field.readonly) {
-        const [copied, setCopied] = useState(false)
+
         
         const handleCopy = async () => {
           try {
@@ -363,7 +364,7 @@ export function FieldRenderer({
     case 'text':
       // If readonly, show with copy button
       if (field.readonly) {
-        const [copied, setCopied] = useState(false)
+
         
         const handleCopy = async () => {
           try {
@@ -804,7 +805,7 @@ export function FieldRenderer({
       );
     }
 
-    case 'button':
+    case 'button': {
       const handleButtonClick = async () => {
         const action = field.typeOptions?.action;
         
@@ -855,6 +856,7 @@ export function FieldRenderer({
           {field.typeOptions?.buttonText || field.displayName || 'Click'}
         </Button>
       )
+    }
 
     case 'expression':
       return (

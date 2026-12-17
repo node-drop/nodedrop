@@ -1,4 +1,5 @@
-import { eq, and, or, ilike, isNull } from 'drizzle-orm';
+import { authorizedWorkflow } from './execution/ExecutionAccess';
+import { ne, eq, and, or, ilike, isNull } from 'drizzle-orm';
 import { db } from '../db/client';
 import { variables } from '../db/schema/variables';
 import { AppError } from '../utils/errors';
@@ -30,6 +31,7 @@ export interface Variable {
  */
 interface WorkspaceQueryOptions {
   workspaceId?: string;
+  workflowId?: string;
 }
 
 export class VariableServiceDrizzle {
@@ -63,6 +65,10 @@ export class VariableServiceDrizzle {
       );
     }
 
+    if (scope === "LOCAL" && workflowId && (!options?.workspaceId ||
+        !await authorizedWorkflow(workflowId, userId, true, options.workspaceId))) {
+      throw new AppError("Workflow not found", 404);
+    }
     if (scope === "GLOBAL" && workflowId) {
       throw new AppError(
         "Global variables cannot be associated with a specific workflow",
@@ -144,11 +150,12 @@ export class VariableServiceDrizzle {
    * Get variable by key
    */
   async getVariableByKey(
-    key: string,
-    userId: string
+    key: string, userId: string, options?: WorkspaceQueryOptions
   ): Promise<Variable | null> {
     const variable = await db.query.variables.findFirst({
-      where: and(eq(variables.key, key), eq(variables.userId, userId)),
+      where: and(eq(variables.key, key), eq(variables.userId, userId),
+        eq(variables.scope, "GLOBAL"), isNull(variables.workflowId),
+        options?.workspaceId ? eq(variables.workspaceId, options.workspaceId) : isNull(variables.workspaceId)),
     });
 
     return variable || null;
@@ -238,7 +245,10 @@ export class VariableServiceDrizzle {
         where: and(
           eq(variables.key, updates.key),
           eq(variables.userId, userId),
-          eq(variables.id, id)
+          ne(variables.id, id),
+          eq(variables.scope, existingVariable.scope),
+          existingVariable.workspaceId ? eq(variables.workspaceId, existingVariable.workspaceId) : isNull(variables.workspaceId),
+          existingVariable.workflowId ? eq(variables.workflowId, existingVariable.workflowId) : isNull(variables.workflowId)
         ),
       });
 
@@ -264,7 +274,7 @@ export class VariableServiceDrizzle {
     const [variable] = await db
       .update(variables)
       .set(updateData)
-      .where(eq(variables.id, id))
+      .where(and(...whereConditions))
       .returning();
 
     logger.info(`Variable updated: ${variable.key} for user ${userId}`);
@@ -293,7 +303,7 @@ export class VariableServiceDrizzle {
       throw new AppError("Variable not found", 404);
     }
 
-    await db.delete(variables).where(eq(variables.id, id));
+    await db.delete(variables).where(and(...whereConditions));
 
     logger.info(`Variable deleted: ${variable.key} for user ${userId}`);
   }
@@ -364,7 +374,7 @@ export class VariableServiceDrizzle {
         );
       }
 
-      const existingVariable = await this.getVariableByKey(varData.key, userId);
+      const existingVariable = await this.getVariableByKey(varData.key, userId, options);
 
       if (existingVariable) {
         // Update existing variable
@@ -418,67 +428,20 @@ export class VariableServiceDrizzle {
     userId: string,
     options?: WorkspaceQueryOptions
   ): Promise<string> {
-    // Get global variables
-    const globalVariables = await this.getVariablesForExecution(
-      userId,
-      undefined,
-      options
-    );
-
-    // Get local variables for the workflow if workflowId is provided
-    const localVariables: Record<string, string> = {};
-
-    let result = text;
-
-    // Replace $vars.variableName pattern (global variables)
-    result = result.replace(
-      /\$vars\.([a-zA-Z_][a-zA-Z0-9_.]*)/g,
-      (match, varName) => {
-        return globalVariables[varName] !== undefined
-          ? globalVariables[varName]
-          : match;
-      }
-    );
-
-    // Replace $local.variableName pattern (local variables)
-    result = result.replace(
-      /\$local\.([a-zA-Z_][a-zA-Z0-9_.]*)/g,
-      (match, varName) => {
-        return localVariables[varName] !== undefined
-          ? localVariables[varName]
-          : match;
-      }
-    );
-
-    // Replace $vars['variable.name'] pattern for global variables with special characters
-    result = result.replace(/\$vars\['([^']+)'\]/g, (match, varName) => {
-      return globalVariables[varName] !== undefined
-        ? globalVariables[varName]
-        : match;
-    });
-
-    // Replace $local['variable.name'] pattern for local variables with special characters
-    result = result.replace(/\$local\['([^']+)'\]/g, (match, varName) => {
-      return localVariables[varName] !== undefined
-        ? localVariables[varName]
-        : match;
-    });
-
-    // Replace $vars["variable.name"] pattern for global variables with special characters
-    result = result.replace(/\$vars\["([^"]+)"\]/g, (match, varName) => {
-      return globalVariables[varName] !== undefined
-        ? globalVariables[varName]
-        : match;
-    });
-
-    // Replace $local["variable.name"] pattern for local variables with special characters
-    result = result.replace(/\$local\["([^"]+)"\]/g, (match, varName) => {
-      return localVariables[varName] !== undefined
-        ? localVariables[varName]
-        : match;
-    });
-
-    return result;
+    if (!options?.workspaceId) return text;
+    const globals = await this.getVariablesForExecution(userId, undefined, options);
+    const locals = options.workflowId && text.includes("$local")
+      ? Object.fromEntries((await this.getVariables(userId, undefined, "LOCAL", options.workflowId, options))
+          .map(({ key, value }) => [key, value]))
+      : {};
+    // Resolve only the original references. A stored value must never be
+    // parsed as another reference in a later replacement pass.
+    return text.replace(/\$(vars|local)(?:\.([a-zA-Z_][a-zA-Z0-9_.]*)|\[(['"])([^'"]+)\3\])/g,
+      (match, scope, plain, _quote, quoted) => {
+        const values = scope === "vars" ? globals : locals;
+        const key = plain ?? quoted;
+        return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match;
+      });
   }
 
   /**

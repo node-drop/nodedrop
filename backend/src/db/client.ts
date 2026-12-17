@@ -17,15 +17,24 @@ function createDatabasePool(): Pool {
     throw new Error('DATABASE_URL environment variable is not set');
   }
 
+  const numberSetting = (key: string, fallback: number, min = 1) => {
+    const raw = process.env[key]?.trim();
+    if (!raw || (key === "DB_POOL_MAX" && raw === "auto")) return fallback;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < min) throw new Error('Invalid pool setting ' + key);
+    return value;
+  };
+  const max = numberSetting('DB_POOL_MAX', isProduction ? 20 : 10);
+  const min = numberSetting('DB_POOL_MIN', Math.min(max, isProduction ? 5 : 2), 0);
+  if (min > max) throw new Error('DB_POOL_MIN exceeds DB_POOL_MAX');
   // Connection pool configuration
   const poolConfig: any = {
     connectionString,
     // Connection pooling settings
-    max: isProduction ? 20 : 10, // Maximum number of connections in pool
-    min: isProduction ? 5 : 2, // Minimum number of connections to maintain
-    idleTimeoutMillis: isProduction ? 30000 : 10000, // Close idle connections after 30s (prod) or 10s (dev)
-    connectionTimeoutMillis: 5000, // Timeout for acquiring a connection
-    maxUses: isProduction ? 7500 : undefined, // Recycle connections after N uses (production only)
+    max, min,
+    idleTimeoutMillis: numberSetting('DB_IDLE_TIMEOUT_MS', isProduction ? 30000 : 10000),
+    connectionTimeoutMillis: numberSetting('DB_CONNECTION_TIMEOUT_MS', 5000),
+    maxUses: numberSetting('DB_MAX_USES', 7500),
   };
 
   // SSL/TLS configuration for production
@@ -73,14 +82,14 @@ function createDatabasePool(): Pool {
 }
 
 // Create the connection pool
-const pool = createDatabasePool();
+export const pool = createDatabasePool();
 
 /**
  * Create Drizzle instance with optional query logging
  */
 function createDrizzleInstance(pool: Pool): NodePgDatabase<typeof schema> {
   const isDevelopment = process.env.NODE_ENV === 'development';
-  const enableQueryLogging = process.env.DB_LOG_QUERIES === 'true' || isDevelopment;
+  const enableQueryLogging = process.env.DB_LOG_QUERIES === 'true' && isDevelopment;
 
   const drizzleConfig: any = {
     schema,
@@ -164,7 +173,7 @@ export async function drainConnectionPool(timeoutMs: number = 30000): Promise<vo
   
   while (pool.totalCount > 0 && Date.now() - startTime < timeoutMs) {
     const stats = getPoolStats();
-    if (stats.totalConnections === 0) {
+    if (stats.totalConnections === stats.idleConnections && stats.waitingRequests === 0) {
       break;
     }
     
@@ -172,7 +181,7 @@ export async function drainConnectionPool(timeoutMs: number = 30000): Promise<vo
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   
-  if (pool.totalCount > 0) {
+  if (pool.totalCount > pool.idleCount || pool.waitingCount > 0) {
     logger.warn('Connection pool did not fully drain before timeout', getPoolStats());
   }
 }

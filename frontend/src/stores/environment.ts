@@ -127,6 +127,11 @@ export const useEnvironmentStore = createWithEqualityFn<EnvironmentStore>()(
         },
 
         loadSummaries: async (workflowId: string) => {
+          if (!workflowId || workflowId === "new") {
+            get().setWorkflow(workflowId);
+            set({ summaries: [], isLoading: false, error: null });
+            return;
+          }
           const { _loadSummariesPromise, currentWorkflowId } = get();
 
           // If there's already a request in progress for the same workflow, return that promise
@@ -141,15 +146,15 @@ export const useEnvironmentStore = createWithEqualityFn<EnvironmentStore>()(
               const summaries = await environmentService.getEnvironmentSummaries(
                 workflowId
               );
-              set({ summaries: summaries || [], currentWorkflowId: workflowId });
+              if (get().currentWorkflowId === workflowId) set({ summaries: summaries || [] });
             } catch (error: any) {
-              console.error("[Environment Store] Failed to load summaries:", error);
+              if (get().currentWorkflowId !== workflowId) return;
               set({
                 error: error.message || "Failed to load environment summaries",
                 summaries: [],
               });
             } finally {
-              set({ isLoading: false, _loadSummariesPromise: null });
+              if (get().currentWorkflowId === workflowId) set({ isLoading: false, _loadSummariesPromise: null });
             }
           })();
 

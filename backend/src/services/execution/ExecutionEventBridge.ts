@@ -1,3 +1,4 @@
+import { refreshTrigger } from "./TriggerResultObserver";
 /**
  * ExecutionEventBridge - Connects ExecutionEventSubscriber to SocketService
  *
@@ -109,6 +110,7 @@ export class ExecutionEventBridge {
    */
   private handleEvent(event: ExecutionEventMessage): void {
     try {
+      if (event.type === "completed" || event.type === "failed") void refreshTrigger(event.executionId);
       // Transform the event to match the existing WebSocket format
       const socketEvent = this.transformToSocketEvent(event);
 

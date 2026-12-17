@@ -81,6 +81,7 @@ export const NodeHeader = memo(function NodeHeader({
                   textSize,
                   nameError ? 'text-red-600' : ''
                 )}
+                aria-label="Node name"
                 placeholder="Node name..."
                 autoFocus
               />

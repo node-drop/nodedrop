@@ -28,7 +28,7 @@ export const validateWorkflowHandler: ToolHandler = {
   name: 'validate_workflow',
   isFinal: false, // Returns to AI for correction
 
-  async execute(args: any, context: ToolContext): Promise<{ data: ValidationResponse }> {
+  async execute(args: any, _context: ToolContext): Promise<{ data: ValidationResponse }> {
     const { workflow } = args;
     
     if (!workflow) {

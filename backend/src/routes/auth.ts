@@ -16,7 +16,6 @@ import { asyncHandler, AppError } from "../middleware/errorHandler";
 import { ApiResponse } from "../types/api";
 import { checkSetupStatus } from "../utils/setup";
 import { mapBetterAuthError } from "../utils/auth-error-mapper";
-import { passwordResetServiceDrizzle } from "../services/password-reset.service.drizzle";
 import { userServiceDrizzle } from "../services/UserService.drizzle";
 import {
   loginRateLimiter,
@@ -63,9 +62,8 @@ router.get("/", (_req: Request, res: Response) => {
         signOut: "POST /api/auth/sign-out",
         session: "GET /api/auth/get-session",
         // Custom password reset endpoints
-        forgotPassword: "POST /api/auth/forgot-password",
+        forgotPassword: "POST /api/auth/request-password-reset",
         resetPassword: "POST /api/auth/reset-password",
-        validateResetToken: "POST /api/auth/validate-reset-token",
         // Custom endpoints
         me: "GET /api/auth/me",
         setupStatus: "GET /api/auth/setup-status",
@@ -111,7 +109,7 @@ router.get(
     
     const response: ApiResponse = {
       success: true,
-      data: status
+      data: { ...status, registrationEnabled: process.env.DISABLE_REGISTRATION !== "true" }
     };
     
     res.json(response);
@@ -164,8 +162,6 @@ router.get(
   })
 );
 
-// Use the Drizzle-based password reset service
-const passwordResetService = passwordResetServiceDrizzle;
 
 /**
  * @swagger
@@ -289,197 +285,14 @@ const passwordResetService = passwordResetServiceDrizzle;
  *                   type: string
  */
 
-/**
- * @swagger
- * /auth/forgot-password:
- *   post:
- *     summary: Request password reset
- *     description: Send password reset email to user
- *     tags: [Authentication]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - email
- *             properties:
- *               email:
- *                 type: string
- *                 format: email
- *                 example: user@example.com
- *     responses:
- *       200:
- *         description: Reset email sent (or user not found - same response for security)
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                 data:
- *                   type: object
- *                   properties:
- *                     message:
- *                       type: string
- *       400:
- *         description: Invalid email
- *       429:
- *         description: Too many reset requests
- */
-router.post(
-  "/forgot-password",
-  passwordResetRateLimiter,
-  asyncHandler(async (req: Request, res: Response) => {
-    const { email } = req.body;
-
-    // Validate email is provided
-    if (!email || typeof email !== "string") {
-      throw new AppError("Email is required", 400, "VALIDATION_ERROR");
-    }
-
-    // Request password reset
-    const result = await passwordResetService.requestPasswordReset(email);
-
-    const response: ApiResponse = {
-      success: result.success,
-      data: {
-        message: result.message
-      }
-    };
-
-    res.json(response);
-  })
-);
-
-/**
- * @swagger
- * /auth/reset-password:
- *   post:
- *     summary: Reset password
- *     description: Reset user password using reset token from email
- *     tags: [Authentication]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - email
- *               - token
- *               - newPassword
- *             properties:
- *               email:
- *                 type: string
- *                 format: email
- *               token:
- *                 type: string
- *                 description: Reset token from email
- *               newPassword:
- *                 type: string
- *                 format: password
- *                 minLength: 8
- *                 maxLength: 128
- *     responses:
- *       200:
- *         description: Password reset successful
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                 data:
- *                   type: object
- *                   properties:
- *                     message:
- *                       type: string
- *       400:
- *         description: Invalid token or password
- */
-router.post(
-  "/reset-password",
-  asyncHandler(async (req: Request, res: Response) => {
-    const { email, token, newPassword } = req.body;
-
-    // Validate required fields
-    if (!email || typeof email !== "string") {
-      throw new AppError("Email is required", 400, "VALIDATION_ERROR");
-    }
-    if (!token || typeof token !== "string") {
-      throw new AppError("Reset token is required", 400, "VALIDATION_ERROR");
-    }
-    if (!newPassword || typeof newPassword !== "string") {
-      throw new AppError("New password is required", 400, "VALIDATION_ERROR");
-    }
-
-    // Validate password length
-    if (newPassword.length < 8) {
-      throw new AppError("Password must be at least 8 characters", 400, "PASSWORD_TOO_SHORT");
-    }
-    if (newPassword.length > 128) {
-      throw new AppError("Password must be less than 128 characters", 400, "PASSWORD_TOO_LONG");
-    }
-
-    // Reset password
-    const result = await passwordResetService.resetPassword(email, token, newPassword);
-
-    if (!result.success) {
-      throw new AppError(result.message, 400, result.code || "RESET_FAILED");
-    }
-
-    const response: ApiResponse = {
-      success: true,
-      data: {
-        message: result.message
-      }
-    };
-
-    res.json(response);
-  })
-);
-
-/**
- * POST /api/auth/validate-reset-token - Validate a reset token
- * Checks if the token is valid and not expired (useful for frontend validation)
- * 
- * Requirements: 6.3, 6.4
- */
-router.post(
-  "/validate-reset-token",
-  asyncHandler(async (req: Request, res: Response) => {
-    const { email, token } = req.body;
-
-    // Validate required fields
-    if (!email || typeof email !== "string") {
-      throw new AppError("Email is required", 400, "VALIDATION_ERROR");
-    }
-    if (!token || typeof token !== "string") {
-      throw new AppError("Reset token is required", 400, "VALIDATION_ERROR");
-    }
-
-    // Validate token
-    const validation = await passwordResetService.validateResetToken(email, token);
-
-    if (!validation.valid) {
-      throw new AppError(validation.message || "Invalid token", 400, validation.code || "INVALID_TOKEN");
-    }
-
-    const response: ApiResponse = {
-      success: true,
-      data: {
-        valid: true,
-        message: "Token is valid"
-      }
-    };
-
-    res.json(response);
-  })
-);
+// Better Auth owns both reset endpoints, password hashing and session revocation.
+router.post("/request-password-reset", passwordResetRateLimiter, (_req, res, next) => {
+  if (!process.env.SMTP_HOST?.trim()) {
+    res.status(503).json({ message: "Password recovery is unavailable. Contact the administrator." });
+    return;
+  }
+  next();
+});
 
 /**
  * POST /api/auth/admin/revoke-sessions/:userId - Revoke all sessions for a user
@@ -719,13 +532,12 @@ router.post("/sign-out", async (req: Request, res: Response) => {
  */
 router.all("/*", async (req: Request, res: Response) => {
   try {
-    console.log(`[Auth] ${req.method} ${req.path}`, { body: req.body ? Object.keys(req.body) : 'no body' });
     
     // Convert Express request/response to Node handler format
     const handler = toNodeHandler(auth);
     await handler(req, res);
   } catch (error) {
-    console.error("[Auth] Error in better-auth handler:", error);
+    console.error("[Auth] Authentication handler failed");
     
     // Map better-auth errors to ApiResponse format
     const mappedError = mapBetterAuthError(error);

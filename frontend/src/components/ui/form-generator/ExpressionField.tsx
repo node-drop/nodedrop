@@ -586,7 +586,7 @@ export function ExpressionField({
             const format = args.replace(/['"]/g, '')
             const now = new Date()
             
-            let formatted = format
+            const formatted = format
               .replace('YYYY', now.getFullYear().toString())
               .replace('MM', String(now.getMonth() + 1).padStart(2, '0'))
               .replace('DD', String(now.getDate()).padStart(2, '0'))
@@ -702,7 +702,7 @@ export function ExpressionField({
             error: validation.errors[0]?.message || 'Invalid expression',
           })
         }
-      } catch (error) {
+      } catch {
         setPreview({
           resolved: null,
           error: 'Failed to evaluate expression',

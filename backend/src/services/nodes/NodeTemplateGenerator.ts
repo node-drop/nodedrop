@@ -409,7 +409,7 @@ export class NodeTemplateGenerator {
    * Generate TypeScript configuration content as string
    */
   private generateTypeScriptConfigContent(
-    options: NodeTemplateOptions
+    _options: NodeTemplateOptions
   ): string {
     const tsconfig = {
       compilerOptions: {

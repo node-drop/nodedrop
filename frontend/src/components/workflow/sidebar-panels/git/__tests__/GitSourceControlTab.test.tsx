@@ -1,327 +1,167 @@
-/**
- * GitSourceControlTab Component Tests
- * 
- * Tests for the Git source control tab component.
- * Requirements: 2.1, 2.2, 2.5, 3.1, 3.2, 3.5, 7.1
- */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GitSourceControlTab } from '../GitSourceControlTab'
 import { useGitStore } from '@/stores/git'
-import { useGlobalToast } from '@/hooks/useToast'
+import { useEnvironmentStore } from '@/stores/environment'
+import { useWorkflowStore } from '@/stores/workflow'
+import { toast } from 'sonner'
 
-// Mock the stores and hooks
-vi.mock('@/stores/git')
-vi.mock('@/hooks/useToast')
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-describe('GitSourceControlTab', () => {
-  const mockWorkflowId = 'test-workflow-123'
-  
-  const mockGitStore = {
-    status: {
-      workflowId: mockWorkflowId,
-      branch: 'main',
-      modified: true,
-      staged: false,
-      unpushedCommits: 2,
-      ahead: 2,
-      behind: 0,
-      changes: [
-        { path: 'workflow.json', type: 'modified' as const, staged: false },
-        { path: 'nodes.json', type: 'added' as const, staged: true },
-      ],
-    },
-    isLoadingStatus: false,
-    statusError: null,
-    isPushing: false,
-    isPulling: false,
-    isCommitting: false,
-    operationError: null,
-    lastPushResult: null,
-    lastPullResult: null,
-    refreshStatus: vi.fn().mockResolvedValue(undefined),
-    push: vi.fn().mockResolvedValue(undefined),
-    pull: vi.fn().mockResolvedValue(undefined),
-    sync: vi.fn().mockResolvedValue(undefined),
-    clearErrors: vi.fn(),
-  }
+const status = {
+  workflowId: 'wf', branch: 'main', modified: true, staged: false, unpushedCommits: 2, ahead: 2, behind: 0,
+  changes: [
+    { path: 'workflow.json', type: 'modified' as const, staged: false },
+    { path: 'nodes.json', type: 'added' as const, staged: true }
+  ]
+}
+const mount = (readOnly = false) => render(<GitSourceControlTab workflowId="wf" readOnly={readOnly} />)
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const item = (name: string) => screen.getByRole('menuitem', { name })
+async function menu() {
+  fireEvent.keyDown(button('More actions'), { key: 'ArrowDown' })
+  await screen.findByRole('menu')
+}
 
-  const mockToast = {
-    showSuccess: vi.fn(),
-    showError: vi.fn(),
-    showWarning: vi.fn(),
-  }
-
+describe('Git source control tab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(useGitStore).mockReturnValue(mockGitStore as any)
-    vi.mocked(useGlobalToast).mockReturnValue(mockToast as any)
+    useEnvironmentStore.setState({ selectedEnvironment: null })
+    useGitStore.setState({ ...useGitStore.getInitialState(), status,
+      refreshStatus: vi.fn().mockResolvedValue(undefined), push: vi.fn(), pull: vi.fn(), sync: vi.fn() })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('lists every changed file with the staged count', () => {
+    mount()
+    expect(screen.getByRole('heading', { name: '2 changes (1 staged)' })).toBeVisible()
+    expect(button(/workflow.json/)).toBeVisible()
+    expect(button(/nodes.json/)).toHaveTextContent('Staged')
   })
 
-  it('should render the component', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/2 changes/i)).toBeInTheDocument()
+  it('shows pending push count', () => {
+    mount()
+    expect(screen.getByText('2 unpushed commits')).toBeVisible()
+    expect(button('Push 2 commits')).toBeEnabled()
   })
 
-  it('should display changes count correctly', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/2 changes/i)).toBeInTheDocument()
-    expect(screen.getByText(/\(1 staged\)/i)).toBeInTheDocument()
+  it('does not claim to be up to date with outgoing commits', () => {
+    useGitStore.setState({ status: { ...status, changes: [] } })
+    mount()
+    expect(screen.queryByText('Up to date')).toBeNull()
+    expect(button('Push 2 commits')).toBeEnabled()
   })
 
-  it('should display unpushed commits count', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/2 unpushed commits/i)).toBeInTheDocument()
+  it('shows incoming commits when there are no outgoing commits', () => {
+    useGitStore.setState({ status: { ...status, changes: [], unpushedCommits: 0, ahead: 0, behind: 1 } })
+    mount()
+    expect(screen.getByText('1 incoming commit')).toBeVisible()
+    expect(screen.queryByText('Up to date')).toBeNull()
   })
 
-  it('should show up to date status when no unpushed commits', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      status: {
-        ...mockGitStore.status,
-        unpushedCommits: 0,
-      },
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/up to date/i)).toBeInTheDocument()
+  it('shows up to date only for a clean workflow', () => {
+    useGitStore.setState({ status: { ...status, changes: [], unpushedCommits: 0, ahead: 0 } })
+    mount()
+    expect(screen.getByText('Up to date')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
-  it('should render action buttons', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByRole('button', { name: /push/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /pull/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /sync/i })).toBeInTheDocument()
+  it('exposes an editable commit message with local changes', () => {
+    mount()
+    expect(screen.getByPlaceholderText('Describe your changes...')).toBeEnabled()
   })
 
-  it('should call push when push button is clicked', async () => {
-    const user = userEvent.setup()
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    const pushButton = screen.getByRole('button', { name: /push/i })
-    await user.click(pushButton)
-    
-    await waitFor(() => {
-      expect(mockGitStore.push).toHaveBeenCalledWith(mockWorkflowId)
-    })
+  it('pushes from the primary action', () => {
+    mount()
+    fireEvent.click(button('Push 2 commits'))
+    expect(useGitStore.getState().push).toHaveBeenCalledWith('wf')
   })
 
-  it('should call pull when pull button is clicked', async () => {
-    const user = userEvent.setup()
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    const pullButton = screen.getByRole('button', { name: /pull/i })
-    await user.click(pullButton)
-    
-    await waitFor(() => {
-      expect(mockGitStore.pull).toHaveBeenCalledWith(mockWorkflowId)
-    })
+  it.each(['Push', 'Pull', 'Sync'] as const)('runs the %s menu command', async name => {
+    mount()
+    await menu()
+    fireEvent.click(item(name))
+    const { push, pull, sync } = useGitStore.getState()
+    if (name === 'Pull') expect(pull).toHaveBeenCalledWith('wf', undefined)
+    else expect(name === 'Push' ? push : sync).toHaveBeenCalledWith('wf')
   })
 
-  it('should call sync when sync button is clicked', async () => {
-    const user = userEvent.setup()
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    const syncButton = screen.getByRole('button', { name: /sync/i })
-    await user.click(syncButton)
-    
-    await waitFor(() => {
-      expect(mockGitStore.sync).toHaveBeenCalledWith(mockWorkflowId)
-    })
+  it('targets the selected environment on pull', async () => {
+    useEnvironmentStore.setState({ selectedEnvironment: 'STAGING' })
+    mount()
+    await menu()
+    fireEvent.click(item('Pull'))
+    expect(useGitStore.getState().pull).toHaveBeenCalledWith('wf', { environment: 'staging' })
   })
 
-  it('should disable push button when no unpushed commits', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      status: {
-        ...mockGitStore.status,
-        unpushedCommits: 0,
-      },
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    const pushButton = screen.getByRole('button', { name: /push/i })
-    expect(pushButton).toBeDisabled()
+  it('clears a stale environment after switching to the main workflow', () => {
+    useGitStore.setState({ activeEnvironment: 'STAGING' })
+    mount()
+    expect(useGitStore.getState().activeEnvironment).toBeNull()
   })
 
-  it('should show loading state when pushing', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      isPushing: true,
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/pushing\.\.\./i)).toBeInTheDocument()
+  it('disables push in the menu without outgoing commits', async () => {
+    useGitStore.setState({ status: { ...status, unpushedCommits: 0 } })
+    mount()
+    await menu()
+    expect(item('Push')).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(item('Push'))
+    expect(useGitStore.getState().push).not.toHaveBeenCalled()
   })
 
-  it('should show loading state when pulling', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      isPulling: true,
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/pulling\.\.\./i)).toBeInTheDocument()
+  it.each(['isPushing', 'isPulling', 'isCommitting'])('locks conflicting operations when %s', operation => {
+    useGitStore.setState({ [operation]: true })
+    mount()
+    expect(button('More actions')).toBeDisabled()
+    expect(button('Refresh status')).toBeDisabled()
+    expect(button(/^Push/)).toBeDisabled()
   })
 
-  it('should display error when operation fails', () => {
-    const errorMessage = 'Failed to push commits'
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      operationError: errorMessage,
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(errorMessage)).toBeInTheDocument()
+  it('reports an operation failure', () => {
+    useGitStore.setState({ operationError: 'Remote unavailable' })
+    mount()
+    expect(screen.getByText('Remote unavailable')).toBeVisible()
   })
 
-  it('should call refreshStatus on mount', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(mockGitStore.refreshStatus).toHaveBeenCalledWith(mockWorkflowId)
+  it('refreshes with the current workflow on mount and on request', async () => {
+    mount()
+    const { refreshStatus } = useGitStore.getState()
+    expect(refreshStatus).toHaveBeenCalledWith('wf', useWorkflowStore.getState().workflow, undefined)
+    fireEvent.click(button('Refresh status'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Git status/), expect.anything()))
+    expect(refreshStatus).toHaveBeenCalledTimes(2)
   })
 
-  it('should refresh status when refresh button is clicked', async () => {
-    const user = userEvent.setup()
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    const refreshButton = screen.getByTitle('Refresh status')
-    await user.click(refreshButton)
-    
-    await waitFor(() => {
-      expect(mockGitStore.refreshStatus).toHaveBeenCalledTimes(2) // Once on mount, once on click
-    })
+  it('prevents edits and remote operations in read-only mode', () => {
+    mount(true)
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
+    expect(button('Push 2 commits')).toBeDisabled()
+    expect(screen.getByPlaceholderText('Describe your changes...')).toBeDisabled()
+    expect(button('Refresh status')).toBeEnabled()
   })
 
-  it('should disable buttons in read-only mode', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} readOnly={true} />)
-    
-    expect(screen.getByRole('button', { name: /push/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /pull/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /sync/i })).toBeDisabled()
+  it.each([true, false])('distinguishes loading from empty status when loading=%s', isLoadingStatus => {
+    useGitStore.setState({ status: null, isLoadingStatus })
+    mount()
+    expect(screen.getByText(isLoadingStatus ? 'Loading status...' : 'No Git status available')).toBeVisible()
   })
 
-  it('should show empty state when no status available', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      status: null,
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/no git status available/i)).toBeInTheDocument()
+  it('announces push success', () => {
+    mount()
+    act(() => useGitStore.setState({ lastPushResult: { success: true, pushed: 2 } }))
+    expect(toast.success).toHaveBeenCalledWith('Pushed 2 commits to remote', expect.anything())
   })
 
-  it('should show loading state when loading status', () => {
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      status: null,
-      isLoadingStatus: true,
-    } as any)
-
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    expect(screen.getByText(/loading status\.\.\./i)).toBeInTheDocument()
+  it('announces push failure', () => {
+    mount()
+    act(() => useGitStore.setState({ lastPushResult: { success: false, pushed: 0, error: 'Rejected' } }))
+    expect(toast.error).toHaveBeenCalledWith('Rejected', expect.anything())
   })
 
-  it('should render GitChangesList component', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    // Check that changes are displayed (GitChangesList renders them)
-    expect(screen.getByText('workflow.json')).toBeInTheDocument()
-    expect(screen.getByText('nodes.json')).toBeInTheDocument()
-  })
-
-  it('should render GitCommitInput component', () => {
-    render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    // Check that commit input is present
-    expect(screen.getByLabelText(/commit message/i)).toBeInTheDocument()
-  })
-
-  it('should show success notification after successful push', async () => {
-    const { rerender } = render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    // Simulate successful push by updating lastPushResult
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      lastPushResult: {
-        success: true,
-        pushed: 2,
-      },
-    } as any)
-    
-    rerender(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    await waitFor(() => {
-      expect(mockToast.showSuccess).toHaveBeenCalledWith(
-        'Push Successful',
-        expect.objectContaining({
-          message: expect.stringContaining('2 commits'),
-        })
-      )
-    })
-  })
-
-  it('should show error notification after failed push', async () => {
-    const { rerender } = render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    // Simulate failed push
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      lastPushResult: {
-        success: false,
-        pushed: 0,
-        error: 'Network error',
-      },
-    } as any)
-    
-    rerender(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    await waitFor(() => {
-      expect(mockToast.showError).toHaveBeenCalledWith(
-        'Push Failed',
-        expect.objectContaining({
-          message: 'Network error',
-        })
-      )
-    })
-  })
-
-  it('should show warning notification for pull with conflicts', async () => {
-    const { rerender } = render(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    // Simulate pull with conflicts
-    vi.mocked(useGitStore).mockReturnValue({
-      ...mockGitStore,
-      lastPullResult: {
-        success: true,
-        conflicts: true,
-        conflictFiles: ['workflow.json'],
-        commits: [],
-      },
-    } as any)
-    
-    rerender(<GitSourceControlTab workflowId={mockWorkflowId} />)
-    
-    await waitFor(() => {
-      expect(mockToast.showWarning).toHaveBeenCalledWith(
-        'Pull Completed with Conflicts',
-        expect.objectContaining({
-          message: expect.stringContaining('1 file'),
-        })
-      )
-    })
+  it('warns about merge conflicts instead of announcing a clean pull', () => {
+    mount()
+    act(() => useGitStore.setState({ lastPullResult: { success: true, conflicts: true, commits: [], conflictFiles: ['workflow.json'] } }))
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/1 file.*conflicts/), expect.anything())
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

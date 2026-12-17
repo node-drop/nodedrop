@@ -153,7 +153,7 @@ export const DataPreviewNode: NodeDefinition = {
         const previewSource = await this.getNodeParameter("previewSource") as string;
         const previewFormat = await this.getNodeParameter("previewFormat") as string;
         const maxLines = await this.getNodeParameter("maxLines") as number;
-        const showTimestamp = await this.getNodeParameter("showTimestamp") as boolean;
+
         const autoCollapse = await this.getNodeParameter("autoCollapse") as boolean;
         const appendMode = await this.getNodeParameter("appendMode") as boolean;
         const maxHistoryItems = await this.getNodeParameter("maxHistoryItems") as number;

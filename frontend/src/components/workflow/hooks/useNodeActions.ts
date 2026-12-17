@@ -102,6 +102,8 @@ export function useNodeActions(nodeId: string) {
   };
 
   const handleExecuteFromContext = () => {
+    const node = workflow?.nodes.find(n => n.id === nodeId);
+    if (!node || node.disabled || useWorkflowStore.getState().readOnly) return;
     executeNode(nodeId, undefined, "single");
   };
 

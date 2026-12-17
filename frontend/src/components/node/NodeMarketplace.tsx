@@ -1,335 +1,91 @@
-import { NodeIcon } from '@/components/workflow/components/NodeIcon'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-
-import { useCustomNodeStore } from '@/stores/customNode'
-import { NodePackageMetadata } from '@/types/customNode'
-import {
-  Command,
-  Download,
-  ExternalLink
-} from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { BadgeCheck, Box, Download, Loader2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { apiClient } from '@/services/api'
 
-
-interface NodeMarketplaceProps {
-  searchTerm?: string
-  onRefreshNodes?: () => Promise<void>
+export interface Release {
+  id: string
+  name: string
+  version: string
+  versions: string[]
+  verified: boolean
+  description: string
+  nodeTypes: string[]
+  installedVersion?: string
+  managed: boolean
 }
 
-export function NodeMarketplace({
-  searchTerm = "",
-  onRefreshNodes
-}: NodeMarketplaceProps) {
-  const {
-    searchMarketplace,
-    installPackage,
-    loadPackages,
-    searchResults,
-    searchLoading,
-    error
-  } = useCustomNodeStore()
+export function NodeMarketplace({ searchTerm = '', onRefreshNodes }: {
+  searchTerm?: string
+  onRefreshNodes?: () => Promise<void>
+}) {
+  const [results, setResults] = useState<Release[]>([])
+  const [pending, setPending] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [revision, setRevision] = useState(0)
+  const [selected, setSelected] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
-
-  const [installingNodes, setInstallingNodes] = useState<Set<string>>(new Set())
-  const [hasSearched, setHasSearched] = useState(false)
-
-
-
-  // Load marketplace data on mount and when search parameters change
   useEffect(() => {
-    const loadMarketplace = async () => {
+    let current = true
+    setLoading(true)
+    const timer = setTimeout(async () => {
       try {
-        await searchMarketplace({
-          query: searchTerm || undefined,
-          limit: 50 // Show more nodes without pagination
-        })
-        setHasSearched(true)
-      } catch (error) {
-        setHasSearched(true)
-      }
-    }
+        const response = await apiClient.get<{ packages: Release[] }>('/custom-nodes/marketplace/search?limit=100&query=' + encodeURIComponent(searchTerm))
+        if (current) { setResults(response.data?.packages ?? []); setError('') }
+      } catch (e) {
+        if (current) setError(e instanceof Error ? e.message : 'Could not load packages')
+      } finally { if (current) setLoading(false) }
+    }, 150)
+    return () => { current = false; clearTimeout(timer) }
+  }, [searchTerm, revision])
 
-    loadMarketplace()
-  }, [searchTerm, searchMarketplace])
-
-
-
-  // Handle node installation
-  const handleInstall = async (pkg: NodePackageMetadata) => {
-    setInstallingNodes(prev => new Set(prev).add(pkg.id))
-
+  async function install(pkg: Release, version: string) {
+    setPending(pkg.id)
+    setError('')
+    setNotice('')
     try {
-      const result = await installPackage(pkg.id)
-
-      if (result && !result.success) {
-        alert(`Installation failed: ${result.errors?.join(', ') || 'Unknown error'}`)
-      } else {
-
-        // Refresh the installed packages in the store
-        await loadPackages()
-
-        // Refresh the installed nodes list
-        if (onRefreshNodes) {
-          await onRefreshNodes()
-        }
-
-        // Then refresh marketplace to update installation status
-        // This needs to happen after the nodes are refreshed so the backend
-        // can properly check which nodes are installed
-        await searchMarketplace({
-          query: searchTerm || undefined,
-          limit: 50
-        })
-      }
-    } catch (error) {
-      alert(`Installation failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-    } finally {
-      setInstallingNodes(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(pkg.id)
-        return newSet
-      })
-    }
+      await apiClient.post('/custom-nodes/marketplace/install', { packageId: pkg.id, version })
+      setNotice(pkg.name + ' ' + version + ' installed')
+      setRevision(n => n + 1)
+      await onRefreshNodes?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Installation failed')
+    } finally { setPending('') }
   }
 
-  // Handle node update
-  const handleUpdate = async (pkg: NodePackageMetadata) => {
-    setInstallingNodes(prev => new Set(prev).add(pkg.id))
-
-    try {
-      const result = await installPackage(pkg.id, { force: true })
-
-      if (result && !result.success) {
-        alert(`Update failed: ${result.errors?.join(', ') || 'Unknown error'}`)
-      } else {
-
-        // Refresh the installed packages in the store
-        await loadPackages()
-
-        // Refresh the installed nodes list
-        if (onRefreshNodes) {
-          await onRefreshNodes()
-        }
-
-        // Then refresh marketplace to update installation status
-        await searchMarketplace({
-          query: searchTerm || undefined,
-          limit: 50
-        })
-      }
-    } catch (error) {
-      alert(`Update failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-    } finally {
-      setInstallingNodes(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(pkg.id)
-        return newSet
-      })
-    }
-  }
-
-
-
-  // Render loading state
-  if (searchLoading && !hasSearched) {
-    return (
-      <div className="p-4">
-        <div className="space-y-3">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="flex items-center gap-3 p-3">
-              <div className="animate-pulse">
-                <div className="w-8 h-8 bg-muted rounded-lg"></div>
-              </div>
-              <div className="animate-pulse flex-1">
-                <div className="h-4 bg-muted rounded w-3/4 mb-2"></div>
-                <div className="h-3 bg-muted rounded w-1/2"></div>
-              </div>
-            </div>
-          ))}
+  return <section className="space-y-2 p-3" aria-label="Node marketplace">
+    <p className="text-xs text-muted-foreground">Install packages for this workspace. Official packages ship with NodeDrop.</p>
+    {error && <div role="alert" className="text-xs text-destructive">{error}
+      <Button variant="link" size="sm" onClick={() => setRevision(n => n + 1)}>Retry</Button>
+    </div>}
+    {notice && <p role="status" className="text-xs text-primary">{notice}</p>}
+    {loading && <Loader2 className="size-4 animate-spin" aria-label="Loading packages" />}
+    {!error && !loading && !results.length && <p className="py-4 text-xs">No packages match your search.</p>}
+    {results.map(pkg => {
+      const version = selected[pkg.id] ?? pkg.version
+      const installed = pkg.managed || pkg.installedVersion === version
+      return <article key={pkg.id} className="rounded-md border bg-background p-3">
+        <div className="flex items-center gap-1.5">
+          {pkg.verified ? <BadgeCheck aria-label="Official" className="size-4 shrink-0 text-primary" /> : <Box aria-label="Isolated" className="size-4 shrink-0" />}
+          <h3 className="truncate text-sm font-medium" title={pkg.name}>{pkg.name}</h3>
         </div>
-      </div>
-    )
-  }
-
-  // Render error state
-  if (error && hasSearched) {
-    return (
-      <div className="p-4">
-        <div className="text-center text-muted-foreground">
-          <Command className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-          <p className="text-sm">{error}</p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            onClick={() => searchMarketplace({})}
-          >
-            Try Again
+        <p className="my-1.5 line-clamp-3 text-xs text-muted-foreground" title={pkg.description}>{pkg.description}</p>
+        <p className="mb-2 text-xs text-muted-foreground">{pkg.verified ? 'Official' : 'Isolated transform'} · {pkg.nodeTypes.length} {pkg.nodeTypes.length === 1 ? 'node' : 'nodes'}</p>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          {pkg.versions.length > 1 ? <select aria-label={pkg.name + ' version'} value={version}
+            className="rounded border bg-background p-1 text-xs"
+            onChange={event => setSelected({ ...selected, [pkg.id]: event.target.value })}>
+            {pkg.versions.map(v => <option key={v} value={v}>{v}{v === pkg.installedVersion ? ' (installed)' : ''}</option>)}
+          </select> : <span className="text-xs">v{version}</span>}
+          <Button size="sm" variant={installed ? 'outline' : 'default'} className="h-7 px-2 text-xs"
+            disabled={installed || !!pending} onClick={() => install(pkg, version)}>
+            {pending === pkg.id ? <Loader2 className="size-3 animate-spin" /> : !installed && <Download className="size-3" />}
+            {installed ? 'Installed' : pkg.installedVersion ? 'Switch version' : 'Install'}
           </Button>
         </div>
-      </div>
-    )
-  }
-
-  // Render empty state
-  if ((!searchResults?.packages || searchResults.packages.length === 0) && hasSearched) {
-    return (
-      <div className="p-4">
-        <div className="text-center text-muted-foreground">
-          <Download className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-          <p className="text-sm mb-2">
-            {searchTerm ? 'No nodes match your search' : 'No nodes available in marketplace'}
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  // Render marketplace nodes in sidebar-style layout
-  return (
-    <div className="p-0">
-      {/* Results in flat list */}
-      <div className="p-3 space-y-2">
-        {searchResults?.packages?.map((pkg) => {
-          const isInstalling = installingNodes.has(pkg.id)
-
-          return (
-            <div
-              key={pkg.id}
-              className="bg-card hover:bg-sidebar-accent hover:text-sidebar-accent-foreground p-3 text-sm leading-tight border border-border rounded-md cursor-pointer group min-h-16 transition-colors"
-            >
-              <div className="flex items-start gap-3 mb-2">
-                {pkg.iconUrl ? (
-                  <div className="w-8 h-8 shrink-0 mt-0.5 flex items-center justify-center">
-                    <img
-                      src={pkg.iconUrl}
-                      alt={pkg.name}
-                      className="w-full h-full object-contain"
-                      onError={(e) => {
-                        // Fallback to NodeIcon if image fails to load
-                        e.currentTarget.style.display = 'none';
-                        e.currentTarget.parentElement!.innerHTML = '';
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <NodeIcon
-                    config={{
-                      icon: pkg.icon || pkg.keywords?.[0],
-                      nodeType: pkg.name,
-                      nodeGroup: pkg.keywords || [],
-                      displayName: pkg.name,
-                      color: 'hsl(var(--primary))',
-                    }}
-                    size="md"
-                    className="shrink-0 mt-0.5"
-                  />
-                )}
-
-                <div className="flex-1 min-w-0">
-                  <div className="font-medium break-words">
-                    <div className="flex items-start gap-2 flex-wrap">
-                      <span className="break-words">{pkg.name}</span>
-                      {pkg.verified && (
-                        <Badge variant="secondary" className="text-xs h-4 px-1 shrink-0">
-                          ✓
-                        </Badge>
-                      )}
-                      <Badge variant="outline" className="text-xs h-4 px-1 shrink-0">
-                        v{pkg.version}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  {pkg.description && (
-                    <div
-                      className="text-xs text-muted-foreground leading-relaxed mt-1"
-                      style={{
-                        display: '-webkit-box',
-                        WebkitLineClamp: 1,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                        wordBreak: 'break-word',
-                        hyphens: 'auto'
-                      }}
-                    >
-                      {pkg.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Buttons at bottom */}
-              <div className="flex gap-2 items-center">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const url = pkg.homepage || pkg.repository || `https://npmjs.com/package/${pkg.name}`
-                    window.open(url, '_blank')
-                  }}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                  title="View Package"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                </button>
-
-                {pkg.installed ? (
-                  pkg.hasUpdate ? (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleUpdate(pkg)
-                      }}
-                      disabled={isInstalling}
-                      className="flex h-6 items-center justify-center gap-1 rounded-md bg-orange-600 px-2 text-white transition-colors hover:bg-orange-700 disabled:opacity-50"
-                      title={isInstalling ? 'Updating...' : `Update to v${pkg.version}`}
-                    >
-                      {isInstalling ? (
-                        <>
-                          <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                          <span className="text-xs">Updating</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="h-3 w-3" />
-                          <span className="text-xs">Update</span>
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <div className="flex h-6 items-center justify-center gap-1 rounded-md bg-green-600 px-2 text-white">
-                      <span className="text-xs">✓ Installed</span>
-                    </div>
-                  )
-                ) : (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleInstall(pkg)
-                    }}
-                    disabled={isInstalling}
-                    className="flex h-6 items-center justify-center gap-1 rounded-md bg-primary px-2 text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                    title={isInstalling ? 'Installing...' : 'Install Package'}
-                  >
-                    {isInstalling ? (
-                      <>
-                        <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span className="text-xs">Installing</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="h-3 w-3" />
-                        <span className="text-xs">Install</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
+      </article>
+    })}
+  </section>
 }

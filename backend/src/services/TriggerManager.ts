@@ -1,6 +1,8 @@
+import { queueRequired } from "../config/execution";
+import { authorizedWorkflow } from "./execution/ExecutionAccess";
 import { EventEmitter } from "events";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { eq, and } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { ExecutionResult } from "../types/database";
 import { logger } from "../utils/logger";
@@ -115,7 +117,7 @@ export class TriggerManager extends EventEmitter {
 
       // Load workflow to analyze affected nodes
       const workflow = await this.loadWorkflow(request.workflowId);
-      if (!workflow) {
+      if (!workflow || !workflow.workspaceId || !await authorizedWorkflow(request.workflowId, request.userId, true, workflow.workspaceId)) {
         return {
           success: false,
           reason: `Workflow ${request.workflowId} not found`,
@@ -243,7 +245,8 @@ export class TriggerManager extends EventEmitter {
       });
       
       return {
-        success: true,
+        success: result.success,
+        reason: result.success ? undefined : "Workflow execution failed",
         executionId,
         result,
       };
@@ -493,6 +496,7 @@ export class TriggerManager extends EventEmitter {
     executionId: string;
     status: "queued";
   }> {
+    if (queueRequired()) throw new Error("Trigger busy. Retry when the workflow is available.");
     const maxQueueSize = this.conflictStrategy.options?.maxQueueSize || 100;
 
     if (this.queuedTriggers.length >= maxQueueSize) {
@@ -552,8 +556,30 @@ export class TriggerManager extends EventEmitter {
       workflowId: context.workflowId,
     });
 
-    // Start execution asynchronously
-    this.executeFlowAsync(context, workflow);
+    // Await startup only. The engine reports the terminal result separately.
+    try {
+      if (!context.triggerNodeId) throw new Error("Trigger node ID is missing");
+      await this.executionService.realtimeEngine.startExecution(
+        context.workflowId, context.userId, context.triggerNodeId, context.triggerData,
+        workflow.nodes, workflow.connections,
+        {
+          workspaceId: workflow.workspaceId,
+          captureSnapshot: true,
+          saveToDatabase: context.executionOptions?.saveToDatabase,
+          trigger: {
+            id: context.executionId,
+            finish: result => {
+              void this.handleTriggerCompletion(context, result).catch(error =>
+                logger.error("Failed to record trigger completion", { executionId: context.executionId, error })
+              );
+            },
+          },
+        },
+      );
+    } catch (error) {
+      await this.handleTriggerError(context, error);
+      throw error;
+    }
 
     logger.info("Trigger execution started", {
       executionId: context.executionId,
@@ -566,42 +592,6 @@ export class TriggerManager extends EventEmitter {
       executionId: context.executionId,
       status: "started",
     };
-  }
-
-  private async executeFlowAsync(
-    context: TriggerExecutionContext,
-    workflow: any
-  ): Promise<void> {
-    try {
-      if (!context.triggerNodeId) {
-        throw new Error(
-          `Trigger node ID is missing for trigger ${context.triggerId}`
-        );
-      }
-
-      // Use ExecutionService which handles database persistence and socket events
-      const result = await this.executionService.executeWorkflow(
-        context.workflowId,
-        context.userId,
-        context.triggerData,
-        {
-          timeout: context.executionOptions?.timeout || 300000,
-          saveProgress: true,
-          saveToDatabase: context.executionOptions?.saveToDatabase, // Pass saveToDatabase option
-        },
-        context.triggerNodeId,
-        {
-          nodes: workflow.nodes,
-          connections: workflow.connections,
-          settings: workflow.settings,
-        },
-        context.executionId // Pass the execution ID from the trigger context
-      );
-
-      await this.handleTriggerCompletion(context, result);
-    } catch (error) {
-      await this.handleTriggerError(context, error);
-    }
   }
 
   private async handleTriggerCompletion(

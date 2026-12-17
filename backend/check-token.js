@@ -1,5 +1,4 @@
 // Quick script to check what token is stored in the database
-import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -11,7 +10,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
-const db = drizzle(pool);
+
 
 async function checkToken() {
   try {

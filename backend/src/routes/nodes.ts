@@ -2,7 +2,9 @@ import { Response, Router } from "express";
 import fs from "fs";
 import path from "path";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
-import { WorkspaceRequest, requireWorkspace } from "../middleware/workspace";
+import { queueRequired } from "../config/execution";
+import { getExecutionQueueService } from "../services/execution/ExecutionQueueService";
+import { WorkspaceRequest, requireWorkspace, requireWorkspaceRole } from "../middleware/workspace";
 import { asyncHandler } from "../middleware/errorHandler";
 import { validateQuery } from "../middleware/validation";
 import { ApiResponse, NodeQuerySchema } from "../types/api";
@@ -259,7 +261,7 @@ router.get(
 
       // Find the node's directory in custom-nodes
       // __dirname is /app/backend/dist/routes, so ../../custom-nodes = /app/backend/custom-nodes
-      const customNodesDir = path.join(__dirname, "../../custom-nodes");
+      const customNodesDir = path.join(__dirname, "../../official-nodes");
 
       // Extract base folder name from node type (e.g., "slack-message" -> "slack")
       // This handles cases where node names have suffixes like -tool, -message, -trigger
@@ -391,7 +393,7 @@ router.get(
       return res.status(403).json(response);
     }
 
-    const nodeSchema = await getNodeService().getNodeSchema(type);
+    const nodeSchema = await getNodeService().getNodeSchema(type, workspaceId);
 
     if (!nodeSchema) {
       const response: ApiResponse = {
@@ -482,6 +484,7 @@ router.post(
   "/:type/execute",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { type } = req.params;
     const workspaceId = req.workspace?.workspaceId;
@@ -506,12 +509,25 @@ router.post(
       credentials = {},
     } = req.body;
 
-    const result = await getNodeService().executeNode(
-      type,
-      parameters,
-      inputData,
-      credentials
-    );
+    if (!workspaceId) return res.status(403).json({ success: false });
+    if (!credentials || typeof credentials !== "object" || Array.isArray(credentials) ||
+        Object.values(credentials).some(id => typeof id !== "string" || !id.trim())) {
+      return res.status(400).json({ success: false, error: {
+        code: "INVALID_CREDENTIALS", message: "Expected credential IDs",
+      } });
+    }
+    let result;
+    if (queueRequired()) {
+      try {
+        result = await getExecutionQueueService().previewNode(req.user!.id, workspaceId, type, parameters, inputData, credentials);
+      } catch {
+        return res.status(503).json({ success: false, error: {
+          code: "PREVIEW_UNAVAILABLE", message: "Could not confirm the worker result. Check for side effects before retrying.",
+        } });
+      }
+    } else {
+      result = await getNodeService().executeNode(type, parameters, inputData, credentials, undefined, req.user!.id, { workspaceId });
+    }
 
     const response: ApiResponse = {
       success: result.success,
@@ -600,6 +616,7 @@ router.post(
   "/:type/load-options",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { type } = req.params;
     const workspaceId = req.workspace?.workspaceId;
@@ -635,7 +652,8 @@ router.post(
       req.params.type,
       method,
       parameters,
-      credentials
+      credentials,
+      { userId: req.user!.id, workspaceId: req.workspace!.workspaceId }
     );
 
     const response: ApiResponse = {

@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { requireAuth } from "../middleware/auth";
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from "../middleware/workspace";
 import { validateQuery } from "../middleware/validation";
 import { getWorkflowEnvironmentService } from "../services/WorkflowEnvironmentService.factory";
 import { DeploymentHistoryQuerySchema } from "../types/api";
@@ -7,7 +8,7 @@ import { EnvironmentType } from "../types/environment";
 import { AppError } from "../utils/errors";
 
 const router = Router();
-const environmentService = getWorkflowEnvironmentService();
+const canWrite = requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]);
 
 /**
  * GET /api/workflows/:workflowId/environments
@@ -16,12 +17,13 @@ const environmentService = getWorkflowEnvironmentService();
 router.get(
   "/workflows/:workflowId/environments",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId } = req.params;
       const userId = req.user!.id;
 
-      const environments = await environmentService.getWorkflowEnvironments(
+      const environments = await getWorkflowEnvironmentService(req.workspace!.workspaceId).getWorkflowEnvironments(
         workflowId,
         userId
       );
@@ -43,12 +45,13 @@ router.get(
 router.get(
   "/workflows/:workflowId/environments/summary",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId } = req.params;
       const userId = req.user!.id;
 
-      const summaries = await environmentService.getEnvironmentSummaries(
+      const summaries = await getWorkflowEnvironmentService(req.workspace!.workspaceId).getEnvironmentSummaries(
         workflowId,
         userId
       );
@@ -64,13 +67,56 @@ router.get(
 );
 
 /**
+ * GET /api/workflows/:workflowId/environments/compare
+ * Compare two environments
+ */
+router.get(
+  "/workflows/:workflowId/environments/compare",
+  requireAuth,
+  requireWorkspace,
+  async (req: WorkspaceRequest, res, next) => {
+    try {
+      const { workflowId } = req.params;
+      const userId = req.user!.id;
+      const { source, target } = req.query;
+
+      if (!source || !target) {
+        throw new AppError("Source and target environments are required", 400);
+      }
+
+      if (
+        !Object.values(EnvironmentType).includes(source as EnvironmentType) ||
+        !Object.values(EnvironmentType).includes(target as EnvironmentType)
+      ) {
+        throw new AppError("Invalid environment type", 400);
+      }
+
+      const comparison = await getWorkflowEnvironmentService(req.workspace!.workspaceId).compareEnvironments(
+        workflowId,
+        source as EnvironmentType,
+        target as EnvironmentType,
+        userId
+      );
+
+      res.json({
+        success: true,
+        data: comparison,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
  * GET /api/workflows/:workflowId/environments/:environment
  * Get a specific environment
  */
 router.get(
   "/workflows/:workflowId/environments/:environment",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -81,7 +127,7 @@ router.get(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const env = await environmentService.getEnvironment(
+      const env = await getWorkflowEnvironmentService(req.workspace!.workspaceId).getEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId
@@ -108,7 +154,9 @@ router.get(
 router.post(
   "/workflows/:workflowId/environments",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId } = req.params;
       const userId = req.user!.id;
@@ -122,7 +170,7 @@ router.post(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const newEnvironment = await environmentService.createEnvironment(
+      const newEnvironment = await getWorkflowEnvironmentService(req.workspace!.workspaceId).createEnvironment(
         userId,
         {
           workflowId,
@@ -149,7 +197,9 @@ router.post(
 router.post(
   "/workflows/:workflowId/environments/deploy",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId } = req.params;
       const userId = req.user!.id;
@@ -173,7 +223,7 @@ router.post(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.deployToEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).deployToEnvironment(
         workflowId,
         userId,
         {
@@ -203,7 +253,9 @@ router.post(
 router.post(
   "/workflows/:workflowId/environments/:environment/update",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -215,7 +267,7 @@ router.post(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.updateEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).updateEnvironment(
         workflowId,
         userId,
         {
@@ -243,7 +295,9 @@ router.post(
 router.post(
   "/workflows/:workflowId/environments/:environment/promote",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -255,7 +309,7 @@ router.post(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.promoteEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).promoteEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId,
@@ -283,7 +337,9 @@ router.post(
 router.post(
   "/workflows/:workflowId/environments/:environment/rollback",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -299,7 +355,7 @@ router.post(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.rollbackEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).rollbackEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId,
@@ -326,8 +382,9 @@ router.post(
 router.get(
   "/workflows/:workflowId/environments/:environment/deployments",
   requireAuth,
+  requireWorkspace,
   validateQuery(DeploymentHistoryQuerySchema),
-  async (req: AuthenticatedRequest, res, next) => {
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -339,7 +396,7 @@ router.get(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const history = await environmentService.getDeploymentHistory(
+      const history = await getWorkflowEnvironmentService(req.workspace!.workspaceId).getDeploymentHistory(
         workflowId,
         environment as EnvironmentType,
         userId,
@@ -358,54 +415,15 @@ router.get(
 );
 
 /**
- * GET /api/workflows/:workflowId/environments/compare
- * Compare two environments
- */
-router.get(
-  "/workflows/:workflowId/environments/compare",
-  requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const { workflowId } = req.params;
-      const userId = req.user!.id;
-      const { source, target } = req.query;
-
-      if (!source || !target) {
-        throw new AppError("Source and target environments are required", 400);
-      }
-
-      if (
-        !Object.values(EnvironmentType).includes(source as EnvironmentType) ||
-        !Object.values(EnvironmentType).includes(target as EnvironmentType)
-      ) {
-        throw new AppError("Invalid environment type", 400);
-      }
-
-      const comparison = await environmentService.compareEnvironments(
-        workflowId,
-        source as EnvironmentType,
-        target as EnvironmentType,
-        userId
-      );
-
-      res.json({
-        success: true,
-        data: comparison,
-      });
-    } catch (error) {
-      next(error);
-    }
-  }
-);
-
-/**
  * PUT /api/workflows/:workflowId/environments/:environment/activate
  * Activate an environment
  */
 router.put(
   "/workflows/:workflowId/environments/:environment/activate",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -416,7 +434,7 @@ router.put(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.activateEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).activateEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId
@@ -439,7 +457,9 @@ router.put(
 router.put(
   "/workflows/:workflowId/environments/:environment/deactivate",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -450,7 +470,7 @@ router.put(
         throw new AppError("Invalid environment type", 400);
       }
 
-      const result = await environmentService.deactivateEnvironment(
+      const result = await getWorkflowEnvironmentService(req.workspace!.workspaceId).deactivateEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId
@@ -473,7 +493,9 @@ router.put(
 router.delete(
   "/workflows/:workflowId/environments/:environment",
   requireAuth,
-  async (req: AuthenticatedRequest, res, next) => {
+  requireWorkspace,
+  canWrite,
+  async (req: WorkspaceRequest, res, next) => {
     try {
       const { workflowId, environment } = req.params;
       const userId = req.user!.id;
@@ -484,7 +506,7 @@ router.delete(
         throw new AppError("Invalid environment type", 400);
       }
 
-      await environmentService.deleteEnvironment(
+      await getWorkflowEnvironmentService(req.workspace!.workspaceId).deleteEnvironment(
         workflowId,
         environment as EnvironmentType,
         userId

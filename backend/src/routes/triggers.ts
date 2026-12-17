@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { Request, Response, Router } from "express";
 import { body, param, validationResult } from "express-validator";
-import { createServer } from "http";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
@@ -9,55 +8,13 @@ import { validateQuery } from "../middleware/validation";
 import {
     WorkspaceRequest,
     requireWorkspace,
+    requireWorkspaceRole,
 } from "../middleware/workspace";
-import { db } from "../db/client";
-import { getCredentialService } from "../services/CredentialService.factory";
-import ExecutionHistoryService from "../services/execution/ExecutionHistoryService";
-import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
-import { SocketService } from "../services/SocketService";
-import { TriggerService } from "../services/TriggerService";
-import { workflowService } from "../services/WorkflowService";
+import { getTriggerService } from "../services/triggerServiceSingleton";
 import { TriggerEventsQuerySchema } from "../types/api";
 
 const router = Router();
-
-// Use lazy initialization to get services when needed
-const getNodeService = () => {
-  if (!global.nodeService) {
-    throw new Error(
-      "NodeService not initialized. Make sure the server is properly started."
-    );
-  }
-  return global.nodeService;
-};
-
-// Initialize non-dependent services immediately
-const executionHistoryService = new ExecutionHistoryService();
-const credentialService = getCredentialService();
-const httpServer = createServer();
-const socketService = new SocketService(httpServer);
-let triggerService: TriggerService;
-
-const getExecutionService = () => {
-  return getExecutionServiceInstance();
-};
-
-const getTriggerService = () => {
-  if (!triggerService) {
-    triggerService = new TriggerService(
-      db,
-      workflowService,
-      getExecutionService(),
-      socketService,
-      getNodeService(),
-      executionHistoryService,
-      credentialService
-    );
-    // Initialize trigger service when first accessed
-    triggerService.initialize().catch(console.error);
-  }
-  return triggerService;
-};
+const canWrite = requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]);
 
 // Validation middleware
 const validateRequest = (req: Request, res: Response, next: any) => {
@@ -73,6 +30,7 @@ router.post(
   "/workflows/:workflowId/triggers",
   requireAuth,
   requireWorkspace,
+  canWrite,
   [
     param("workflowId").isUUID().withMessage("Invalid workflow ID"),
     body("type")
@@ -115,6 +73,7 @@ router.put(
   "/workflows/:workflowId/triggers/:triggerId",
   requireAuth,
   requireWorkspace,
+  canWrite,
   [
     param("workflowId").isUUID().withMessage("Invalid workflow ID"),
     param("triggerId").isUUID().withMessage("Invalid trigger ID"),
@@ -163,6 +122,7 @@ router.delete(
   "/workflows/:workflowId/triggers/:triggerId",
   requireAuth,
   requireWorkspace,
+  canWrite,
   [
     param("workflowId").isUUID().withMessage("Invalid workflow ID"),
     param("triggerId").isUUID().withMessage("Invalid trigger ID"),
@@ -187,6 +147,7 @@ router.post(
   "/workflows/:workflowId/triggers/:triggerId/execute",
   requireAuth,
   requireWorkspace,
+  canWrite,
   [
     param("workflowId").isUUID().withMessage("Invalid workflow ID"),
     param("triggerId").isUUID().withMessage("Invalid trigger ID"),
@@ -303,28 +264,13 @@ router.delete(
   "/active-triggers/:triggerId",
   requireAuth,
   requireWorkspace,
+  canWrite,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { triggerId } = req.params;
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
-    // Get the trigger to verify ownership
-    const triggers = await getTriggerService().getAllActiveTriggers(userId, { workspaceId });
-    const trigger = triggers.find(t => t.triggerId === triggerId || t.id === triggerId);
-
-    if (!trigger) {
-      throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
-    }
-
-    // Delete based on type
-    if (trigger.type === 'polling') {
-      // Deactivate polling trigger
-      await getTriggerService().deactivateTrigger(triggerId);
-    }
-
-    // Delete from database (works for both types)
-    const jobId = `${trigger.workflowId}-${trigger.triggerId}`;
-    await global.scheduleJobManager.removeScheduleJob(jobId);
+    await getTriggerService().deleteActiveTrigger(triggerId, userId, workspaceId!);
 
     res.json({
       success: true,

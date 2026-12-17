@@ -73,7 +73,7 @@ export class NodePackageManager {
     packageName: string,
     version: string,
     workspaceId: string,
-    userId: string
+    _userId: string
   ): Promise<InstallResult> {
     try {
       logger.info('Installing package for workspace', {

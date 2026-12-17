@@ -287,3 +287,5 @@ export const GitPanel = memo(function GitPanel({
     </div>
   )
 })
+
+GitPanel.displayName = "GitPanel"

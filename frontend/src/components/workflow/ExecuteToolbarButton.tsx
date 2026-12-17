@@ -1,3 +1,4 @@
+import './toolbar-buttons.css'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { AlertCircle, CheckCircle, Loader2, Play, RotateCcw } from 'lucide-react'
@@ -38,7 +39,8 @@ export function ExecuteToolbarButton({
 
   // Handle retry countdown for retryable errors
   useEffect(() => {
-    if (executionError?.isRetryable && executionError.retryAfter) {
+    if (hasError && executionError?.isRetryable && executionError.retryAfter) {
+      let timer: ReturnType<typeof setTimeout> | undefined
       const retryAfterMs = executionError.retryAfter
       const startTime = Date.now()
       
@@ -48,15 +50,16 @@ export function ExecuteToolbarButton({
         setRetryCountdown(remaining)
         
         if (remaining > 0) {
-          setTimeout(updateCountdown, 1000)
+          timer = setTimeout(updateCountdown, 1000)
         }
       }
       
       updateCountdown()
+      return () => clearTimeout(timer)
     } else {
       setRetryCountdown(0)
     }
-  }, [executionError])
+  }, [hasError, executionError?.isRetryable, executionError?.retryAfter])
 
   // Announce state changes to screen readers
   useEffect(() => {
@@ -65,54 +68,39 @@ export function ExecuteToolbarButton({
         liveRegionRef.current.textContent = `Executing ${nodeType}`
       } else if (showSuccess) {
         liveRegionRef.current.textContent = `${nodeType} executed successfully`
-      } else if (hasError && executionError) {
-        liveRegionRef.current.textContent = `${nodeType} execution failed: ${executionError.userFriendlyMessage}`
+      } else if (hasError) {
+        liveRegionRef.current.textContent = `${nodeType} execution failed` +
+          (executionError ? `: ${executionError.userFriendlyMessage}` : '')
       } else {
         liveRegionRef.current.textContent = ''
       }
     }
   }, [isExecuting, showSuccess, hasError, executionError, nodeType])
 
+  const blocked = !canExecute || isExecuting || (hasError &&
+    (executionError?.isRetryable === false || retryCountdown > 0))
+  const activate = () => {
+    if (blocked) return
+    if (hasError && onRetry) onRetry(nodeId)
+    else onExecute(nodeId)
+  }
+
   const handleClick = (event: React.MouseEvent) => {
     event.stopPropagation()
-    
-    // If there's an error and retry is available, use retry handler
-    if (hasError && executionError?.isRetryable && onRetry && retryCountdown === 0) {
-      onRetry(nodeId)
-    } else if (canExecute && !isExecuting && !hasError) {
-      // Only execute if there's no error or if error is cleared
-      onExecute(nodeId)
-    }
-    // For non-retryable errors, do nothing
+    activate()
   }
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    // Handle activation keys
+    if (event.key === 'Tab') return
+    event.stopPropagation()
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      event.stopPropagation()
-      
-      // If there's an error and retry is available, use retry handler
-      if (hasError && executionError?.isRetryable && onRetry && retryCountdown === 0) {
-        onRetry(nodeId)
-      } else if (canExecute && !isExecuting && !hasError) {
-        // Only execute if there's no error or if error is cleared
-        onExecute(nodeId)
-      }
-      // For non-retryable errors, do nothing
-    }
-    // Allow Tab navigation without stopping propagation
-    else if (event.key === 'Tab') {
-      // Let the default tab behavior work
-      return
-    }
-    // Stop other keys from propagating to prevent interference
-    else {
-      event.stopPropagation()
+      if (!event.repeat) activate()
     }
   }
 
   const getIcon = () => {
+    if (isExecuting) return <Loader2 className="h-3.5 w-3.5 animate-spin" />
     if (showSuccess) {
       return <CheckCircle className="h-3.5 w-3.5 text-green-600" />
     }
@@ -123,16 +111,15 @@ export function ExecuteToolbarButton({
       }
       return <AlertCircle className="h-3.5 w-3.5" />
     }
-    if (isExecuting) {
-      return <Loader2 className="h-3.5 w-3.5 animate-spin" />
-    }
     return <Play className="h-3.5 w-3.5 text-green-600" />
   }
 
   const getAriaLabel = () => {
+    if (isExecuting) return `Executing ${nodeType}...`
     if (showSuccess) {
       return `${nodeType} execution completed successfully`
     }
+    if (hasError && !executionError) return `${nodeType} execution failed - press Enter or Space to retry`
     if (hasError && executionError) {
       if (executionError.isRetryable) {
         if (retryCountdown > 0) {
@@ -142,9 +129,6 @@ export function ExecuteToolbarButton({
       }
       return `${nodeType} execution failed - ${executionError.userFriendlyMessage}`
     }
-    if (isExecuting) {
-      return `Executing ${nodeType}...`
-    }
     if (!canExecute) {
       return `Cannot execute ${nodeType} - workflow is running or node is disabled`
     }
@@ -152,6 +136,7 @@ export function ExecuteToolbarButton({
   }
 
   const getTooltip = () => {
+    if (isExecuting) return 'Executing...'
     if (showSuccess) {
       return 'Execution completed successfully'
     }
@@ -164,9 +149,7 @@ export function ExecuteToolbarButton({
       }
       return `Execution failed\n${executionError.userFriendlyMessage}`
     }
-    if (isExecuting) {
-      return 'Executing...'
-    }
+    if (hasError) return 'Execution failed - click to retry'
     if (!canExecute) {
       return 'Cannot execute - workflow is running or node is disabled'
     }
@@ -186,6 +169,7 @@ export function ExecuteToolbarButton({
       }
       return `Previous execution failed with a ${executionError.type} error. This error is not retryable.`
     }
+    if (hasError) return 'Previous execution failed. You can retry by activating this button.'
     if (!canExecute) {
       return 'Execution is currently disabled. This may be because the workflow is running or the node is disabled.'
     }
@@ -198,7 +182,11 @@ export function ExecuteToolbarButton({
         variant="ghost"
         size="icon"
         className={cn(
-          'h-6 w-6 relative',
+          'toolbar-button h-6 w-6 relative',
+          isExecuting && 'executing',
+          showSuccess && 'success',
+          !showSuccess && !isExecuting && hasError && (executionError?.isRetryable ? 'error-retryable' : 'error'),
+          blocked && 'cursor-not-allowed',
           // Default state - subtle hover
           !showSuccess && !hasError && !isExecuting && 'hover:bg-accent',
           // Success state
@@ -211,7 +199,9 @@ export function ExecuteToolbarButton({
         )}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
-        disabled={!canExecute || isExecuting || (hasError && executionError?.isRetryable && retryCountdown > 0)}
+        type="button"
+        tabIndex={0}
+        disabled={blocked}
         aria-label={getAriaLabel()}
         aria-describedby={`execute-button-desc-${nodeId}`}
         aria-pressed={isExecuting ? 'true' : 'false'}

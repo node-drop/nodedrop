@@ -6,7 +6,7 @@ import { Separator } from '@/components/ui/separator'
 import { MonitoringLayout } from '@/components/layouts/MonitoringLayout'
 import { backupService, BackupData, BackupSummary, ExportOptions, ImportResult } from '@/services/backup.service'
 import { Download, FileDown, HardDrive, AlertCircle, CheckCircle2, Loader2, Upload, FileJson, Database, Key, Workflow, Variable, ArrowRight } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 export const BackupPage: React.FC = () => {
@@ -65,19 +65,23 @@ export const BackupPage: React.FC = () => {
     }
   }
 
+  const fileVersion = useRef(0)
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     if (file) {
+      const version = ++fileVersion.current
       setImportFile(file)
       setPreviewData(null)
       setImportResult(null)
       
       backupService.readBackupFile(file)
         .then((data) => {
+          if (fileVersion.current !== version) return
           setPreviewData(data)
           toast.success('Backup file loaded successfully')
         })
         .catch((error) => {
+          if (fileVersion.current !== version) return
           toast.error(error instanceof Error ? error.message : 'Failed to read backup file')
         })
     }
@@ -89,12 +93,13 @@ export const BackupPage: React.FC = () => {
       return
     }
 
-    if (!window.confirm('This will import items from backup file. Are you sure you want to continue?')) {
+    if (!window.confirm('Import the selected items? Workflows will be inactive. Reconnect credentials before activation.')) {
       return
     }
 
     try {
       setIsImporting(true)
+      setImportResult(null)
       const result = await backupService.importBackup(previewData, exportOptions)
       setImportResult(result)
       
@@ -109,7 +114,9 @@ export const BackupPage: React.FC = () => {
       
       loadSummary()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to import backup')
+      // A transport failure can occur after commit. Refresh instead of claiming rollback.
+      await loadSummary()
+      toast.error(error instanceof Error ? error.message : 'Import could not be confirmed. Check the workspace before retrying.')
     } finally {
       setIsImporting(false)
     }
@@ -134,7 +141,7 @@ export const BackupPage: React.FC = () => {
   return (
     <MonitoringLayout
       title="Backup & Restore"
-      subtitle="Export and import your workflows, variables, credentials, and environments"
+      subtitle="Back up your workflows, variables and environments. Keep this file private. Credentials export as metadata only and must be reconnected after import."
     >
       <div className="space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -165,7 +172,7 @@ export const BackupPage: React.FC = () => {
                           {[
                             { id: 'export-workflows', key: 'includeWorkflows', label: 'Workflows', count: summary.workflows, icon: Workflow },
                             { id: 'export-variables', key: 'includeVariables', label: 'Variables', count: summary.variables, icon: Variable },
-                            { id: 'export-credentials', key: 'includeCredentials', label: 'Credentials', count: summary.credentials, icon: Key },
+                            { id: 'export-credentials', key: 'includeCredentials', label: 'Credential metadata', count: summary.credentials, icon: Key },
                             { id: 'export-environments', key: 'includeEnvironments', label: 'Environments', count: summary.environments, icon: Database },
                           ].map((item) => (
                             <div key={item.id} className="flex items-center justify-between p-3 border border-border rounded-lg hover:bg-accent transition-colors">
@@ -235,12 +242,14 @@ export const BackupPage: React.FC = () => {
                       id="import-file"
                       type="file"
                       accept=".json"
+                      disabled={isImporting}
                       onChange={handleFileSelect}
                       className="hidden"
                     />
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={isImporting}
                       onClick={() => window.document.getElementById('import-file')?.click()}
                       className="w-full h-32 flex-col gap-3 border-dashed"
                     >
@@ -297,7 +306,7 @@ export const BackupPage: React.FC = () => {
 
                       <Button 
                         onClick={handleImport} 
-                        disabled={isImporting} 
+                        disabled={isImporting || !Object.values(exportOptions).some(Boolean)}
                         className="w-full h-11"
                         size="default"
                       >

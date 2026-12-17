@@ -426,7 +426,7 @@ export const CustomTemplateNode: NodeDefinition = {
           case "sum":
           case "average":
           case "min":
-          case "max":
+          case "max": {
             // Simple aggregation on all numeric values
             const allNumbers = processedItems.flatMap((item: any) =>
               Object.values(item).filter((v) => typeof v === "number")
@@ -451,6 +451,7 @@ export const CustomTemplateNode: NodeDefinition = {
                 break;
             }
             break;
+          }
           default:
             result = 0;
         }

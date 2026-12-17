@@ -6,12 +6,14 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import { GitPanel } from '../GitPanel'
 
 describe('GitPanel Integration', () => {
   it('should export GitPanel component', () => {
     expect(GitPanel).toBeDefined()
-    expect(typeof GitPanel).toBe('function')
+    render(<GitPanel />)
+    expect(screen.getByText('No workflow loaded')).toBeVisible()
   })
 
   it('should have correct display name', () => {

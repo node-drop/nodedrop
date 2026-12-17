@@ -69,6 +69,10 @@ export const RegisterPage: React.FC = () => {
   React.useEffect(() => {
     apiClient.get('/auth/setup-status')
       .then((response: any) => {
+        if (response.data?.registrationEnabled === false) {
+          navigate("/login", { replace: true })
+          return
+        }
         setIsFirstUser(response.data?.needsSetup || false)
       })
       .catch(() => {

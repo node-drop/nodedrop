@@ -4,7 +4,7 @@
 
 import React from 'react'
 import { vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { Toast, ToastContainer } from '@/components/ui/Toast'
 import type { ToastProps } from '@/components/ui/Toast'
 
@@ -79,18 +79,23 @@ describe('Toast Component', () => {
       expect(alert).toHaveClass('bg-blue-50', 'border-blue-200')
     })
 
-    it.skip('should auto-close after duration', async () => {
+    it('auto-closes once after the duration and exit animation', () => {
       render(<Toast {...defaultProps} duration={1000} />)
-      
+      act(() => { vi.advanceTimersByTime(1000) })
+      act(() => { vi.advanceTimersByTime(299) })
       expect(mockOnClose).not.toHaveBeenCalled()
-      
-      act(() => {
-        vi.advanceTimersByTime(1000)
-      })
-      
-      await waitFor(() => {
-        expect(mockOnClose).toHaveBeenCalledWith('test-toast')
-      })
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(mockOnClose).toHaveBeenCalledWith('test-toast')
+      act(() => { vi.advanceTimersByTime(2000) })
+      expect(mockOnClose).toHaveBeenCalledOnce()
+    })
+
+    it('cancels the exit timer on unmount', () => {
+      const { unmount } = render(<Toast {...defaultProps} duration={1000} />)
+      act(() => { vi.advanceTimersByTime(1000) })
+      unmount()
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(mockOnClose).not.toHaveBeenCalled()
     })
 
     it('should not auto-close when persistent', () => {

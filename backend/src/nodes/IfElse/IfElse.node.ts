@@ -6,12 +6,12 @@ import {
 
 /**
  * IfElse Node - Routes data based on conditions
- * 
+ *
  * Three modes:
  * - Simple: Single condition (default, easy to use)
  * - Combine: Multiple conditions with AND/OR
  * - Grouped: Nested condition groups for complex logic like (a==3 || a==4) && (b==1 || b==4)
- * 
+ *
  * Uses the conditionRow field type for intuitive condition configuration.
  */
 export const IfElseNode: NodeDefinition = {
@@ -350,24 +350,13 @@ export const IfElseNode: NodeDefinition = {
     execute: async function (
         inputData: NodeInputData
     ): Promise<NodeOutputData[]> {
-        console.log(`[IfElse Node] 🔍 Starting execution`, {
-            inputData: JSON.stringify(inputData, null, 2),
-        });
 
         // Normalize and extract input items
         const items = this.normalizeInputItems(inputData.main || []);
         const processedItems = this.extractJsonData(items);
 
-        console.log(`[IfElse Node] 🔍 Processed items`, {
-            itemsCount: items.length,
-            processedItemsCount: processedItems.length,
-            processedItems: JSON.stringify(processedItems, null, 2),
-        });
-
         // Get mode
         const mode = this.getNodeParameter("mode") as string;
-
-        console.log(`[IfElse Node] 🔍 Mode`, { mode });
 
         // Helper function to resolve field value from item or use direct value
         const resolveValue = (item: any, fieldExpression: string): any => {
@@ -457,7 +446,7 @@ export const IfElseNode: NodeDefinition = {
                     try {
                         const regex = new RegExp(val2);
                         return regex.test(val1);
-                    } catch (error) {
+                    } catch {
                         throw new Error(`Invalid regex pattern: ${val2}`);
                     }
 

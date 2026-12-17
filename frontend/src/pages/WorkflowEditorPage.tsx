@@ -14,15 +14,17 @@ import { executionService } from '@/services/execution'
 import { socketService } from '@/services/socket'
 import { useAuthStore, useNodeTypes, useWorkflowStore } from '@/stores'
 import { Workflow } from '@/types'
+import type { WorkflowExport } from '@/components/templates/sampleTemplates'
 import { AlertCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { useEffect, useState, useMemo } from 'react'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
 export function WorkflowEditorPage() {
   const { id, executionId } = useParams<{ id: string; executionId?: string }>()
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const {
     workflow,
     setWorkflow,
@@ -40,6 +42,22 @@ export function WorkflowEditorPage() {
   const [isLoadingExecution, setIsLoadingExecution] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [returnPath, setReturnPath] = useState<string | null>(null)
+
+  // Check for pending template data from sessionStorage
+  const pendingTemplate = useMemo(() => {
+    const templateParam = searchParams.get('template')
+    if (templateParam && id === 'new') {
+      try {
+        const templateData = sessionStorage.getItem('pendingTemplate')
+        if (templateData) {
+          return JSON.parse(templateData) as WorkflowExport['workflow']
+        }
+      } catch (e) {
+        console.error('Failed to parse pending template:', e)
+      }
+    }
+    return null
+  }, [searchParams, id])
 
   // Workflow operations for toolbar
   const {
@@ -73,8 +91,8 @@ export function WorkflowEditorPage() {
         teamId: data.teamId !== null ? data.teamId : undefined, // Send teamId if it's a string, undefined if null
       })
 
-      // Update the workflow settings with execution history preference
-      const updatedWorkflow = await workflowService.updateWorkflow(savedWorkflow.id, {
+      // Prepare update data with settings
+      const updateData: any = {
         settings: {
           timezone: 'UTC',
           saveDataSuccessExecution: data.saveExecutionHistory ? 'all' : 'none',
@@ -82,13 +100,29 @@ export function WorkflowEditorPage() {
           saveManualExecutions: true,
           callerPolicy: 'workflowsFromSameOwner',
         },
-      })
+      }
+
+      // If we have a pending template, apply its nodes and connections
+      if (pendingTemplate) {
+        updateData.nodes = pendingTemplate.nodes || []
+        updateData.connections = pendingTemplate.connections || []
+        // Clear the pending template from sessionStorage
+        sessionStorage.removeItem('pendingTemplate')
+      }
+
+      // Update the workflow with settings and optionally template data
+      const updatedWorkflow = await workflowService.updateWorkflow(savedWorkflow.id, updateData)
 
       setWorkflow(updatedWorkflow)
       setShowOnboarding(false)
 
       // Navigate to the new workflow
       navigate(`/workflows/${updatedWorkflow.id}/edit`, { replace: true })
+
+      // Show success message if template was applied
+      if (pendingTemplate) {
+        toast.success('Template imported successfully!')
+      }
     } catch (error: any) {
       console.error('Failed to create workflow:', error)
       const errorMessage = error?.message || 'Failed to create workflow. Please try again.'
@@ -482,9 +516,13 @@ export function WorkflowEditorPage() {
         onStartBuilding={handleOnboardingComplete}
         onClose={() => {
           setShowOnboarding(false)
+          // Clear pending template if user cancels
+          sessionStorage.removeItem('pendingTemplate')
           const targetPath = returnPath || '/workflows'
           navigate(targetPath, { replace: true })
         }}
+        defaultName={pendingTemplate?.title || pendingTemplate?.name || 'My Workflow'}
+        defaultCategory={pendingTemplate?.category || ''}
       />
     </TooltipProvider>
   )

@@ -25,6 +25,7 @@ const WebhookRequestsPage = lazy(() => import('@/pages/WebhookRequestsPage').the
 const CustomNodesPage = lazy(() => import('@/pages/CustomNodesPage').then(m => ({ default: m.CustomNodesPage })))
 const ProfilePage = lazy(() => import('@/pages/ProfilePage').then(m => ({ default: m.ProfilePage })))
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage').then(m => ({ default: m.TemplatesPage })))
+const TemplateDetailsPage = lazy(() => import('@/pages/TemplateDetailsPage').then(m => ({ default: m.TemplateDetailsPage })))
 
 // Loading fallback component
 function PageLoader() {
@@ -163,6 +164,7 @@ function App() {
                     <Route path="webhook-requests" element={<WebhookRequestsPage />} />
                     <Route path="custom-nodes" element={<CustomNodesPage />} />
                     <Route path="templates" element={<TemplatesPage />} />
+                    <Route path="templates/:id" element={<TemplateDetailsPage />} />
                     <Route path="profile" element={<ProfilePage />} />
                   </Route>
 

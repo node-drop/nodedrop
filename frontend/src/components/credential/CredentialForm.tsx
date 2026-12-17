@@ -296,7 +296,7 @@ export function CredentialForm({
     setTestResult(null)
 
     try {
-      const { name, ...data } = formValues
+      const { name: _name, ...data } = formValues
 
       if (isOAuthCredential) {
         if (!credential) {

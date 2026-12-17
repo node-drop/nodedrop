@@ -1,6 +1,6 @@
 import { eq, and, or, like, gte, lte, inArray, count } from 'drizzle-orm';
 import { db } from '../db/client';
-import { workflows, workflowEnvironments, workflowEnvironmentDeployments } from '../db/schema/workflows';
+import { workflows } from '../db/schema/workflows';
 import { executions } from '../db/schema/executions';
 import { AppError } from '../middleware/errorHandler';
 import {
@@ -264,41 +264,15 @@ export class WorkflowServiceDrizzle {
     logger.info(`🔄 Trigger sync initiated for workflow ${workflowId} (async)`);
   }
 
-  /**
-   * Sync schedule jobs with ScheduleJobManager asynchronously
-   */
-  private syncScheduleJobsAsync(
-    workflowId: string,
-    normalizedTriggers?: any[],
-    activeChanged?: boolean
-  ): void {
-    const shouldSync = normalizedTriggers || activeChanged;
-
-    if (!global.scheduleJobManager || !shouldSync) {
-      return;
-    }
-
-    // Fire and forget - don't await
-    global.scheduleJobManager
-      .syncWorkflowJobs(workflowId)
-      .then(() => {
-        logger.info(`✅ Schedule jobs synced successfully for workflow ${workflowId}`);
-      })
-      .catch((error) => {
-        logger.error(`❌ Error syncing schedule jobs for workflow ${workflowId}:`, error);
-      });
-
-    logger.info(`🔄 Schedule job sync initiated for workflow ${workflowId} (async)`);
-  }
-
   async updateWorkflow(
     id: string,
     userId: string,
-    data: UpdateWorkflowRequest
+    data: UpdateWorkflowRequest,
+    options?: WorkspaceQueryOptions
   ): Promise<WorkflowData> {
     try {
       // Verify workflow exists and belongs to user
-      await this.getWorkflow(id, userId);
+      await this.getWorkflow(id, userId, options);
 
       // Validate workflow structure if needed
       await this.validateWorkflowUpdate(data);
@@ -313,17 +287,17 @@ export class WorkflowServiceDrizzle {
       const result = await db
         .update(workflows)
         .set(updateData)
-        .where(eq(workflows.id, id))
+        .where(and(eq(workflows.id, id), eq(workflows.userId, userId),
+          options?.workspaceId ? eq(workflows.workspaceId, options.workspaceId) : undefined))
         .returning();
 
       if (!result[0]) {
-        throw new Error('Failed to update workflow');
+        throw new AppError('Workflow not found', 404, 'WORKFLOW_NOT_FOUND');
       }
 
       // Sync triggers and schedule jobs asynchronously
       const activeChanged = data.active !== undefined;
       this.syncTriggersAsync(id, normalizedTriggers, activeChanged);
-      this.syncScheduleJobsAsync(id, normalizedTriggers, activeChanged);
 
       return this.mapWorkflowToData(result[0]);
     } catch (error) {
@@ -337,12 +311,13 @@ export class WorkflowServiceDrizzle {
     }
   }
 
-  async deleteWorkflow(id: string, userId: string): Promise<{ success: boolean }> {
+  async deleteWorkflow(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<{ success: boolean }> {
     try {
-      // Check if workflow exists and belongs to user
-      await this.getWorkflow(id, userId);
-
-      await db.delete(workflows).where(eq(workflows.id, id));
+      const removed = await db.delete(workflows)
+        .where(and(eq(workflows.id, id), eq(workflows.userId, userId),
+          options?.workspaceId ? eq(workflows.workspaceId, options.workspaceId) : undefined))
+        .returning({ id: workflows.id });
+      if (!removed.length) throw new AppError('Workflow not found', 404, 'WORKFLOW_NOT_FOUND');
 
       return { success: true };
     } catch (error) {
@@ -508,7 +483,7 @@ export class WorkflowServiceDrizzle {
         page = 1,
         limit = 10,
         search,
-        tags,
+        tags: _tags,
         createdAfter,
         createdBefore,
         sortBy = 'updatedAt',

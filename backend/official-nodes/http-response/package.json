@@ -1,0 +1,15 @@
+{
+  "name": "http-response",
+  "version": "1.0.0",
+  "description": "Send HTTP responses with custom status codes, headers, and body for REST API endpoints",
+  "author": "node-drop",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/HttpResponse.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "main": "index.js",
+  "dependencies": {}
+}

@@ -286,7 +286,7 @@ export function EditableEdgeComponent({
   }, [sourceX, sourceY, targetX, targetY]);
 
   // Filter out props that shouldn't be passed to DOM elements
-  const { pathOptions, selectable, deletable, ...validDelegatedProps } = delegated as any;
+  const { pathOptions: _pathOptions, selectable: _selectable, deletable: _deletable, ...validDelegatedProps } = delegated as any;
 
   return (
     <>

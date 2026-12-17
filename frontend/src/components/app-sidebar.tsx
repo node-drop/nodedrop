@@ -9,7 +9,6 @@ import { ManageMembersDialog } from "@/components/team/ManageMembersDialog"
 import { TeamSettingsModal } from "@/components/team/TeamSettingsModal"
 import { TeamsList } from "@/components/team/TeamsList"
 import { TeamSwitcher } from "@/components/team/TeamSwitcher"
-import { TemplatesList } from "@/components/templates"
 import { 
   WorkspaceSwitcher, 
   CreateWorkspaceModal, 
@@ -85,7 +84,7 @@ const data = {
     },
     {
       title: "Templates",
-      url: "#",
+      url: "/templates",
       icon: LayoutTemplate,
       isActive: false,
     },
@@ -264,8 +263,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         hidden: false,
                       }}
                       onClick={() => {
-                        if (item.title === "All Workflows" || item.title === "Templates") {
-                          // Handle "All Workflows" and "Templates" like other workflow items
+                        if (item.title === "All Workflows") {
+                          // Handle "All Workflows" like other workflow items
                           if (activeWorkflowItem?.title === item.title) {
                             setOpen(!open)
                           } else {
@@ -276,7 +275,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           handleNavigation(item.url)
                         }
                       }}
-                      isActive={(item.title === "All Workflows" || item.title === "Templates") && activeWorkflowItem?.title === item.title}
+                      isActive={item.title === "All Workflows" && activeWorkflowItem?.title === item.title}
                       className="px-2.5 md:px-2"
                     >
                       <item.icon />
@@ -437,10 +436,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 <>
                   {activeWorkflowItem?.title === "All Workflows" && (
                     <WorkflowsList />
-                  )}
-                  
-                  {activeWorkflowItem?.title === "Templates" && (
-                    <TemplatesList />
                   )}
                   
                   {activeWorkflowItem?.title === "All Credentials" && (

@@ -36,7 +36,9 @@ export enum NodeExecutionStatus {
 /**
  * Overall status of a workflow execution
  */
-export type ExecutionStatus = 
+export type ExecutionStatus =
+  | "queued"
+  | "timeout"
   | "running" 
   | "success" 
   | "error" 

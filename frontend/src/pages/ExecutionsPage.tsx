@@ -4,7 +4,7 @@ import { MonitoringLayout } from '@/components/layouts/MonitoringLayout'
 import { executionService } from '@/services/execution'
 import type { ExecutionDetails } from '@/services/execution'
 import { Activity, AlertCircle, CheckCircle, Clock, Filter, Loader2, Monitor, Search, TrendingUp, Database, Zap, ChevronDown, ChevronUp } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ExecutionMonitor } from '../components/execution/ExecutionMonitor'
@@ -31,20 +31,31 @@ export const ExecutionsPage: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1)
   const [summary, setSummary] = useState<PerformanceSummary | null>(null)
   const pageLimit = 10
+  const request = useRef(0)
+  const [pendingAction, setPendingAction] = useState<string | null>(null)
 
   useEffect(() => {
-    loadExecutions()
+    void loadExecutions()
+    return () => { request.current++ }
   }, [currentPage, statusFilter])
 
-  const loadExecutions = async () => {
+  useEffect(() => {
+    if (!executions.some(run => ['queued', 'running'].includes(run.status))) return
+    const poll = setInterval(() => { if (!document.hidden) void loadExecutions(true) }, 3000)
+    return () => clearInterval(poll)
+  }, [currentPage, statusFilter, executions])
+
+  const loadExecutions = async (background = false) => {
+    const sequence = ++request.current
     try {
-      setIsLoading(true)
+      if (!background) setIsLoading(true)
       const result = await executionService.listExecutions({
         page: currentPage,
         limit: pageLimit,
         status: statusFilter || undefined,
       })
       
+      if (sequence !== request.current) return
       // Enhance executions with workflow names
       const enhancedExecutions = result.map(execution => {
         // Get workflow name from multiple possible sources
@@ -56,6 +67,7 @@ export const ExecutionsPage: React.FC = () => {
         
         return {
           ...execution,
+          status: execution.status.toLowerCase() as ExecutionDetails["status"],
           workflowName
         }
       })
@@ -65,9 +77,9 @@ export const ExecutionsPage: React.FC = () => {
       // Calculate summary from executions
       calculateSummary(enhancedExecutions)
     } catch (error: any) {
-      toast.error(error.message || 'Failed to load executions')
+      if (sequence === request.current && !background) toast.error(error.message || 'Failed to load executions')
     } finally {
-      setIsLoading(false)
+      if (sequence === request.current) setIsLoading(false)
     }
   }
 
@@ -181,15 +193,26 @@ export const ExecutionsPage: React.FC = () => {
     navigate(`/workflows/${workflowId}/executions/${executionId}`)
   }
 
-  const handleRetry = async (executionId: string) => {
+  const handleControl = async (id: string, action: 'cancel' | 'retry') => {
+    if (pendingAction) return
+    if (action === 'retry' && !window.confirm(
+      'Run the saved version again from the beginning? External actions may be repeated.'
+    )) return
+    setPendingAction(id)
     try {
-      await executionService.executeWorkflow({
-        workflowId: executions.find((e) => e.id === executionId)?.workflowId || '',
-      })
-      toast.success('Workflow execution started')
-      loadExecutions()
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to retry execution')
+      if (action === 'retry') {
+        const run = await executionService.retryExecution(id)
+        setSelectedExecutionId(run.executionId)
+        toast.success('Retry accepted')
+      } else {
+        await executionService.cancelExecution(id)
+        toast.success('Execution cancelled')
+      }
+      await loadExecutions(true)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Execution update failed')
+    } finally {
+      setPendingAction(null)
     }
   }
 
@@ -316,7 +339,9 @@ export const ExecutionsPage: React.FC = () => {
             <option value="">All Status</option>
             <option value="success">Success</option>
             <option value="error">Error</option>
+            <option value="queued">Queued</option>
             <option value="running">Running</option>
+            <option value="timeout">Timeout</option>
             <option value="cancelled">Cancelled</option>
             <option value="paused">Paused</option>
           </select>
@@ -581,14 +606,28 @@ export const ExecutionsPage: React.FC = () => {
                             >
                               View Details
                             </Button>
-                            {execution.status === 'error' && (
+                            {['queued', 'running'].includes(execution.status) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={pendingAction !== null}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  void handleControl(execution.id, 'cancel')
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            )}
+                            {['error', 'cancelled'].includes(execution.status) && execution.workflowSnapshot && (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  handleRetry(execution.id)
+                                  void handleControl(execution.id, 'retry')
                                 }}
+                                disabled={pendingAction !== null}
                                 className="text-green-600 hover:text-green-900"
                               >
                                 Retry

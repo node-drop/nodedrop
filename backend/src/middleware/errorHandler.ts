@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger';
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { ValidationError, formatZodErrors } from './validation';
@@ -26,7 +27,7 @@ export const errorHandler = (
   error: Error | ApiError | ZodError | ValidationError,
   req: Request,
   res: Response,
-  next: NextFunction
+  _next: NextFunction
 ) => {
   let statusCode = 500;
   let message = 'Internal Server Error';
@@ -73,15 +74,10 @@ export const errorHandler = (
     message = error.message;
   }
 
-  // Log error for debugging
-  console.error('Error:', {
-    message: error.message,
-    stack: error.stack,
-    statusCode,
-    code,
-    url: req.url,
-    method: req.method
-  });
+  logger.error('Request rejected', { statusCode, code, method: req.method });
+  if (process.env.NODE_ENV === 'production' && statusCode >= 500) {
+    message = 'The request could not be completed';
+  }
 
   res.status(statusCode).json({
     success: false,

@@ -7,7 +7,7 @@ import { AppError } from '../utils/errors';
 export class CategoryServiceDrizzle {
   constructor() {}
 
-  async getAvailableCategories(userId: string) {
+  async getAvailableCategories(_userId: string) {
     try {
       // Get categories from the database
       const categoryList = await db.query.categories.findMany({

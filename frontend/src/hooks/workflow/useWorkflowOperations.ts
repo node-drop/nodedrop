@@ -1,7 +1,5 @@
-import { workflowService } from "@/services";
-import { useAuthStore, useWorkflowStore, useNodeTypes } from "@/stores";
-import { Workflow } from "@/types";
-import { extractTriggersFromNodes } from "@nodedrop/utils";
+import { persistWorkflow } from "./persistWorkflow";
+import { useAuthStore, useWorkflowStore } from "@/stores";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 
@@ -12,12 +10,8 @@ import { toast } from "sonner";
 export function useWorkflowOperations() {
   // Optimize store subscriptions - only get what we need
   const workflow = useWorkflowStore((state) => state.workflow);
-  const workflowTitle = useWorkflowStore((state) => state.workflowTitle);
   const isTitleDirty = useWorkflowStore((state) => state.isTitleDirty);
   const isDirty = useWorkflowStore((state) => state.isDirty);
-  const saveTitle = useWorkflowStore((state) => state.saveTitle);
-  const setWorkflow = useWorkflowStore((state) => state.setWorkflow);
-  const setDirty = useWorkflowStore((state) => state.setDirty);
   const validateWorkflow = useWorkflowStore((state) => state.validateWorkflow);
   const exportWorkflow = useWorkflowStore((state) => state.exportWorkflow);
   const importWorkflow = useWorkflowStore((state) => state.importWorkflow);
@@ -25,7 +19,6 @@ export function useWorkflowOperations() {
   const isImporting = useWorkflowStore((state) => state.isImporting);
 
   const { user } = useAuthStore();
-  const { activeNodeTypes } = useNodeTypes();
 
   // Memoize derived values
   const canSave = useMemo(() => Boolean(workflow && user), [workflow, user]);
@@ -34,69 +27,11 @@ export function useWorkflowOperations() {
     [isDirty, isTitleDirty]
   );
 
-  // Helper to build workflow data (DRY principle)
-  const buildWorkflowData = useCallback(
-    (currentWorkflow: Workflow) => {
-      const triggers = extractTriggersFromNodes(currentWorkflow.nodes, activeNodeTypes);
-      
-      return {
-        name: workflowTitle || currentWorkflow.name,
-        description: currentWorkflow.description,
-        nodes: currentWorkflow.nodes,
-        connections: currentWorkflow.connections,
-        triggers: triggers,
-        settings: currentWorkflow.settings,
-        active: currentWorkflow.active,
-        category: currentWorkflow.category || undefined,
-        tags: currentWorkflow.tags,
-        teamId: currentWorkflow.teamId !== undefined && currentWorkflow.teamId !== null ? currentWorkflow.teamId : undefined,
-      };
-    },
-    [workflowTitle, activeNodeTypes]
-  );
-
-  // Save workflow function
   const saveWorkflow = useCallback(async () => {
     if (!workflow || !user) return false;
-
     try {
-      // Save title changes first if needed
-      if (isTitleDirty) {
-        saveTitle();
-      }
-
-      // Build workflow data once
-      const workflowData = buildWorkflowData(workflow);
       const isNewWorkflow = workflow.id === "new" || !workflow.id;
-      
-      // Debug: Log connections with control points
-      console.log('💾 [SaveWorkflow] Saving workflow with connections:', {
-        connectionsCount: workflowData.connections.length,
-        connectionsWithControlPoints: workflowData.connections.filter((c: any) => c.controlPoints?.length > 0).length,
-        connections: workflowData.connections.map((c: any) => ({
-          id: c.id,
-          hasControlPoints: !!c.controlPoints,
-          controlPointsCount: c.controlPoints?.length || 0,
-        })),
-      });
-
-      // Save workflow (create or update)
-      const savedWorkflow = isNewWorkflow
-        ? await workflowService.createWorkflow(workflowData)
-        : await workflowService.updateWorkflow(workflow.id, workflowData);
-
-      setWorkflow(savedWorkflow);
-      setDirty(false);
-
-      // Update URL for new workflows
-      if (isNewWorkflow) {
-        window.history.replaceState(
-          null,
-          "",
-          `/workflows/${savedWorkflow.id}/edit`
-        );
-      }
-
+      if (!(await persistWorkflow())) return false;
       toast.success(
         isNewWorkflow
           ? "Workflow created successfully"
@@ -125,15 +60,7 @@ export function useWorkflowOperations() {
       toast.error(errorMessage);
       return false;
     }
-  }, [
-    workflow,
-    user,
-    isTitleDirty,
-    saveTitle,
-    buildWorkflowData,
-    setWorkflow,
-    setDirty,
-  ]);
+  }, [workflow, user]);
 
   // Validate workflow function
   const validateAndShowResult = useCallback(() => {

@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { executionTransport } from '../support/execution'
+import { executionService } from '@/services/execution'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useWorkflowStore } from '@/stores/workflow'
 import { Workflow, WorkflowNode, WorkflowConnection } from '@/types'
 import { workflowFileService } from '@/services/workflowFile'
@@ -459,7 +461,7 @@ describe('WorkflowStore', () => {
         const state = useWorkflowStore.getState()
         expect(state.workflowTitle).toBe('')
         expect(state.isTitleDirty).toBe(true)
-        expect(state.titleValidationError).toBe('Title cannot be empty')
+        expect(state.titleValidationError).toBe('Title is required')
       })
     })
 
@@ -543,7 +545,7 @@ describe('WorkflowStore', () => {
         const result = validateTitle('')
         
         expect(result.isValid).toBe(false)
-        expect(result.error).toBe('Title cannot be empty')
+        expect(result.error).toBe('Title is required')
       })
 
       it('should reject whitespace-only title', () => {
@@ -552,7 +554,7 @@ describe('WorkflowStore', () => {
         const result = validateTitle('   ')
         
         expect(result.isValid).toBe(false)
-        expect(result.error).toBe('Title cannot be empty')
+        expect(result.error).toBe('Title is required')
       })
 
       it('should reject title that is too long', () => {
@@ -562,7 +564,7 @@ describe('WorkflowStore', () => {
         const result = validateTitle(longTitle)
         
         expect(result.isValid).toBe(false)
-        expect(result.error).toBe('Title cannot exceed 100 characters')
+        expect(result.error).toBe('Title must be 100 characters or less')
       })
 
       it('should reject title with invalid characters', () => {
@@ -679,7 +681,7 @@ describe('WorkflowStore', () => {
         const errorMessage = 'Export failed'
         mockExportWorkflow.mockRejectedValue(new Error(errorMessage))
 
-        await exportWorkflow()
+        await expect(exportWorkflow()).rejects.toThrow(errorMessage)
 
         const state = useWorkflowStore.getState()
         expect(state.exportError).toBe(errorMessage)
@@ -690,7 +692,7 @@ describe('WorkflowStore', () => {
       it('should not export if no workflow is loaded', async () => {
         const { exportWorkflow } = useWorkflowStore.getState()
 
-        await exportWorkflow()
+        await expect(exportWorkflow()).rejects.toThrow()
 
         const state = useWorkflowStore.getState()
         expect(mockExportWorkflow).not.toHaveBeenCalled()
@@ -703,11 +705,11 @@ describe('WorkflowStore', () => {
         const invalidWorkflow = { ...mockWorkflow, nodes: [] }
         setWorkflow(invalidWorkflow)
 
-        await exportWorkflow()
+        await expect(exportWorkflow()).rejects.toThrow('Workflow must contain at least one node')
 
         const state = useWorkflowStore.getState()
         expect(mockExportWorkflow).not.toHaveBeenCalled()
-        expect(state.exportError).toContain('Cannot export invalid workflow')
+        expect(state.exportError).toContain('Cannot export workflow with errors')
         expect(state.isExporting).toBe(false)
       })
 
@@ -773,7 +775,7 @@ describe('WorkflowStore', () => {
           warnings: []
         })
 
-        await importWorkflow(mockFile)
+        await expect(importWorkflow(mockFile)).rejects.toThrow()
 
         const state = useWorkflowStore.getState()
         expect(mockImportWorkflow).not.toHaveBeenCalled()
@@ -792,7 +794,7 @@ describe('WorkflowStore', () => {
         const errorMessage = 'Import failed'
         mockImportWorkflow.mockRejectedValue(new Error(errorMessage))
 
-        await importWorkflow(mockFile)
+        await expect(importWorkflow(mockFile)).rejects.toThrow()
 
         const state = useWorkflowStore.getState()
         expect(state.importError).toBe(errorMessage)
@@ -838,18 +840,16 @@ describe('WorkflowStore', () => {
         })
         mockImportWorkflow.mockResolvedValue(mockImportedWorkflow)
 
-        // Mock console.warn to verify warnings are logged
-        const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
+        useWorkflowStore.setState({ executionLogs: [] })
         await importWorkflow(mockFile)
 
-        expect(consoleSpy).toHaveBeenCalledWith('Import warnings:', warnings)
-        
         const state = useWorkflowStore.getState()
+        expect(state.executionLogs).toContainEqual(expect.objectContaining({
+          level: 'warn',
+          message: 'Import warnings: Unsupported version',
+        }))
         expect(state.workflow).toEqual(createExpectedWorkflow(mockImportedWorkflow))
         expect(state.importError).toBeNull()
-
-        consoleSpy.mockRestore()
       })
 
       it('should warn about unsaved changes when importing', async () => {
@@ -864,17 +864,15 @@ describe('WorkflowStore', () => {
         })
         mockImportWorkflow.mockResolvedValue(mockImportedWorkflow)
 
-        // Mock console.warn to verify warning is logged
-        const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
+        useWorkflowStore.setState({ executionLogs: [] })
         await importWorkflow(mockFile)
 
-        expect(consoleSpy).toHaveBeenCalledWith('Importing workflow will overwrite unsaved changes')
-        
         const state = useWorkflowStore.getState()
+        expect(state.executionLogs).toContainEqual(expect.objectContaining({
+          level: 'warn',
+          message: 'Importing workflow will overwrite unsaved changes',
+        }))
         expect(state.workflow).toEqual(createExpectedWorkflow(mockImportedWorkflow))
-
-        consoleSpy.mockRestore()
       })
     })
 
@@ -1015,205 +1013,108 @@ describe('WorkflowStore', () => {
       })
     })
 
-    describe('executeWorkflow', () => {
-      it('should execute workflow successfully', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
+    describe('triggered workflow execution', () => {
+      afterEach(() => { vi.restoreAllMocks() })
 
-        const executePromise = executeWorkflow()
+      const run = () => useWorkflowStore.getState().executeNode('node-1', undefined, 'workflow')
 
-        // Check initial execution state
-        let state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('running')
-        expect(state.executionState.progress).toBeGreaterThanOrEqual(0)
-        expect(state.executionState.startTime).toBeDefined()
-        expect(state.executionState.executionId).toBeDefined()
-
-        await executePromise
-
-        // Check final execution state
-        state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('success')
-        expect(state.executionState.progress).toBe(100)
-        expect(state.executionState.endTime).toBeDefined()
-        expect(state.lastExecutionResult).toBeDefined()
-        expect(state.lastExecutionResult?.status).toBe('success')
-        expect(state.lastExecutionResult?.nodeResults).toHaveLength(mockWorkflow.nodes.length)
-      })
-
-      it('should not execute if no workflow is loaded', async () => {
-        const { executeWorkflow } = useWorkflowStore.getState()
-
-        await executeWorkflow()
-
-        const state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('error')
-        expect(state.executionState.error).toBe('No workflow to execute')
-      })
-
-      it('should not execute invalid workflow', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        const invalidWorkflow = { ...mockWorkflow, nodes: [] }
-        setWorkflow(invalidWorkflow)
-
-        await executeWorkflow()
-
-        const state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('error')
-        expect(state.executionState.error).toContain('Cannot execute invalid workflow')
-      })
-
-      it('should prevent multiple simultaneous executions', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
-
-        // Mock console.warn to verify warning is logged
-        const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        // Start first execution
-        const firstExecution = executeWorkflow()
-        
-        // Try to start second execution while first is running
-        await executeWorkflow()
-
-        expect(consoleSpy).toHaveBeenCalledWith('Workflow is already executing')
-
-        // Wait for first execution to complete
-        await firstExecution
-
-        consoleSpy.mockRestore()
-      })
-
-      it('should save execution to history', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
-        const initialHistoryLength = useWorkflowStore.getState().history.length
-
-        await executeWorkflow()
-
-        const state = useWorkflowStore.getState()
-        expect(state.history).toHaveLength(initialHistoryLength + 1)
-        expect(state.history[state.history.length - 1].action).toBe(`Execute workflow: ${mockWorkflow.name}`)
-      })
-
-      it('should handle execution errors', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        
-        // Create a workflow that will trigger the simulated failure
-        const failingWorkflow = {
-          ...mockWorkflow,
-          nodes: Array(20).fill(null).map((_, i) => ({
-            id: `node-${i}`,
-            type: 'test-node',
-            name: `Test Node ${i}`,
-            parameters: {},
-            position: { x: i * 100, y: 100 },
-            credentials: [],
-            disabled: false
-          })),
-          connections: Array(19).fill(null).map((_, i) => ({
-            id: `conn-${i}`,
-            sourceNodeId: `node-${i}`,
-            sourceOutput: 'main',
-            targetNodeId: `node-${i + 1}`,
-            targetInput: 'main'
-          }))
+      it('dispatches once from the selected node and records the graph result', async () => {
+        const { send, emit, subscribe, executionId } = executionTransport()
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        const pending = run()
+        expect(useWorkflowStore.getState().executionState.status).toBe('running')
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalledWith(executionId))
+        expect(emit).toHaveBeenCalledWith('start-workflow-execution',
+          expect.objectContaining({ triggerNodeId: 'node-1', workflowId: mockWorkflow.id }), expect.any(Function))
+        for (const node of mockWorkflow.nodes) {
+          send('node-started', { nodeId: node.id })
+          send('node-completed', { nodeId: node.id })
         }
-        setWorkflow(failingWorkflow)
+        send('completed')
+        await pending
+        const { executionState, lastExecutionResult } = useWorkflowStore.getState()
+        expect(executionState).toMatchObject({ status: 'success', progress: 100, executionId, endTime: expect.any(Number) })
+        expect(lastExecutionResult?.nodeResults).toHaveLength(2)
+        expect(lastExecutionResult?.status).toBe('success')
+      })
 
-        // Mock Math.random to ensure failure occurs
-        const originalRandom = Math.random
-        Math.random = vi.fn().mockReturnValue(0.01) // Force failure (< 0.05)
+      it.each([
+        [null, /No workflow/],
+        [{ ...mockWorkflow, nodes: [] }, /Node not found/],
+        [{ ...mockWorkflow, id: 'new' }, /save/i],
+        [{ ...mockWorkflow, nodes: [{ ...mockWorkflow.nodes[0], disabled: true }] }, /disabled/]
+      ] as const)('rejects invalid starts before socket dispatch (%#)', async (workflow, message) => {
+        const { emit } = executionTransport()
+        useWorkflowStore.getState().setWorkflow(workflow)
+        await run()
+        expect(useWorkflowStore.getState().executionState.error).toMatch(message)
+        expect(emit).not.toHaveBeenCalled()
+      })
 
-        await executeWorkflow()
+      it('guards against simultaneous clicks before acknowledgement', async () => {
+        const { send, emit, subscribe } = executionTransport()
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        const first = run()
+        const second = run()
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalled())
+        send('completed')
+        await Promise.all([first, second])
+        expect(emit).toHaveBeenCalledOnce()
+      })
 
+      it('records a fast completion delivered during subscription', async () => {
+        const { send, subscribe, executionId } = executionTransport()
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        subscribe.mockImplementationOnce(async () => { send('completed') })
+        await run()
         const state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('error')
-        expect(state.executionState.error).toContain('failed during execution')
-        expect(state.lastExecutionResult?.status).toBe('error')
-
-        // Restore Math.random
-        Math.random = originalRandom
+        expect(state.flowExecutionState.executionHistory[0].executionId).toBe(executionId)
+        expect(state.executionTimeouts.has(executionId)).toBe(false)
+        expect(state.lastExecutionResult?.status).toBe('success')
       })
 
-      it('should track execution progress', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
-
-        const executePromise = executeWorkflow()
-
-        // Wait a bit and check progress
-        await new Promise(resolve => setTimeout(resolve, 100))
-        
-        let state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('running')
-        expect(state.executionState.progress).toBeGreaterThan(0)
-        expect(state.executionState.progress).toBeLessThan(100)
-
-        await executePromise
-
-        // Check that execution completed successfully
-        state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('success')
-        expect(state.executionState.progress).toBe(100)
+      it('reports an acknowledgement error', async () => {
+        const { emit } = executionTransport()
+        emit.mockImplementationOnce((_name, _payload, ack) => ack({ success: false, error: 'Queue offline' }))
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        await run()
+        expect(useWorkflowStore.getState().executionState).toMatchObject({ status: 'error', error: 'Queue offline' })
       })
-    })
 
-    describe('stopExecution', () => {
-      it('should stop running execution', async () => {
-        const { setWorkflow, executeWorkflow, stopExecution } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
+      it('tracks progress and preserves the failure reason', async () => {
+        const { send, subscribe } = executionTransport()
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        const pending = run()
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalled())
+        send('execution-progress', { progress: 47 })
+        expect(useWorkflowStore.getState().executionState.progress).toBe(47)
+        send('failed', { error: { message: 'Connection lost' } })
+        await pending
+        expect(useWorkflowStore.getState().lastExecutionResult).toMatchObject({ status: 'error', error: 'Connection lost' })
+      })
 
-        // Start execution
-        const executePromise = executeWorkflow()
-        
-        // Wait a bit then stop
-        await new Promise(resolve => setTimeout(resolve, 100))
-        await stopExecution()
-
+      it('cancels the active run and retains cancellation in history', async () => {
+        const { subscribe, executionId } = executionTransport()
+        const cancel = vi.spyOn(executionService, 'cancelExecution').mockResolvedValue(undefined)
+        vi.spyOn(executionService, 'getExecutionDetails').mockRejectedValue(new Error('No details'))
+        useWorkflowStore.getState().setWorkflow(mockWorkflow)
+        const pending = run()
+        await vi.waitFor(() => expect(subscribe).toHaveBeenCalled())
+        await useWorkflowStore.getState().stopExecution()
+        await pending
+        expect(cancel).toHaveBeenCalledWith(executionId)
         const state = useWorkflowStore.getState()
         expect(state.executionState.status).toBe('cancelled')
-        expect(state.executionState.error).toBe('Execution cancelled by user')
         expect(state.lastExecutionResult?.status).toBe('cancelled')
-
-        // Wait for original execution to complete
-        await executePromise
+        expect(state.history.at(-1)?.action).toBe('Cancel workflow execution')
       })
 
-      it('should not stop if no execution is running', async () => {
-        const { stopExecution } = useWorkflowStore.getState()
-
-        // Mock console.warn to verify warning is logged
-        const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        await stopExecution()
-
-        expect(consoleSpy).toHaveBeenCalledWith('No execution to stop')
-
-        const state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('idle')
-
-        consoleSpy.mockRestore()
-      })
-
-      it('should save cancellation to history', async () => {
-        const { setWorkflow, executeWorkflow, stopExecution } = useWorkflowStore.getState()
-        setWorkflow(mockWorkflow)
-
-        // Start execution
-        const executePromise = executeWorkflow()
-        const initialHistoryLength = useWorkflowStore.getState().history.length
-        
-        // Wait a bit then stop
-        await new Promise(resolve => setTimeout(resolve, 100))
-        await stopExecution()
-
-        const state = useWorkflowStore.getState()
-        expect(state.history).toHaveLength(initialHistoryLength + 1)
-        expect(state.history[state.history.length - 1].action).toBe('Cancel workflow execution')
-
-        // Wait for original execution to complete
-        await executePromise
+      it('ignores a stop request without an active run', async () => {
+        const cancel = vi.spyOn(executionService, 'cancelExecution')
+        await useWorkflowStore.getState().stopExecution()
+        expect(cancel).not.toHaveBeenCalled()
+        expect(useWorkflowStore.getState().executionState.status).toBe('idle')
+        expect(useWorkflowStore.getState().executionLogs.at(-1)?.message).toContain('No active execution')
       })
     })
 
@@ -1304,42 +1205,5 @@ describe('WorkflowStore', () => {
       })
     })
 
-    describe('execution validation', () => {
-      it('should validate workflow before execution', async () => {
-        const { setWorkflow, executeWorkflow } = useWorkflowStore.getState()
-        const invalidWorkflow = {
-          ...mockWorkflow,
-          nodes: [
-            {
-              id: 'orphan-node',
-              type: 'test-node',
-              name: 'Orphan Node',
-              parameters: {},
-              position: { x: 100, y: 100 },
-              credentials: [],
-              disabled: false
-            },
-            {
-              id: 'another-orphan',
-              type: 'test-node',
-              name: 'Another Orphan',
-              parameters: {},
-              position: { x: 200, y: 100 },
-              credentials: [],
-              disabled: false
-            }
-          ],
-          connections: []
-        }
-        setWorkflow(invalidWorkflow)
-
-        await executeWorkflow()
-
-        const state = useWorkflowStore.getState()
-        expect(state.executionState.status).toBe('error')
-        expect(state.executionState.error).toContain('Cannot execute invalid workflow')
-        expect(state.executionState.error).toContain('Orphaned nodes found')
-      })
-    })
   })
 })

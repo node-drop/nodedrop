@@ -1,192 +1,71 @@
-/**
- * GitChangesList Component Tests
- * 
- * Unit tests for the GitChangesList component.
- * Tests rendering, empty states, and user interactions.
- */
-
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { GitChangesList } from '../GitChangesList'
+import { gitService, type GitChange } from '@/services/git.service'
+import { useGitStore } from '@/stores/git'
+import { useWorkflowStore } from '@/stores/workflow'
 
-// Define GitChange type locally for tests
-type GitChange = {
-  path: string
-  type: 'added' | 'modified' | 'deleted'
-  staged: boolean
-}
+const changes: GitChange[] = [
+  { path: 'workflow.json', type: 'modified', staged: false },
+  { path: 'nodes.json', type: 'added', staged: true },
+  { path: 'README.md', type: 'deleted', staged: false }
+]
+const mount = (files = changes) => render(<GitChangesList workflowId="wf" changes={files} />)
+const choose = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 
-describe('GitChangesList', () => {
-  const mockWorkflowId = 'test-workflow-123'
+describe('Git changed files', () => {
+  beforeEach(() => {
+    useGitStore.setState({ activeEnvironment: null })
+    vi.spyOn(gitService, 'getDiff').mockResolvedValue({ oldContent: '{"name":"Previous"}', newContent: '{"name":"Current"}' })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
 
-  describe('Empty State', () => {
-    it('should display empty state when no changes', () => {
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={[]}
-        />
-      )
-
-      expect(screen.getByText('No changes')).toBeInTheDocument()
-      expect(screen.getByText('Your workflow is up to date')).toBeInTheDocument()
-    })
+  it('shows an empty state without file buttons', () => {
+    mount([])
+    expect(screen.getByText('No changes')).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
-  describe('Changes Display', () => {
-    it('should display list of changes with correct icons and labels', () => {
-      const changes: GitChange[] = [
-        { path: 'workflow.json', type: 'modified', staged: false },
-        { path: 'nodes.json', type: 'added', staged: true },
-        { path: 'old-config.json', type: 'deleted', staged: false },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      // Check that all file paths are displayed
-      expect(screen.getByText('workflow.json')).toBeInTheDocument()
-      expect(screen.getByText('nodes.json')).toBeInTheDocument()
-      expect(screen.getByText('old-config.json')).toBeInTheDocument()
-
-      // Check that change types are displayed
-      expect(screen.getByText('Modified')).toBeInTheDocument()
-      expect(screen.getByText('Added')).toBeInTheDocument()
-      expect(screen.getByText('Deleted')).toBeInTheDocument()
-    })
-
-    it('should show staged indicator for staged changes', () => {
-      const changes: GitChange[] = [
-        { path: 'staged.json', type: 'modified', staged: true },
-        { path: 'unstaged.json', type: 'modified', staged: false },
-      ]
-
-      const { container } = render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      // Staged changes should have a different visual indicator
-      // We can check for the presence of specific classes or icons
-      const stagedElements = container.querySelectorAll('[class*="bg-muted/30"]')
-      expect(stagedElements.length).toBeGreaterThan(0)
-    })
-
-    it('should display correct summary counts', () => {
-      const changes: GitChange[] = [
-        { path: 'file1.json', type: 'modified', staged: true },
-        { path: 'file2.json', type: 'modified', staged: true },
-        { path: 'file3.json', type: 'modified', staged: false },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      expect(screen.getByText('2 staged, 1 unstaged')).toBeInTheDocument()
-      expect(screen.getByText('3 total')).toBeInTheDocument()
-    })
+  it.each(changes)('lists $path and its status', change => {
+    mount()
+    const row = screen.getByRole('button', { name: new RegExp(change.path) })
+    expect(row).toHaveTextContent(new RegExp(change.type, 'i'))
+    expect(Boolean(within(row).queryByText('Staged'))).toBe(change.staged)
   })
 
-  describe('Bulk Actions', () => {
-    it('should render Stage All and Unstage All buttons', () => {
-      const changes: GitChange[] = [
-        { path: 'file1.json', type: 'modified', staged: false },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      expect(screen.getByRole('button', { name: /stage all/i })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /unstage all/i })).toBeInTheDocument()
-    })
-
-    it('should disable Stage All when no unstaged changes', () => {
-      const changes: GitChange[] = [
-        { path: 'file1.json', type: 'modified', staged: true },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      const stageAllButton = screen.getByRole('button', { name: /stage all/i })
-      expect(stageAllButton).toBeDisabled()
-    })
-
-    it('should disable Unstage All when no staged changes', () => {
-      const changes: GitChange[] = [
-        { path: 'file1.json', type: 'modified', staged: false },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      const unstageAllButton = screen.getByRole('button', { name: /unstage all/i })
-      expect(unstageAllButton).toBeDisabled()
-    })
+  it('requests the chosen path and displays both versions', async () => {
+    mount()
+    choose(/nodes.json/)
+    expect(gitService.getDiff).toHaveBeenCalledWith('wf', 'nodes.json', useWorkflowStore.getState().workflow, undefined)
+    const dialog = await screen.findByRole('dialog', { name: /nodes.json/ })
+    expect(await within(dialog).findByText(/"Previous"/)).toBeVisible()
+    expect(within(dialog).getByText(/"Current"/)).toBeVisible()
   })
 
-  describe('Read-Only Mode', () => {
-    it('should disable all action buttons in read-only mode', () => {
-      const changes: GitChange[] = [
-        { path: 'file1.json', type: 'modified', staged: false },
-      ]
-
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-          readOnly={true}
-        />
-      )
-
-      const stageAllButton = screen.getByRole('button', { name: /stage all/i })
-      const unstageAllButton = screen.getByRole('button', { name: /unstage all/i })
-
-      expect(stageAllButton).toBeDisabled()
-      expect(unstageAllButton).toBeDisabled()
-    })
+  it.each(['DEVELOPMENT', 'STAGING', 'PRODUCTION'] as const)('uses the %s environment for the diff', async activeEnvironment => {
+    useGitStore.setState({ activeEnvironment })
+    mount()
+    choose(/workflow.json/)
+    await screen.findByText(/"Current"/)
+    expect(gitService.getDiff).toHaveBeenCalledWith('wf', 'workflow.json', useWorkflowStore.getState().workflow, activeEnvironment.toLowerCase())
   })
 
-  describe('Change Types', () => {
-    it('should handle all change types correctly', () => {
-      const changes: GitChange[] = [
-        { path: 'added.json', type: 'added', staged: false },
-        { path: 'modified.json', type: 'modified', staged: false },
-        { path: 'deleted.json', type: 'deleted', staged: false },
-      ]
+  it('displays plain text and does not invent a current version for deleted files', async () => {
+    vi.mocked(gitService.getDiff).mockResolvedValueOnce({ oldContent: '# Notes', newContent: null })
+    mount()
+    choose(/README/)
+    expect(await screen.findByText('# Notes')).toBeVisible()
+    expect(screen.queryByText(/Current Version/)).toBeNull()
+  })
 
-      render(
-        <GitChangesList
-          workflowId={mockWorkflowId}
-          changes={changes}
-        />
-      )
-
-      expect(screen.getByText('Added')).toBeInTheDocument()
-      expect(screen.getByText('Modified')).toBeInTheDocument()
-      expect(screen.getByText('Deleted')).toBeInTheDocument()
-    })
+  it('offers retry for the same file after a diff error', async () => {
+    vi.mocked(gitService.getDiff).mockRejectedValueOnce(new Error('Offline'))
+    mount()
+    choose(/nodes.json/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load/)
+    choose(/Retry/)
+    await screen.findByText(/"Current"/)
+    expect(gitService.getDiff).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

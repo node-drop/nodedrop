@@ -1,0 +1,33 @@
+{
+  "name": "@node-drop/whatsapp-nodes",
+  "version": "1.0.0",
+  "description": "WhatsApp Business API integration nodes for Node-Drop",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/WhatsApp.node.js",
+      "nodes/WhatsAppTrigger.node.js"
+    ],
+    "credentials": [
+      "credentials/whatsapp.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "keywords": [
+    "node-drop",
+    "whatsapp",
+    "messaging",
+    "meta",
+    "business",
+    "trigger",
+    "webhook"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.6.0"
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

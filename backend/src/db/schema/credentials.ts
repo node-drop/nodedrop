@@ -1,11 +1,4 @@
-import {
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  index,
-  json,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import { users } from './auth';
 import { workspaces } from './workspace';

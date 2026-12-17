@@ -29,7 +29,7 @@ export function SheetSelector({
 }: SheetSelectorProps) {
   // Fetch sheets from Google Sheets API
   const fetchSheets = useCallback(async (): Promise<AutoCompleteOption<Sheet>[]> => {
-    try {
+    {
       if (!spreadsheetId) {
         throw new Error("Please select a spreadsheet first");
       }
@@ -61,7 +61,7 @@ export function SheetSelector({
         try {
           const errorData = await response.json();
           errorMessage = errorData.error?.message || errorData.message || response.statusText;
-        } catch (parseError) {
+        } catch {
           // Ignore parse errors
         }
         
@@ -91,9 +91,6 @@ export function SheetSelector({
           index: sheet.index,
         },
       }));
-    } catch (error) {
-      // Re-throw to let AutoComplete handle the error display
-      throw error;
     }
   }, [spreadsheetId, credentialId]);
 

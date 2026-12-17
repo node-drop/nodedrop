@@ -116,7 +116,7 @@ export const useNodeTypesStore = createWithEqualityFn<NodeTypesState>((set, get)
   updateNodeType: (updatedNodeType: ExtendedNodeType) => {
     set((state) => {
       const updatedTypes = state.nodeTypes.map((nodeType) =>
-        nodeType.name === updatednodeType.name ? updatedNodeType : nodeType
+        nodeType.name === updatedNodeType.name ? updatedNodeType : nodeType
       );
       // Update the classification cache
       updateNodeTypesCache(updatedTypes);

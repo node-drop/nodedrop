@@ -52,7 +52,7 @@ export class AIService {
     emit('status', 'Initializing AI agent...');
 
     let provider: 'openai' | 'anthropic' = (request.provider as any) || 'openai';
-    let apiKey = process.env.OPENAI_API_KEY;
+    let apiKey: string | undefined;
     let model = request.model || 'gpt-4o';
 
     if (provider === 'anthropic' && (!request.model || request.model === 'gpt-4o')) {
@@ -69,10 +69,10 @@ export class AIService {
             if (settings.provider) provider = settings.provider as 'openai' | 'anthropic';
             if (settings.model) model = settings.model;
 
-            if (settings.credentialId) {
+            if (settings.credentialId && request.workspaceId) {
                const credentialService = getCredentialService();
-               const cred = await credentialService.getCredential(settings.credentialId, request.userId);
-               if (cred && cred.data && cred.data.apiKey) {
+               const cred = await credentialService.getCredential(settings.credentialId, request.userId, { workspaceId: request.workspaceId });
+               if (cred?.userId === request.userId && ['apiKey', 'anthropicApi'].includes(cred.type) && cred.data?.apiKey) {
                   apiKey = cred.data.apiKey;
                }
             }
@@ -82,6 +82,7 @@ export class AIService {
        }
     }
 
+    apiKey ??= provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
     if (!apiKey) {
       const envVar = provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY';
       throw new Error(`${provider} API key not configured. Please set ${envVar} env var or provide it in settings.`);

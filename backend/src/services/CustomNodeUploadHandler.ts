@@ -92,7 +92,7 @@ export class CustomNodeUploadHandler {
 
   private async processExtractedContent(
     extractDir: string,
-    originalName: string
+    _originalName: string
   ): Promise<UploadResult> {
     try {
       // Look for package.json
@@ -102,7 +102,7 @@ export class CustomNodeUploadHandler {
       try {
         const packageJsonContent = await fs.readFile(packageJsonPath, "utf-8");
         packageInfo = JSON.parse(packageJsonContent);
-      } catch (error) {
+      } catch {
         return {
           success: false,
           message: "Invalid package structure",
@@ -265,7 +265,7 @@ export class CustomNodeUploadHandler {
       try {
         const nodeJsonContent = await fs.readFile(nodeJsonPath, "utf-8");
         nodeDescription = JSON.parse(nodeJsonContent);
-      } catch (error) {
+      } catch {
         // .node.json is optional, continue without it
         logger.warn("No .node.json found", { filePath: nodeJsonPath });
       }
@@ -522,7 +522,7 @@ export class CustomNodeUploadHandler {
             from: sourcePath,
             to: targetPath,
           });
-        } catch (error) {
+        } catch {
           // File doesn't exist, skip
         }
       }
@@ -1049,7 +1049,7 @@ export class CustomNodeUploadHandler {
     try {
       await fs.access(dirPath);
       logger.debug("Directory already exists", { dirPath });
-    } catch (error) {
+    } catch {
       try {
         await fs.mkdir(dirPath, { recursive: true });
         logger.debug("Directory created", { dirPath });
@@ -1141,7 +1141,7 @@ export class CustomNodeUploadHandler {
       // Use child_process to run npm install
       const { spawn } = await import("child_process");
 
-      return new Promise((resolve, reject) => {
+      return new Promise((resolve, _reject) => {
         const npmProcess = spawn("npm", ["install", "--production"], {
           cwd: packagePath,
           stdio: ["ignore", "pipe", "pipe"],

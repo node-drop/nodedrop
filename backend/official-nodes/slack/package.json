@@ -1,0 +1,36 @@
+{
+  "name": "@node-drop/slack-nodes",
+  "version": "1.0.0",
+  "description": "Slack integration nodes for Node-Drop",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/LegacySlack.node.js",
+      "nodes/Slack.node.js",
+      "nodes/SlackTool.node.js",
+      "nodes/SlackTrigger.node.js"
+    ],
+    "credentials": [
+      "credentials/slack.credentials.js",
+      "credentials/SlackOAuth2.credentials.js"
+    ],
+    "oauthProviders": [
+      "oauth/SlackOAuthProvider.js"
+    ]
+  },
+  "keywords": [
+    "node-drop",
+    "slack",
+    "oauth",
+    "messaging"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.12.2",
+    "@slack/web-api": "^7.8.0"
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

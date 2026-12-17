@@ -80,6 +80,7 @@ export interface WorkflowSettings {
 }
 
 export interface Execution {
+  retryOf?: string | null;
   id: string;
   workflowId: string;
   status: ExecutionStatus;

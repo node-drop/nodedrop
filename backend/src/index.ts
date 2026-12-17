@@ -1,8 +1,12 @@
-// @ts-nocheck
+import { randomUUID } from "node:crypto";
+import { trace } from "./utils/diagnostics";
+import { redisConnection } from "./config/execution";
 /**
  * Main Entry Point - Node Drop Backend
  */
 import "dotenv/config";
+import "./config/production";
+import { sql } from "drizzle-orm";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
@@ -32,6 +36,7 @@ import { workflowService } from "./services/WorkflowService";
 
 // Startup modules
 import { initializeNodeSystems } from "./startup";
+import { createHttpApp } from "./startup/http-app";
 import { registerExecutionEventHandlers } from "./startup/eventHandlers";
 import { initializeServices } from "./startup/services";
 
@@ -53,7 +58,7 @@ import { logger } from "./utils/logger";
 // Server Setup
 // ============================================================================
 
-const app = express();
+const app = await createHttpApp(process.env.TRUSTED_PROXY_HOST);
 const httpServer = createServer(app);
 const PORT = process.env.PORT || 5678;
 
@@ -90,15 +95,11 @@ const nodeLoader = new NodeLoader(nodeService as any, credentialService as any);
 const socketService = new SocketService(httpServer);
 const executionHistoryService = new ExecutionHistoryService();
 const executionService = getExecutionServiceInstance(nodeService);
-const realtimeExecutionEngine = new RealtimeExecutionEngine(db as any, nodeService as any);
+const realtimeExecutionEngine = executionService.realtimeEngine;
 const executionListenerManager = new ExecutionListenerManager(realtimeExecutionEngine);
-const errorTriggerService = new ErrorTriggerService(db as any);
+const errorTriggerService = new ErrorTriggerService();
 
-const redisConfig = {
-  host: process.env.REDIS_HOST || "localhost",
-  port: parseInt(process.env.REDIS_PORT || "6379"),
-  password: process.env.REDIS_PASSWORD,
-};
+const redisConfig = redisConnection();
 
 const scheduleJobManager = new ScheduleJobManager(db as any, executionService, { redis: redisConfig });
 const waitJobManager = new WaitJobManager(db as any, redisConfig);
@@ -147,7 +148,32 @@ global.db = db;
 // Middleware
 // ============================================================================
 
+let draining = false;
+let activeRequests = 0;
 app.use(helmet());
+app.use((_req, res, next) => {
+  if (draining) {
+    res.setHeader("Connection", "close");
+    res.setHeader("Retry-After", "5");
+    res.status(503).json({ status: "draining" });
+    return;
+  }
+  activeRequests++;
+  res.once("close", () => { activeRequests--; });
+  next();
+});
+app.use((req, res, next) => {
+  const requestId = randomUUID();
+  res.setHeader("X-Request-Id", requestId);
+  const started = performance.now();
+  res.once("close", () => trace.run({ requestId }, () => {
+    // Use the Express route pattern. Literal request paths may contain webhook tokens.
+    const path = typeof req.route?.path === "string" ? req.route.path : "unmatched";
+    logger.http({ method: req.method, path, status: res.writableFinished ? res.statusCode : 499,
+      duration: Math.round(performance.now() - started) });
+  }));
+  trace.run({ requestId }, next);
+});
 
 // CORS configuration
 const corsOrigins = process.env.CORS_ORIGIN
@@ -168,7 +194,7 @@ const corsOriginFunction = (
 ) => {
   if (!origin) return callback(null, true);
   if (corsOrigins.includes(origin)) return callback(null, true);
-  if (origin.includes("localhost") || origin.includes("127.0.0.1")) return callback(null, true);
+  if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
   logger.warn(`CORS: Rejected origin: ${origin}`);
   return callback(new Error("Not allowed by CORS"), false);
 };
@@ -180,7 +206,7 @@ app.use((req, res, next) => {
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "x-workspace-id"],
-    exposedHeaders: ["Content-Length", "X-Foo", "X-Bar"],
+    exposedHeaders: ["X-Request-Id", "Content-Length", "Retry-After", "X-Retry-After"],
     preflightContinue: false,
     optionsSuccessStatus: 204,
   })(req, res, next);
@@ -202,11 +228,6 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-// Request logging
-app.use((req, res, next) => {
-  logger.http({ method: req.method, path: req.path });
-  next();
-});
 
 // ============================================================================
 // Routes
@@ -229,9 +250,13 @@ app.use((req, res, next) => {
  *       500:
  *         description: Health check failed
  */
-app.get("/health", async (req, res) => {
+let startupComplete = false;
+app.get("/livez", (_req, res) => { res.json({ status: "alive" }); });
+app.get(["/health", "/readyz"], async (req, res) => {
   try {
+    await db.execute(sql`SELECT 1`);
     const nodes = await nodeService.getNodeTypes();
+    const coreCount = nodeService.getCoreNodeCount();
     let queueStats = null;
     let queueStatus = "not_initialized";
 
@@ -249,33 +274,35 @@ app.get("/health", async (req, res) => {
     const listenerStats = executionListenerManager.getStats();
 
     let overallStatus = "ok";
-    if (queueStatus === "error" || (workerStatus && !workerStatus.isRunning)) overallStatus = "degraded";
+    if (!startupComplete || coreCount === 0 || nodes.length === 0 || queueStatus !== "ok" || (process.env.WORKER_MODE !== "api-only" && !workerStatus?.isRunning)) overallStatus = "degraded";
     if (adapterStatus.enabled && !adapterStatus.connected) overallStatus = "degraded";
     if (listenerStats.totalListeners > 500) overallStatus = "degraded";
 
-    res.json({
+    res.status(overallStatus === "ok" ? 200 : 503).json({
       status: overallStatus,
       timestamp: new Date().toISOString(),
       service: "node-drop-backend",
-      version: "1.0.0",
+      version: process.env.APP_VERSION || "unknown",
+      revision: process.env.GIT_SHA || "unknown",
       websocket: {
         connected_users: socketService.getConnectedUsersCount(),
         adapter: adapterStatus,
       },
-      nodes: { registered_count: nodes.length, status: nodes.length > 0 ? "ok" : "no_nodes_registered" },
+      nodes: { registered_count: nodes.length, core_count: coreCount, status: coreCount > 0 && nodes.length > 0 ? "ok" : "no_nodes_registered" },
       queue: { status: queueStatus, stats: queueStats },
       worker: workerStatus
         ? {
             status: workerStatus.isRunning ? "running" : "stopped",
             activeJobs: workerStatus.activeJobs,
+            concurrency: workerStatus.concurrency,
             processedJobs: workerStatus.processedJobs,
             failedJobs: workerStatus.failedJobs,
           }
         : null,
       listeners: listenerStats,
     });
-  } catch (error) {
-    res.status(500).json({ status: "error", error: "Health check failed" });
+  } catch {
+    res.status(503).json({ status: "error", error: "Health check failed" });
   }
 });
 
@@ -367,6 +394,7 @@ httpServer.listen(PORT, async () => {
     waitJobManager,
     realtimeExecutionEngine,
   });
+  startupComplete = true;
 });
 
 // ============================================================================
@@ -388,33 +416,47 @@ setInterval(() => {
 // ============================================================================
 
 async function shutdown(signal: string) {
-  logger.info(`${signal} received, shutting down...`);
+  if (draining) return;
+  draining = true;
+  socketService.beginDrain();
+  startupComplete = false;
+  logger.info("API draining", { signal });
+  setTimeout(() => {
+    logger.error("API drain exceeded 45 seconds");
+    process.exit(1);
+  }, 45000).unref();
 
-  executionListenerManager.cleanupAll();
-  realtimeExecutionEngine.removeAllListeners();
+  try {
+    // Keep database, queue, event handlers and node implementations available
+    // while accepted requests and active executions finish.
+    const producers = Promise.all([scheduleJobManager.shutdown(), waitJobManager.shutdown()]);
+    const consumer = global.executionWorker?.stop();
+    await Promise.all([producers, consumer]);
+    while (activeRequests > 0) await new Promise(resolve => setTimeout(resolve, 50));
+    realtimeExecutionEngine.beginDrain();
+    while (realtimeExecutionEngine.hasRunningExecutions()) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
 
-  const { drainConnectionPool } = await import("./db/client");
-
-  await nodeLoader.cleanup();
-  await socketService.shutdown();
-  await scheduleJobManager.shutdown();
-  await waitJobManager.shutdown();
-
-  if (global.executionEventBridge) await global.executionEventBridge.stop();
-  if (global.executionWorker) await global.executionWorker.stop();
-  if (global.executionQueueService) await global.executionQueueService.shutdown();
-
-  await drainConnectionPool(30000);
-  await disconnectDatabase();
-
-  httpServer.close(() => {
+    if (global.executionEventBridge) await global.executionEventBridge.stop();
+    executionListenerManager.cleanupAll();
+    realtimeExecutionEngine.removeAllListeners();
+    await socketService.shutdown();
+    if (global.executionQueueService) await global.executionQueueService.shutdown();
+    await nodeLoader.cleanup();
+    const { drainConnectionPool } = await import("./db/client");
+    await drainConnectionPool(5000);
+    await disconnectDatabase();
     logger.info("Server closed");
     process.exit(0);
-  });
+  } catch {
+    logger.error("API shutdown failed");
+    process.exit(1);
+  }
 }
 
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
 export { app };
 export default app;

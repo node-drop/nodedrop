@@ -39,7 +39,7 @@ export function ImagePreview({ field, allValues }: CustomFieldProps) {
         setError('Image URL must use HTTP or HTTPS protocol')
         return
       }
-    } catch (err) {
+    } catch {
       setError('Invalid URL format')
       return
     }

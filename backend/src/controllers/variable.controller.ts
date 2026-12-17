@@ -1,7 +1,7 @@
 import { Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
-import {
+import { requireAuth } from "../middleware/auth";
+import { requireWorkspaceRole,
   WorkspaceRequest,
   requireWorkspace,
 } from "../middleware/workspace";
@@ -190,6 +190,7 @@ router.post(
   "/",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const validatedData = variableCreateSchema.parse(req.body);
     const workspaceId = req.workspace?.workspaceId;
@@ -216,6 +217,7 @@ router.put(
   "/:id",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
     const validatedData = variableUpdateSchema.parse(req.body);
@@ -240,6 +242,7 @@ router.delete(
   "/:id",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
     const workspaceId = req.workspace?.workspaceId;
@@ -258,6 +261,7 @@ router.post(
   "/bulk",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const validatedData = variableBulkUpsertSchema.parse(req.body);
     const workspaceId = req.workspace?.workspaceId;
@@ -281,6 +285,7 @@ router.post(
   "/replace",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const validatedData = variableReplaceSchema.parse(req.body);
     const workspaceId = req.workspace?.workspaceId;

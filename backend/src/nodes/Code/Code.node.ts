@@ -142,6 +142,9 @@ print(json.dumps(results))`,
   execute: async function (
     inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Code execution is disabled until an isolated runner is configured");
+    }
     const language = (await this.getNodeParameter("language")) as string;
     const code = (await this.getNodeParameter("code")) as string;
     const timeout = (await this.getNodeParameter("timeout")) as number;
@@ -241,9 +244,6 @@ async function executeJavaScript(
       throw new Error(result.error || 'Execution failed');
     }
 
-    // Log the result for debugging
-    console.log('[Code Node] Execution result:', result.result);
-
     return result.result;
   } catch (error) {
     throw new Error(
@@ -292,22 +292,17 @@ ${code}
     await fsPromises.writeFile(tempFile, wrappedCode, "utf8");
 
     // Execute the Python script
-    const { stdout, stderr } = await execAsync(`python3 "${tempFile}"`, {
+    const { stdout, stderr: _stderr } = await execAsync(`python3 "${tempFile}"`, {
       timeout: timeout,
       maxBuffer: 10 * 1024 * 1024, // 10MB max buffer
     });
-
-    // Log any stderr output
-    if (stderr) {
-      console.warn("[Code Node Python stderr]", stderr);
-    }
 
     // Parse the output as JSON
     let results: any[];
     try {
       // Try to parse the entire output as JSON
       results = JSON.parse(stdout.trim());
-    } catch (parseError) {
+    } catch {
       // If parsing fails, try to find JSON in the output
       const jsonMatch = stdout.match(/\[[\s\S]*\]|\{[\s\S]*\}/);
       if (jsonMatch) {

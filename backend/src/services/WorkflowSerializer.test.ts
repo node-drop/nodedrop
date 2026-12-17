@@ -1,139 +1,6 @@
+import { describe, beforeEach, it, expect } from 'bun:test';
 import { WorkflowSerializer, WorkflowData, SerializedWorkflow, WorkflowFiles } from './WorkflowSerializer';
 import { AppError } from '../utils/errors';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { expect } from 'bun:test';
-import { it } from 'bun:test';
-import { describe } from 'bun:test';
-import { beforeEach } from 'bun:test';
-import { describe } from 'bun:test';
 
 describe('WorkflowSerializer', () => {
   let serializer: WorkflowSerializer;
@@ -208,9 +75,9 @@ describe('WorkflowSerializer', () => {
 
       expect(result).toHaveProperty('version');
       expect(result.version).toBe('1.0.0');
-      expect(result).toHaveProperty('exportedAt');
-      expect(result).toHaveProperty('exportedBy', 'git-service');
-      expect(result).toHaveProperty('checksum');
+      // Git snapshots are deterministic content. Database identity and dates stay local.
+      expect(Object.keys(result).sort()).toEqual(['version', 'workflow']);
+      expect(result.workflow).not.toHaveProperty('metadata');
       expect(result.workflow).toEqual({
         title: workflow.name,
         name: workflow.name,
@@ -221,7 +88,6 @@ describe('WorkflowSerializer', () => {
         connections: expect.any(Array),
         triggers: expect.any(Array),
         settings: expect.any(Object),
-        metadata: expect.any(Object),
       });
       expect(result.workflow.nodes).toHaveLength(2);
       expect(result.workflow.connections).toHaveLength(1);
@@ -297,7 +163,10 @@ describe('WorkflowSerializer', () => {
       const serialized = await serializer.serializeWorkflow(workflow);
       const deserialized = await serializer.deserializeWorkflow(serialized);
 
-      expect(deserialized.id).toBe(workflow.id);
+      expect(deserialized.id).toBe('');
+      expect(deserialized.createdAt).toBeUndefined();
+      expect(deserialized.updatedAt).toBeUndefined();
+      expect(deserialized.nodes?.map(n => n.id)).toEqual(workflow.nodes.map(n => n.id));
       expect(deserialized.name).toBe(workflow.name);
       expect(deserialized.description).toBe(workflow.description);
       expect(deserialized.category).toBe(workflow.category);
@@ -397,9 +266,9 @@ describe('WorkflowSerializer', () => {
       const workflowJson = JSON.parse(files['workflow.json']);
 
       expect(workflowJson).toHaveProperty('version');
-      expect(workflowJson).toHaveProperty('exportedAt');
-      expect(workflowJson).toHaveProperty('exportedBy', 'git-service');
-      expect(workflowJson).toHaveProperty('checksum');
+      // Git snapshots are deterministic content. Database identity and dates stay local.
+      expect(Object.keys(workflowJson).sort()).toEqual(['version', 'workflow']);
+      expect(workflowJson.workflow).not.toHaveProperty('metadata');
       expect(workflowJson.workflow).toHaveProperty('name', workflow.name);
       expect(workflowJson.workflow).toHaveProperty('description', workflow.description);
       expect(workflowJson.workflow).toHaveProperty('nodes');
@@ -429,7 +298,7 @@ describe('WorkflowSerializer', () => {
 
       // Check that JSON is formatted (contains newlines and spaces)
       expect(files['workflow.json']).toContain('\n');
-      expect(files['workflow.json']).toMatch(/  /); // Contains indentation
+      expect(files['workflow.json']).toMatch(/ {2}/); // Contains indentation
     });
   });
 
@@ -439,7 +308,10 @@ describe('WorkflowSerializer', () => {
       const files = await serializer.workflowToFiles(workflow);
       const reconstructed = await serializer.filesToWorkflow(files);
 
-      expect(reconstructed.id).toBe(workflow.id);
+      expect(reconstructed.id).toBe('');
+      expect(reconstructed.createdAt).toBeUndefined();
+      expect(reconstructed.updatedAt).toBeUndefined();
+      expect(reconstructed.nodes?.map(n => n.id)).toEqual(workflow.nodes.map(n => n.id));
       expect(reconstructed.name).toBe(workflow.name);
       expect(reconstructed.description).toBe(workflow.description);
       expect(reconstructed.nodes).toHaveLength(2);
@@ -484,7 +356,10 @@ describe('WorkflowSerializer', () => {
       const serialized = await serializer.serializeWorkflow(workflow);
       const deserialized = await serializer.deserializeWorkflow(serialized);
 
-      expect(deserialized.id).toBe(workflow.id);
+      expect(deserialized.id).toBe('');
+      expect(deserialized.createdAt).toBeUndefined();
+      expect(deserialized.updatedAt).toBeUndefined();
+      expect(deserialized.nodes?.map(n => n.id)).toEqual(workflow.nodes.map(n => n.id));
       expect(deserialized.name).toBe(workflow.name);
       expect(deserialized.nodes).toEqual(
         expect.arrayContaining([
@@ -499,7 +374,10 @@ describe('WorkflowSerializer', () => {
       const files = await serializer.workflowToFiles(workflow);
       const reconstructed = await serializer.filesToWorkflow(files);
 
-      expect(reconstructed.id).toBe(workflow.id);
+      expect(reconstructed.id).toBe('');
+      expect(reconstructed.createdAt).toBeUndefined();
+      expect(reconstructed.updatedAt).toBeUndefined();
+      expect(reconstructed.nodes?.map(n => n.id)).toEqual(workflow.nodes.map(n => n.id));
       expect(reconstructed.name).toBe(workflow.name);
       expect(reconstructed.nodes).toHaveLength(workflow.nodes.length);
       expect(reconstructed.connections).toHaveLength(workflow.connections.length);

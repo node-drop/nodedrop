@@ -85,7 +85,7 @@ export function NavUser({
           description: updateInfo?.message || 'You are running the latest version',
         })
       }
-    } catch (error) {
+    } catch {
       toast.error('Failed to check for updates')
     }
   }
@@ -129,7 +129,7 @@ export function NavUser({
               }, 2000);
             }
           }
-        } catch (error) {
+        } catch {
           // Server is down (expected during update)
           console.log('[Update] Server unreachable, waiting...');
         }

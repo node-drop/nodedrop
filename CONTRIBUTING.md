@@ -69,7 +69,7 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 ## Creating Custom Nodes
 
-See [backend/docs/CUSTOM_NODES.md](backend/docs/CUSTOM_NODES.md) for the node development guide.
+See [External nodes](docs/create-custom-node/EXTERNAL_NODES.md) for the node development guide.
 
 ## Reporting Issues
 

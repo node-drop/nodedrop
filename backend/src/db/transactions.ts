@@ -361,7 +361,7 @@ export async function isTransactionActive(): Promise<boolean> {
   try {
     const result = await db.execute('SELECT current_transaction_isolation_level()');
     return result !== null;
-  } catch (error) {
+  } catch {
     logger.debug('No active transaction');
     return false;
   }

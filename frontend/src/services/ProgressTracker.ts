@@ -14,31 +14,18 @@ export class ProgressTracker {
   private currentExecutionId: string = "default"; // Track which execution is currently active
   private listeners: Set<(status: ExecutionFlowStatus) => void> = new Set();
 
-  /**
-   * Get node states for a specific execution (or fallback to current/default)
-   */
-  private getNodeStatesForExecution(
-    executionId: string
-  ): Map<string, NodeExecutionState> {
-    // Try to get states for the specific execution
+  // Bind an anonymous initialization once, then keep every named run independent.
+  private getNodeStatesForExecution(executionId: string): Map<string, NodeExecutionState> {
     let states = this.executionStates.get(executionId);
-
     if (!states) {
-      // If not found, try current execution
-      states = this.executionStates.get(this.currentExecutionId);
+      if (this.currentExecutionId === "default" && executionId !== "default") {
+        states = this.executionStates.get("default");
+        this.executionStates.delete("default");
+        this.currentExecutionId = executionId;
+      }
+      states ??= new Map();
+      this.executionStates.set(executionId, states);
     }
-
-    if (!states) {
-      // If still not found, try default
-      states = this.executionStates.get("default");
-    }
-
-    if (!states) {
-      // Create default if nothing exists
-      states = new Map();
-      this.executionStates.set("default", states);
-    }
-
     return states;
   }
 
@@ -50,7 +37,7 @@ export class ProgressTracker {
   }
 
   // Store pause info separately since NodeExecutionState doesn't have it
-  private pauseInfoMap: Map<string, { waitId: string; resumeUrl: string; expiresAt?: string }> = new Map();
+  private pauseInfoMap = new Map<string, Map<string, { waitId: string; resumeUrl: string; expiresAt?: string }>>();
 
   /**
    * Update the status of a specific node
@@ -71,7 +58,11 @@ export class ProgressTracker {
   ): void {
     // Store pause info if provided
     if (data?.pauseInfo) {
-      this.pauseInfoMap.set(nodeId, data.pauseInfo);
+      const pauses = this.pauseInfoMap.get(executionId) ?? new Map();
+      pauses.set(nodeId, data.pauseInfo);
+      this.pauseInfoMap.set(executionId, pauses);
+    } else if (status !== NodeExecutionStatus.PAUSED) {
+      this.pauseInfoMap.get(executionId)?.delete(nodeId);
     }
     const nodeStates = this.getNodeStatesForExecution(executionId);
 
@@ -362,10 +353,8 @@ export class ProgressTracker {
   /**
    * Convert NodeExecutionState to NodeVisualState for UI
    */
-  getNodeVisualState(nodeId: string): NodeVisualState {
-    // Get state from current execution context
-    const nodeStates = this.getNodeStatesForExecution(this.currentExecutionId);
-    const state = nodeStates.get(nodeId);
+  getNodeVisualState(nodeId: string, executionId = this.currentExecutionId): NodeVisualState {
+    const state = this.executionStates.get(executionId)?.get(nodeId);
 
     if (!state) {
       return {
@@ -400,7 +389,7 @@ export class ProgressTracker {
     }
 
     // Get pause info if available
-    const pauseInfo = this.pauseInfoMap.get(nodeId);
+    const pauseInfo = this.pauseInfoMap.get(executionId)?.get(nodeId);
 
     return {
       nodeId,
@@ -465,8 +454,7 @@ export class ProgressTracker {
    */
   clearExecution(executionId: string): void {
     this.executionStates.delete(executionId);
-    // Note: pauseInfoMap is keyed by nodeId, not executionId
-    // We don't clear it here to preserve pause info across execution contexts
+    this.pauseInfoMap.delete(executionId);
 
     // If we cleared the current execution, reset to default
     if (this.currentExecutionId === executionId) {
@@ -478,7 +466,7 @@ export class ProgressTracker {
    * Clear pause info for a specific node
    */
   clearPauseInfo(nodeId: string): void {
-    this.pauseInfoMap.delete(nodeId);
+    this.pauseInfoMap.get(this.currentExecutionId)?.delete(nodeId);
   }
 
   /**

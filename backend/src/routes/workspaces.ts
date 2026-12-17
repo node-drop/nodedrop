@@ -9,13 +9,9 @@
  */
 
 import { Router, Response } from "express";
-import { WorkspaceRole } from "../db/types";
+import { WorkspaceRoleSchema } from "../types/workspace.types";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
-import { 
-  requireWorkspace, 
-  requireWorkspaceRole, 
-  WorkspaceRequest 
-} from "../middleware/workspace";
+import { requireWorkspace, WorkspaceRequest } from "../middleware/workspace";
 import { requireEditionFeature } from "../middleware/edition";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { WorkspaceService } from "../services/WorkspaceService";
@@ -23,6 +19,16 @@ import { AppError } from "../middleware/errorHandler";
 import { isFeatureEnabled } from "../config/edition";
 
 const router = Router();
+
+// Legacy clients send lowercase values. Never turn a misspelled or read-only
+// role into a write-capable membership by falling back to MEMBER.
+function assignableRole(value: unknown) {
+  const role = WorkspaceRoleSchema.safeParse(typeof value === "string" ? value.toUpperCase() : value);
+  if (!role.success || role.data === "OWNER") {
+    throw new AppError("Invalid role", 400, "INVALID_ROLE");
+  }
+  return role.data;
+}
 
 // ============================================
 // WORKSPACE CRUD
@@ -241,8 +247,7 @@ router.post(
       throw new AppError("Email is required", 400, "EMAIL_REQUIRED");
     }
 
-    const validRoles = [WorkspaceRole.ADMIN, WorkspaceRole.MEMBER, WorkspaceRole.VIEWER];
-    const memberRole = role && validRoles.includes(role) ? role : WorkspaceRole.MEMBER;
+    const memberRole = assignableRole(role === undefined ? "MEMBER" : role);
 
     const invitation = await WorkspaceService.inviteMember(
       req.params.workspaceId,
@@ -287,16 +292,11 @@ router.patch(
       throw new AppError("Role is required", 400, "ROLE_REQUIRED");
     }
 
-    const validRoles = [WorkspaceRole.ADMIN, WorkspaceRole.MEMBER, WorkspaceRole.VIEWER];
-    if (!validRoles.includes(role)) {
-      throw new AppError("Invalid role", 400, "INVALID_ROLE");
-    }
-
     const member = await WorkspaceService.updateMemberRole(
       req.params.workspaceId,
       req.user!.id,
       req.params.userId,
-      role
+      assignableRole(role)
     );
 
     res.json({ success: true, data: member });

@@ -1,6 +1,6 @@
 import { Router, Response } from "express"
 import { oauthProviderRegistry } from "../oauth/OAuthProviderRegistry"
-import { CredentialService } from "../services/CredentialService"
+
 import { AppError } from "../utils/errors"
 import { logger } from "../utils/logger"
 import * as crypto from "crypto"
@@ -33,7 +33,7 @@ const pendingOAuthSessions = new Map<string, {
 router.get("/oauth/:provider/authorize", requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
     const { provider } = req.params
-    const { clientId, clientSecret, credentialName, credentialType, credentialId, services, useCustomScopes, customScopes, workspaceId } = req.query
+    const { clientId, clientSecret, credentialName, credentialType, credentialId: _credentialId, services, useCustomScopes, customScopes, workspaceId } = req.query
 
     // Get OAuth provider
     const oauthProvider = oauthProviderRegistry.get(provider)

@@ -27,7 +27,7 @@ const createRateLimitResponse = (message: string, retryAfterSeconds: number): Ap
 
 /**
  * Rate limiter for login endpoint
- * Limits login attempts per IP address to prevent brute force attacks
+ * Limit failed sign-ins per client address.
  * Uses default IP-based key generator
  * 
  * Requirements: 14.1, 14.4
@@ -35,11 +35,17 @@ const createRateLimitResponse = (message: string, retryAfterSeconds: number): Ap
 export const loginRateLimiter = rateLimit({
   windowMs: rateLimitConfig.authLogin.windowMs,
   max: rateLimitConfig.authLogin.max,
+  skipSuccessfulRequests: true,
+  // Better Auth burst limits and server errors are not failed credentials.
+  requestWasSuccessful: (_req, res) =>
+    res.statusCode < 400 || res.statusCode === 429 || res.statusCode >= 500,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req: Request) => shouldSkipRateLimit(req.ip),
   handler: (req: Request, res: Response) => {
-    const retryAfterSeconds = Math.ceil(rateLimitConfig.authLogin.windowMs / 1000);
+    const retryAfterSeconds = Number(res.getHeader("Retry-After")) ||
+      Math.ceil(rateLimitConfig.authLogin.windowMs / 1000);
+    res.setHeader("Retry-After", retryAfterSeconds);
     res.status(429).json(
       createRateLimitResponse(
         rateLimitConfig.authLogin.message,

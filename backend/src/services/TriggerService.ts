@@ -1,4 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { queueRequired } from "../config/execution";
+import { authorizedWorkflow, workflowScope } from "./execution/ExecutionAccess";
+import { getExecutionQueueService } from "./execution/ExecutionQueueService";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as cron from "node-cron";
 import { v4 as uuidv4 } from "uuid";
@@ -110,7 +113,6 @@ export class TriggerService {
   private credentialService: CredentialService;
   private nodeService: NodeService;
   private triggerManager: TriggerManager;
-  private scheduledTasks: Map<string, cron.ScheduledTask> = new Map();
   // Map webhook key (path or path/uuid) to trigger definition
   private webhookTriggers: Map<string, TriggerDefinition> = new Map();
   // Map trigger ID to polling interval
@@ -173,9 +175,27 @@ export class TriggerService {
     try {
       let loadedCount = 0;
 
-      // Load polling and schedule triggers from database (source of truth)
+      // Webhook routes have no trigger_jobs record. Restore them from the active graph.
+      const active = await this.db.query.workflows.findMany({
+        where: eq(schema.workflows.active, true),
+        columns: { id: true, triggers: true },
+      });
+      for (const flow of active) {
+        if (!Array.isArray(flow.triggers)) continue;
+        for (const hook of flow.triggers) {
+          if (hook?.type !== "webhook" || !hook.active) continue;
+          try {
+            await this.activateTrigger(flow.id, hook);
+            loadedCount++;
+          } catch {
+            logger.error("Webhook activation failed", { workflowId: flow.id });
+          }
+        }
+      }
+
+      // ScheduleJobManager owns cron occurrences, including restart recovery.
       const activeTriggerJobs = await this.db.query.triggerJobs.findMany({
-        where: eq(schema.triggerJobs.active, true),
+        where: and(eq(schema.triggerJobs.active, true), eq(schema.triggerJobs.type, "polling")),
         with: {
           workflow: {
             columns: {
@@ -261,13 +281,15 @@ export class TriggerService {
       const currentTriggers = (workflow.triggers as any[]) || [];
       const updatedTriggers = [...currentTriggers, trigger];
 
-      await this.db
+      const [saved] = await this.db
         .update(schema.workflows)
         .set({
           triggers: updatedTriggers,
           updatedAt: new Date(),
         })
-        .where(eq(schema.workflows.id, workflowId));
+        .where(and(eq(schema.workflows.id, workflowId), workflowScope(userId, options?.workspaceId, true)))
+        .returning({ id: schema.workflows.id });
+      if (!saved) throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
 
       // Activate trigger if it's active and workflow is active
       if (trigger.active && workflow.active) {
@@ -298,7 +320,8 @@ export class TriggerService {
       // Get workflow and verify ownership
       const workflow = await this.workflowService.getWorkflow(
         workflowId,
-        userId
+        userId,
+        options
       );
       const triggers = (workflow.triggers as any[]) || [];
 
@@ -321,29 +344,34 @@ export class TriggerService {
       const updatedTrigger = {
         ...currentTrigger,
         ...updates,
+        id: triggerId,
+        workflowId,
         updatedAt: new Date(),
       };
 
       triggers[triggerIndex] = updatedTrigger;
 
       // Update workflow
-      await this.db
+      const [saved] = await this.db
         .update(schema.workflows)
         .set({
           triggers: triggers,
           updatedAt: new Date(),
         })
-        .where(eq(schema.workflows.id, workflowId));
+        .where(and(eq(schema.workflows.id, workflowId), workflowScope(userId, options?.workspaceId, true)))
+        .returning({ id: schema.workflows.id });
+      if (!saved) throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
 
-      // Handle activation/deactivation
-      if (updates.active !== undefined) {
-        if (updates.active && workflow.active) {
-          await this.activateTrigger(workflowId, updatedTrigger);
-        } else {
-          await this.deactivateTrigger(triggerId);
+      // Reconcile edits even when the caller did not toggle activation.
+      if (updatedTrigger.active && workflow.active) {
+        this.stopLocalTrigger(workflowId, triggerId);
+        if (currentTrigger.type !== updatedTrigger.type) {
+          await this.deactivateTrigger(workflowId, triggerId, true);
         }
+        await this.activateTrigger(workflowId, updatedTrigger);
+      } else {
+        await this.deactivateTrigger(workflowId, triggerId);
       }
-
 
       return updatedTrigger;
     } catch (error) {
@@ -377,20 +405,20 @@ export class TriggerService {
         throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
       }
 
-      // Deactivate trigger first with permanent deletion flag
-      await this.deactivateTrigger(triggerId, true);
-
       // Remove trigger from workflow JSON
       triggers.splice(triggerIndex, 1);
 
-      await this.db
+      const [saved] = await this.db
         .update(schema.workflows)
         .set({
           triggers: triggers,
           updatedAt: new Date(),
         })
-        .where(eq(schema.workflows.id, workflowId));
+        .where(and(eq(schema.workflows.id, workflowId), workflowScope(userId, options?.workspaceId, true)))
+        .returning({ id: schema.workflows.id });
+      if (!saved) throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
 
+      await this.deactivateTrigger(workflowId, triggerId, true);
       logger.info(`✅ Permanently deleted trigger ${triggerId} from workflow ${workflowId}`);
 
     } catch (error) {
@@ -445,101 +473,61 @@ export class TriggerService {
     }
   }
 
-  async deactivateTrigger(triggerId: string, permanentDelete: boolean = false): Promise<void> {
-    try {
-      // Remove from webhook triggers
-      for (const [webhookKey, trigger] of this.webhookTriggers.entries()) {
-        if (trigger.id === triggerId) {
-          this.webhookTriggers.delete(webhookKey);
-          logger.info(`🗑️  Deactivated webhook: ${webhookKey} (trigger ID: ${triggerId})`);
-          break;
-        }
-      }
+  private triggerKey(workflowId: string, triggerId: string) {
+    return JSON.stringify([workflowId, triggerId]);
+  }
 
-      // Remove from scheduled tasks
-      if (this.scheduledTasks.has(triggerId)) {
-        const task = this.scheduledTasks.get(triggerId);
-        if (task) {
-          task.stop();
-        }
-        this.scheduledTasks.delete(triggerId);
-        logger.info(`🗑️  Deactivated scheduled task: ${triggerId}`);
-        
-        // Delete or deactivate database record for schedule triggers
-        if (permanentDelete) {
-          await this.db
-            .delete(schema.triggerJobs)
-            .where(
-              and(
-                eq(schema.triggerJobs.triggerId, triggerId),
-                eq(schema.triggerJobs.type, 'schedule')
-              )
-            )
-            .catch((err: any) => {
-              logger.error(`Failed to delete schedule trigger ${triggerId} from database`, { error: err });
-            });
-          logger.info(`🗑️  Permanently deleted schedule trigger ${triggerId} from database`);
-        } else {
-          await this.db
-            .update(schema.triggerJobs)
-            .set({ active: false })
-            .where(
-              and(
-                eq(schema.triggerJobs.triggerId, triggerId),
-                eq(schema.triggerJobs.type, 'schedule')
-              )
-            )
-            .catch((err: any) => {
-              logger.error(`Failed to deactivate schedule trigger ${triggerId} in database`, { error: err });
-            });
-        }
-      }
-
-      // Remove from polling intervals
-      if (this.pollingIntervals.has(triggerId)) {
-        const interval = this.pollingIntervals.get(triggerId);
-        if (interval) {
-          clearInterval(interval);
-        }
-        this.pollingIntervals.delete(triggerId);
-        this.pollingTriggers.delete(triggerId);
-        
-        // Delete or deactivate database record for polling triggers
-        if (permanentDelete) {
-          await this.db
-            .delete(schema.triggerJobs)
-            .where(
-              and(
-                eq(schema.triggerJobs.triggerId, triggerId),
-                eq(schema.triggerJobs.type, 'polling')
-              )
-            )
-            .catch((err: any) => {
-              logger.error(`Failed to delete polling trigger ${triggerId} from database`, { error: err });
-            });
-          logger.info(`🗑️  Permanently deleted polling trigger ${triggerId} from database`);
-        } else {
-          await this.db
-            .update(schema.triggerJobs)
-            .set({ active: false })
-            .where(
-              and(
-                eq(schema.triggerJobs.triggerId, triggerId),
-                eq(schema.triggerJobs.type, 'polling')
-              )
-            )
-            .catch((err: any) => {
-              logger.error(`Failed to deactivate polling trigger ${triggerId} in database`, { error: err });
-            });
-          logger.info(`🗑️  Deactivated polling trigger: ${triggerId}`);
-        }
-      }
-
-
-    } catch (error) {
-      logger.error(`Error deactivating trigger ${triggerId}`, { error });
-      throw error;
+  private stopLocalTrigger(workflowId: string, triggerId: string) {
+    for (const [path, trigger] of this.webhookTriggers) {
+      if (trigger.workflowId === workflowId && trigger.id === triggerId) this.webhookTriggers.delete(path);
     }
+    const key = this.triggerKey(workflowId, triggerId);
+    const interval = this.pollingIntervals.get(key);
+    if (interval) clearInterval(interval);
+    this.pollingIntervals.delete(key);
+    this.pollingTriggers.delete(key);
+  }
+
+  private async deactivateTrigger(workflowId: string, triggerId: string, permanent = false) {
+    const condition = and(eq(schema.triggerJobs.workflowId, workflowId), eq(schema.triggerJobs.triggerId, triggerId));
+    if (permanent) await this.db.delete(schema.triggerJobs).where(condition);
+    else await this.db.update(schema.triggerJobs).set({ active: false }).where(condition);
+    this.stopLocalTrigger(workflowId, triggerId);
+    await global.scheduleJobManager?.syncWorkflowJobs(workflowId);
+  }
+
+  async deleteActiveTrigger(id: string, userId: string, workspaceId: string) {
+    const jobs = await this.getAllActiveTriggers(userId, { workspaceId });
+    const exact = jobs.find(job => job.id === id);
+    const matches = exact ? [exact] : jobs.filter(job => job.triggerId === id);
+    if (matches.length !== 1) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+    const job = matches[0];
+    // Persist the disabled state in both representations. Otherwise the next
+    // workflow save can recreate the deleted schedule from the enabled node.
+    await this.db.transaction(async tx => {
+      const owned = and(eq(schema.workflows.id, job.workflowId), workflowScope(userId, workspaceId, true));
+      const [flow] = await tx.select({ triggers: schema.workflows.triggers, nodes: schema.workflows.nodes })
+        .from(schema.workflows).where(owned).for("update");
+      if (!flow) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      const [removed] = await tx.delete(schema.triggerJobs).where(and(
+        eq(schema.triggerJobs.id, job.id), eq(schema.triggerJobs.workflowId, job.workflowId),
+        eq(schema.triggerJobs.triggerId, job.triggerId), this.jobScope(userId, workspaceId, true)
+      )).returning({ id: schema.triggerJobs.id });
+      if (!removed) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      const triggers = Array.isArray(flow.triggers) ? flow.triggers : [];
+      const target = triggers.find(t => t.id === job.triggerId);
+      if (target) {
+        const nodes = Array.isArray(flow.nodes) ? flow.nodes : [];
+        const [saved] = await tx.update(schema.workflows).set({
+          triggers: triggers.map(t => t === target ? { ...t, active: false } : t),
+          nodes: nodes.map(n => n.id === target.nodeId ? { ...n, disabled: true } : n),
+          updatedAt: new Date(),
+        }).where(owned).returning({ id: schema.workflows.id });
+        if (!saved) throw new AppError("Trigger not found", 404, "TRIGGER_NOT_FOUND");
+      }
+    });
+    this.stopLocalTrigger(job.workflowId, job.triggerId);
+    await global.scheduleJobManager?.syncWorkflowJobs(job.workflowId);
   }
 
   private async activateWebhookTrigger(
@@ -548,7 +536,7 @@ export class TriggerService {
     // First, remove this trigger from any existing webhook keys
     // This ensures we remove old paths when the webhook path is changed
     for (const [webhookKey, existingTrigger] of this.webhookTriggers.entries()) {
-      if (existingTrigger.id === trigger.id && existingTrigger.nodeId === trigger.nodeId) {
+      if (existingTrigger.workflowId === trigger.workflowId && existingTrigger.id === trigger.id && existingTrigger.nodeId === trigger.nodeId) {
         this.webhookTriggers.delete(webhookKey);
         logger.info(`🔄 Removing trigger ${trigger.id} from old webhook key: ${webhookKey}`);
       }
@@ -581,6 +569,10 @@ export class TriggerService {
     trigger.settings.webhookId = webhookPath;
     
     // Register webhook (same URL for test and production, differentiated by ?test=true)
+    const existing = this.webhookTriggers.get(webhookPath);
+    if (existing && (existing.workflowId !== trigger.workflowId || existing.id !== trigger.id)) {
+      throw new AppError("Webhook path is already registered", 409, "WEBHOOK_CONFLICT");
+    }
     this.webhookTriggers.set(webhookPath, trigger);
     logger.info(`✅ Activated webhook: ${webhookPath}`);
 
@@ -644,7 +636,7 @@ export class TriggerService {
         workspaceId: workflows?.workspaceId || null,
         triggerId: trigger.id,
         type: 'schedule',
-        jobKey: trigger.id,
+        jobKey: this.triggerKey(trigger.workflowId, trigger.id),
         cronExpression,
         timezone: timezone || 'UTC',
         description: `Schedule trigger for ${workflows?.name || 'workflow'}`,
@@ -652,31 +644,8 @@ export class TriggerService {
       });
     }
 
-    // Create scheduled task
-    const task = cron.schedule(
-      cronExpression,
-      async () => {
-        try {
-          await this.handleScheduleTrigger(trigger);
-        } catch (error) {
-          logger.error(
-            `Error executing scheduled trigger ${trigger.id}`,
-            { error }
-          );
-        }
-      },
-      {
-        scheduled: false,
-        timezone: timezone || "UTC",
-      }
-    );
-
-    // Store and start task
-    this.scheduledTasks.set(trigger.id, task);
-    task.start();
-
-    logger.info(`✅ Schedule trigger ${trigger.id} activated and running`);
-
+    // A second in-process cron would duplicate the BullMQ occurrence on every replica.
+    await global.scheduleJobManager.syncWorkflowJobs(trigger.workflowId);
   }
 
   private async activatePollingTrigger(
@@ -727,7 +696,7 @@ export class TriggerService {
         workspaceId: workflows?.workspaceId || null,
         triggerId: trigger.id,
         type: 'polling',
-        jobKey: trigger.id,
+        jobKey: this.triggerKey(trigger.workflowId, trigger.id),
         pollInterval,
         description: `Polling trigger for ${workflows?.name || 'workflow'}`,
         active: true,
@@ -796,7 +765,7 @@ export class TriggerService {
             workspaceId: workflows?.workspaceId || null,
             triggerId: trigger.id,
             type: 'polling',
-            jobKey: trigger.id,
+            jobKey: this.triggerKey(trigger.workflowId, trigger.id),
             pollInterval,
             description: `Polling trigger`,
             active: true,
@@ -816,8 +785,11 @@ export class TriggerService {
     const interval = setInterval(pollFunction, pollInterval * 1000);
 
     // Store interval and trigger definition
-    this.pollingIntervals.set(trigger.id, interval);
-    this.pollingTriggers.set(trigger.id, trigger);
+    const key = this.triggerKey(trigger.workflowId, trigger.id);
+    const previous = this.pollingIntervals.get(key);
+    if (previous) clearInterval(previous);
+    this.pollingIntervals.set(key, interval);
+    this.pollingTriggers.set(key, trigger);
 
     logger.info(`✅ Polling trigger ${trigger.id} activated and running in background`);
   }
@@ -853,9 +825,9 @@ export class TriggerService {
       // Try pattern matching if path contains parameters
       if (webhookPath.includes(':')) {
         // Convert pattern to regex
-        // e.g., "users/:userId" -> /^users\/([^\/]+)$/
+        // e.g., "users/:userId" -> /^users\/([^/]+)$/
         const paramNames: string[] = [];
-        const regexPattern = webhookPath.replace(/:([^\/]+)/g, (_, paramName) => {
+        const regexPattern = webhookPath.replace(/:([^/]+)/g, (_, paramName) => {
           paramNames.push(paramName);
           return '([^/]+)';
         });
@@ -963,6 +935,7 @@ export class TriggerService {
         columns: { 
           userId: true,
           nodes: true,
+          workspaceId: true,
           connections: true,
           settings: true,
         },
@@ -1049,8 +1022,8 @@ export class TriggerService {
       if (isCredentialId) {
         try {
           // Fetch credential using CredentialService (with decryption)
-          const credential = await this.credentialService.getCredentialById(
-            authConfig as string
+          const credential = await this.credentialService.getCredential(
+            authConfig as string, workflow.userId, workflow.workspaceId ? { workspaceId: workflow.workspaceId } : undefined
           );
 
           if (credential) {
@@ -1102,6 +1075,9 @@ export class TriggerService {
             { error }
           );
           authConfig = undefined;
+        }
+        if (!authConfig || typeof authConfig !== "object") {
+          throw new AppError("Webhook authentication unavailable", 403, "WEBHOOK_AUTH_UNAVAILABLE");
         }
       }
       // If authentication is a string (old format), convert to new format
@@ -1457,7 +1433,7 @@ export class TriggerService {
             });
             userId = workflow?.userId || 'unknown';
           }
-        } catch (e) {
+        } catch {
           // Ignore errors getting workflow info
         }
         
@@ -1484,7 +1460,7 @@ export class TriggerService {
               webhookOptions = webhookTriggerNode?.parameters?.options || {};
             }
           }
-        } catch (e) {
+        } catch {
           // Ignore errors getting webhook options
         }
         
@@ -1518,113 +1494,17 @@ export class TriggerService {
     }
   }
 
-  private async handleScheduleTrigger(
-    trigger: TriggerDefinition
-  ): Promise<void> {
-    try {
-      // Fetch workflow to get settings
-      const workflow = await this.db.query.workflows.findFirst({
-        where: eq(schema.workflows.id, trigger.workflowId),
-        columns: { settings: true },
-      });
-
-      // Check workflow settings for database storage
-      const workflowSettings = workflow?.settings
-        ? typeof workflow.settings === "string"
-          ? JSON.parse(workflow.settings)
-          : workflow.settings
-        : {};
-      
-      const saveToDatabase = workflowSettings?.saveExecutionToDatabase !== false; // Default to true
-
-      // Create trigger execution request for scheduled execution
-      const triggerRequest: TriggerExecutionRequest = {
-        triggerId: trigger.id,
-        triggerType: "schedule",
-        workflowId: trigger.workflowId,
-        userId: "system", // System user for scheduled triggers
-        triggerNodeId: trigger.nodeId,
-        triggerData: {
-          scheduledAt: new Date(),
-          cronExpression: trigger.settings.cronExpression,
-          timezone: trigger.settings.timezone,
-        },
-        options: {
-          isolatedExecution: false, // Schedules can share resources
-          priority: 3, // Lower priority for scheduled triggers
-          triggerTimeout: 300000, // 5 minute timeout for scheduled triggers
-          saveToDatabase, // Pass workflow setting
-        },
-      };
-
-      // Create trigger event for logging
-      const triggerEvent: TriggerEvent = {
-        id: uuidv4(),
-        triggerId: trigger.id,
-        workflowId: trigger.workflowId,
-        type: "schedule",
-        data: triggerRequest.triggerData,
-        timestamp: new Date(),
-        status: "pending",
-      };
-
-      // Log trigger event
-      await this.logTriggerEvent(triggerEvent);
-
-      // Execute using TriggerManager for concurrent execution support
-      const result = await this.triggerManager.executeTrigger(triggerRequest);
-
-      if (!result.success) {
-        triggerEvent.status = "failed";
-        triggerEvent.error = result.reason;
-        await this.updateTriggerEvent(triggerEvent);
-
-        logger.error(
-          `Schedule trigger ${trigger.id} execution failed: ${result.reason}`
-        );
-        return;
-      }
-
-      // Update trigger event
-      triggerEvent.executionId = result.executionId;
-      triggerEvent.status =
-        result.status === "started" ? "processing" : "pending";
-      await this.updateTriggerEvent(triggerEvent);
-
-      // Emit real-time update
-      this.socketService.emitToUser(trigger.workflowId, "trigger-executed", {
-        triggerId: trigger.id,
-        executionId: result.executionId,
-        type: "schedule",
-        status: result.status,
-      });
-
-
-    } catch (error) {
-      logger.error(`Error handling schedule trigger ${trigger.id}`, { error });
-    }
-  }
-
   private async handlePollingTrigger(
     trigger: TriggerDefinition
   ): Promise<void> {
     try {
       logger.info(`📬 Polling trigger ${trigger.id} checking for new data...`);
 
-      // Fetch workflow to get nodes and userId
       const workflow = await this.db.query.workflows.findFirst({
-        where: eq(schema.workflows.id, trigger.workflowId),
-        columns: { 
-          userId: true, 
-          nodes: true,
-          settings: true,
-        },
+        where: and(eq(schema.workflows.id, trigger.workflowId), eq(schema.workflows.active, true)),
+        columns: { userId: true, workspaceId: true, nodes: true, settings: true },
       });
-
-      if (!workflow) {
-        logger.error(`Workflow ${trigger.workflowId} not found for polling trigger ${trigger.id}`);
-        return;
-      }
+      if (!workflow?.workspaceId || !await authorizedWorkflow(trigger.workflowId, workflow.userId, true, workflow.workspaceId)) return;
 
       // Parse workflow nodes to get trigger node
       const workflowNodes = typeof workflow.nodes === "string" 
@@ -1640,39 +1520,25 @@ export class TriggerService {
         return;
       }
 
-      // Execute the trigger node to check for new data
-      // Build credentials mapping
+      if (triggerNode.disabled) return;
       const credentialsMapping: Record<string, string> = {};
-      if (triggerNode.parameters?.authentication) {
-        const credId = triggerNode.parameters.authentication;
-        if (typeof credId === 'string' && credId.startsWith('c')) {
-          const cred = await this.db.query.credentials.findFirst({
-            where: eq(schema.credentials.id, credId),
-            columns: { type: true }
-          });
-          if (cred) {
-            credentialsMapping[cred.type] = credId;
-          }
-        }
+      const credId = triggerNode.parameters?.authentication;
+      if (typeof credId === "string" && credId && credId !== "none") {
+        const cred = await this.credentialService.getCredential(credId, workflow.userId, { workspaceId: workflow.workspaceId });
+        if (!cred) throw new Error("Polling credential unavailable");
+        credentialsMapping[cred.type] = credId;
       }
 
-      // Execute the trigger node to poll for data
-      const pollResult = await this.nodeService.executeNode(
-        triggerNode.type,
-        triggerNode.parameters,
-        {},
-        credentialsMapping,
-        `poll_${trigger.id}_${Date.now()}`,
-        workflow.userId,
-        { timeout: 30000 },
-        trigger.workflowId
-      );
-
-      // Check if we got any new data
-      const hasNewData = pollResult.success && 
-        pollResult.data?.main && 
-        Array.isArray(pollResult.data.main) && 
-        pollResult.data.main.length > 0;
+      const pollResult = queueRequired()
+        ? await getExecutionQueueService().previewNode(workflow.userId, workflow.workspaceId,
+            triggerNode.type, triggerNode.parameters, { main: [[]] }, credentialsMapping,
+            { workflowId: trigger.workflowId, nodeId: triggerNode.id })
+        : await this.nodeService.executeNode(triggerNode.type, triggerNode.parameters, { main: [[]] },
+            credentialsMapping, `poll_${trigger.id}_${Date.now()}`, workflow.userId,
+            { timeout: 30000, workspaceId: workflow.workspaceId }, trigger.workflowId);
+      if (!pollResult.success) throw new Error("Polling node failed");
+      const items = (pollResult.data as { main?: Array<{ json?: unknown }> } | undefined)?.main;
+      const hasNewData = Array.isArray(items) && items.length > 0;
 
       if (!hasNewData) {
         logger.info(`📭 No new data found for polling trigger ${trigger.id}`);
@@ -1680,7 +1546,7 @@ export class TriggerService {
       }
 
       logger.info(`📬 New data found! Triggering workflow for ${trigger.id}`, {
-        itemCount: pollResult.data?.main?.length || 0
+        itemCount: items.length
       });
 
       // Check workflow settings for database storage
@@ -1699,7 +1565,7 @@ export class TriggerService {
         workflowId: trigger.workflowId,
         userId: workflow.userId,
         triggerNodeId: trigger.nodeId,
-        triggerData: pollResult.data?.main?.[0]?.json || pollResult.data?.main?.[0] || {},
+        triggerData: items[0]?.json ?? items[0] ?? {},
         options: {
           isolatedExecution: false,
           priority: 2,
@@ -2077,7 +1943,7 @@ export class TriggerService {
     request: WebhookRequest
   ): Promise<boolean> {
     switch (auth.type) {
-      case "basic":
+      case "basic": {
         // Validate Basic Authentication (username:password)
         const authHeader = request.headers.authorization;
         if (!authHeader || !authHeader.startsWith("Basic ")) {
@@ -2106,8 +1972,9 @@ export class TriggerService {
           logger.error("Basic auth failed: Error decoding credentials", { error });
           return false;
         }
+      }
 
-      case "header":
+      case "header": {
         // Validate custom header authentication
         const headerName = auth.settings?.headerName;
         const expectedValue = auth.settings?.expectedValue;
@@ -2118,8 +1985,9 @@ export class TriggerService {
 
         const headerValue = request.headers[headerName.toLowerCase()];
         return headerValue === expectedValue;
+      }
 
-      case "query":
+      case "query": {
         // Validate query parameter authentication
         const queryParam = auth.settings?.queryParam;
         const expectedQueryValue = auth.settings?.expectedValue;
@@ -2130,6 +1998,7 @@ export class TriggerService {
 
         const queryValue = request.query[queryParam];
         return queryValue === expectedQueryValue;
+      }
 
       case "none":
         // No authentication required
@@ -2141,27 +2010,27 @@ export class TriggerService {
     }
   }
 
-  private async logTriggerEvent(event: TriggerEvent): Promise<void> {
+  private async logTriggerEvent(_event: TriggerEvent): Promise<void> {
     // For now, just log to console. In a real implementation,
     // you might want to store this in a separate table or logging system
 
   }
 
-  private async updateTriggerEvent(event: TriggerEvent): Promise<void> {
+  private async updateTriggerEvent(_event: TriggerEvent): Promise<void> {
     // Update trigger event status
 
   }
 
   async getTriggerEvents(
-    workflowId: string,
-    userId: string,
-    filters?: {
+    _workflowId: string,
+    _userId: string,
+    _filters?: {
       type?: string;
       status?: string;
       limit?: number;
       offset?: number;
     },
-    options?: WorkspaceQueryOptions
+    _options?: WorkspaceQueryOptions
   ): Promise<TriggerEvent[]> {
     // This would typically query a trigger_events table
     // For now, return empty array as we're not storing events in DB yet
@@ -2249,83 +2118,19 @@ export class TriggerService {
     // Shutdown TriggerManager first
     await this.triggerManager.shutdown();
 
-    // Stop all scheduled tasks
-    for (const [triggerId, task] of this.scheduledTasks) {
-      try {
-        task.stop();
-      } catch (error) {
-        logger.error(`Error stopping scheduled task ${triggerId}:`, { error });
-      }
-    }
-
-    this.scheduledTasks.clear();
+    for (const interval of this.pollingIntervals.values()) clearInterval(interval);
+    this.pollingIntervals.clear();
+    this.pollingTriggers.clear();
     this.webhookTriggers.clear();
 
     logger.info("TriggerService cleanup completed");
   }
 
-  /**
-   * Get all registered webhooks for debugging
-   */
-  getRegisteredWebhooks(): Array<{
-    webhookId: string | undefined;
-    workflowId: string;
-    nodeId: string;
-    settings: any;
-  }> {
-    return Array.from(this.webhookTriggers.values()).map((trigger) => ({
-      webhookId: trigger.settings.webhookId,
-      workflowId: trigger.workflowId,
-      nodeId: trigger.nodeId,
-      settings: trigger.settings,
-    }));
-  }
-
-  /**
-   * Get all active polling triggers for a user
-   */
-  async getActivePollingTriggers(userId: string, options?: WorkspaceQueryOptions): Promise<any[]> {
-    try {
-      const workflowWhere: any = { userId };
-      if (options?.workspaceId) {
-        workflowWhere.workspaceId = options.workspaceId;
-      }
-
-      // Get polling triggers from database with workflow details
-      const pollingJobs = await this.db.query.triggerJobs.findMany({
-        where: and(
-          eq(schema.triggerJobs.type, 'polling'),
-          options?.workspaceId ? eq(schema.triggerJobs.workspaceId, options.workspaceId) : undefined
-        ),
-        with: {
-          workflow: {
-            columns: {
-              id: true,
-              name: true,
-            },
-          },
-        },
-        orderBy: (fields: any) => [fields.createdAt],
-      });
-
-      return pollingJobs.map((job: any) => ({
-        id: job.id,
-        workflowId: job.workflowId,
-        workflowName: job.workflow?.name,
-        triggerId: job.triggerId,
-        pollInterval: job.pollInterval,
-        description: job.description,
-        status: job.active ? 'active' : 'inactive',
-        lastRun: job.lastRun,
-        nextRun: job.nextRun,
-        failCount: job.failCount,
-        lastError: job.lastError,
-        createdAt: job.createdAt,
-      }));
-    } catch (error) {
-      logger.error('Error getting active polling triggers:', { error });
-      throw error;
-    }
+  private jobScope(userId: string, workspaceId?: string, write = false) {
+    if (!workspaceId) throw new AppError("Workspace required", 403, "WORKSPACE_REQUIRED");
+    return and(eq(schema.triggerJobs.workspaceId, workspaceId), inArray(schema.triggerJobs.workflowId,
+      this.db.select({ id: schema.workflows.id }).from(schema.workflows)
+        .where(workflowScope(userId, workspaceId, write))));
   }
 
   /**
@@ -2333,14 +2138,8 @@ export class TriggerService {
    */
   async getAllActiveTriggers(userId: string, options?: WorkspaceQueryOptions): Promise<any[]> {
     try {
-      const workflowWhere: any = { userId };
-      if (options?.workspaceId) {
-        workflowWhere.workspaceId = options.workspaceId;
-      }
-
-      // Get all trigger jobs from database with workflow details
       const triggerJobs = await this.db.query.triggerJobs.findMany({
-        where: options?.workspaceId ? eq(schema.triggerJobs.workspaceId, options.workspaceId) : undefined,
+        where: this.jobScope(userId, options?.workspaceId),
         with: {
           workflow: {
             columns: {
@@ -2366,7 +2165,7 @@ export class TriggerService {
         lastRun: job.lastRun,
         nextRun: job.nextRun,
         failCount: job.failCount,
-        lastError: job.lastError,
+        lastError: job.lastError ? { message: "Trigger execution failed" } : null,
         createdAt: job.createdAt,
       }));
     } catch (error) {
@@ -2406,29 +2205,13 @@ export class TriggerService {
         ...Array.from(this.pollingTriggers.values()),
       ].filter((t) => t.workflowId === workflowId);
 
-      // Also check scheduled tasks (they don't have full trigger objects stored)
-      for (const [taskId, task] of this.scheduledTasks.entries()) {
-        // We need to check if this task belongs to this workflow
-        // For now, we'll deactivate all tasks and re-activate the correct ones
-        // This is safe because we re-activate them below if needed
-      }
-
-      logger.info(`🔄 Deactivating ${existingTriggers.length} existing trigger(s) for workflow ${workflowId}`);
-      
-      for (const trigger of existingTriggers) {
-        await this.deactivateTrigger(trigger.id);
-      }
-      
-      // Also deactivate all scheduled tasks for this workflow
-      // We'll re-activate the correct ones below
-      const scheduledTaskIds = Array.from(this.scheduledTasks.keys());
-      for (const taskId of scheduledTaskIds) {
-        // Check if this task belongs to this workflow by checking if it's in the triggers array
-        const belongsToWorkflow = triggers?.some((t: any) => t.id === taskId);
-        if (belongsToWorkflow) {
-          await this.deactivateTrigger(taskId);
-        }
-      }
+      for (const trigger of existingTriggers) this.stopLocalTrigger(workflowId, trigger.id);
+      const enabled = workflow.active && Array.isArray(triggers)
+        ? triggers.filter(t => t.active && ["schedule", "polling"].includes(t.type)).map(t => t.id) : [];
+      await this.db.update(schema.triggerJobs).set({ active: false }).where(and(
+        eq(schema.triggerJobs.workflowId, workflowId),
+        enabled.length ? notInArray(schema.triggerJobs.triggerId, enabled) : undefined
+      ));
 
       // Activate new triggers if workflow is active
       if (workflow.active && triggers && triggers.length > 0) {
@@ -2439,6 +2222,7 @@ export class TriggerService {
         }
       }
 
+      await global.scheduleJobManager?.syncWorkflowJobs(workflowId);
       logger.info(
         `Successfully synced ${
           triggers?.length || 0
@@ -2458,7 +2242,7 @@ export class TriggerService {
     executionId: string,
     timeout: number = 30000
   ): Promise<any> {
-    return new Promise(async (resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const startTime = Date.now();
       const pollInterval = 500; // Poll every 500ms
       const initialDelay = 100; // Wait 100ms before first poll to allow execution record to be created

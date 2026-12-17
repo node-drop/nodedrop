@@ -1,0 +1,15 @@
+{
+  "name": "request-parser",
+  "version": "1.0.0",
+  "description": "Parse and extract data from incoming HTTP requests - query params, path params, body, headers, and files",
+  "author": "node-drop",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/RequestParser.node.js"
+    ],
+    "credentials": [],
+    "oauthProviders": []
+  },
+  "main": "index.js",
+  "dependencies": {}
+}

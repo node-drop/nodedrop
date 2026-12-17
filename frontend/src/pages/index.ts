@@ -10,6 +10,7 @@ export { ProfilePage } from "./ProfilePage";
 export { PublicFormPage } from "./PublicFormPage";
 export { RegisterPage } from "./RegisterPage";
 export { ResetPasswordPage } from "./ResetPasswordPage";
+export { TemplateDetailsPage } from "./TemplateDetailsPage";
 export { TemplatesPage } from "./TemplatesPage";
 export { WebhookRequestsPage } from "./WebhookRequestsPage";
 export { WorkflowEditorPage } from "./WorkflowEditorPage";

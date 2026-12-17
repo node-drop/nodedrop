@@ -14,6 +14,7 @@
  * @module services/ExecutionEventPublisher
  */
 
+import { redisChannel } from "../../config/execution";
 import { getRedisClient, RedisClient } from "../../config/redis";
 import { logger } from "../../utils/logger";
 import { ExecutionEventType } from "../../types/execution.types";
@@ -21,7 +22,7 @@ import { ExecutionEventType } from "../../types/execution.types";
 /**
  * Redis Pub/Sub channel name for execution events
  */
-export const EXECUTION_EVENTS_CHANNEL = "execution-events";
+export const EXECUTION_EVENTS_CHANNEL = redisChannel("execution-events");
 
 /**
  * Base execution event structure published to Redis
@@ -235,7 +236,6 @@ export class ExecutionEventPublisher {
       nodeId,
       error: {
         message: error?.message || String(error),
-        stack: error?.stack,
         code: error?.code,
       },
       timestamp: new Date().toISOString(),
@@ -294,7 +294,6 @@ export class ExecutionEventPublisher {
       executionId,
       error: {
         message: error?.message || String(error),
-        stack: error?.stack,
         code: error?.code,
         nodeId: error?.nodeId,
       },

@@ -2,7 +2,7 @@ import { useCredentialStore, useNodeConfigDialogStore } from '@/stores'
 import { NodeType, WorkflowNode } from '@/types'
 import { ValidationError } from '@/utils/nodeValidation'
 import { NodeConfigTab } from '@/components/workflow/shared/NodeConfigTab'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 
 interface ConfigTabProps {
   node: WorkflowNode
@@ -13,6 +13,7 @@ interface ConfigTabProps {
 export function ConfigTab({ node, nodeType, readOnly = false }: ConfigTabProps) {
   const {
     parameters,
+    nodeName,
     credentials,
     setValidationErrors,
     updateParameters,
@@ -39,16 +40,7 @@ export function ConfigTab({ node, nodeType, readOnly = false }: ConfigTabProps) 
       const currentCredIds = Object.values(credentials).filter(Boolean) as string[]
       const newCredIds = updates.credentials
       
-      // For each new credential, find its type and update
-      newCredIds.forEach(credId => {
-        if (!currentCredIds.includes(credId)) {
-          const cred = useCredentialStore.getState().credentials.find(c => c.id === credId)
-          if (cred) {
-            updateCredentials(cred.type, credId)
-          }
-        }
-      })
-      
+      // Remove the previous ID first when replacing a credential of the same type.
       // Remove credentials that are no longer present
       currentCredIds.forEach(credId => {
         if (!newCredIds.includes(credId)) {
@@ -58,15 +50,25 @@ export function ConfigTab({ node, nodeType, readOnly = false }: ConfigTabProps) 
           }
         }
       })
+      // For each new credential, find its type and update
+      newCredIds.forEach(credId => {
+        if (!currentCredIds.includes(credId)) {
+          const cred = useCredentialStore.getState().credentials.find(c => c.id === credId)
+          if (cred) {
+            updateCredentials(cred.type, credId)
+          }
+        }
+      })
     }
   }, [credentials, updateParameters, updateCredentials])
 
   // Create a node object with dialog store state for the shared component
-  const nodeWithDialogState: WorkflowNode = {
+  const nodeWithDialogState = useMemo<WorkflowNode>(() => ({
     ...node,
+    name: nodeName,
     parameters,
     credentials: Object.values(credentials).filter(Boolean) as string[],
-  }
+  }), [node, nodeName, parameters, credentials])
 
   return (
     <div className="h-[calc(100dvh-222px)] overflow-y-auto p-4 pb-8 bg-muted/30">

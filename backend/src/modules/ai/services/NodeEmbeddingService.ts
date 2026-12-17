@@ -11,6 +11,8 @@
  * - Good quality for short keyword-rich texts
  */
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { db } from '@/db/client';
 import { nodeTypes } from '@/db/schema/nodes';
 import { NodeAIMetadata, NodeProperty } from '@/types/node.types';
@@ -72,6 +74,7 @@ export class NodeEmbeddingService {
         
         // Load the embedding pipeline
         embeddingPipeline = await pipeline('feature-extraction', this.MODEL_NAME, {
+          cache_dir: process.env.NODEDROP_MODEL_CACHE || join(homedir(), '.cache', 'nodedrop', 'transformers'),
           quantized: true, // Use quantized model for faster inference
         });
         
@@ -83,7 +86,12 @@ export class NodeEmbeddingService {
       }
     })();
 
-    await this.initPromise;
+    try {
+      await this.initPromise;
+    } catch (error) {
+      this.initPromise = null;
+      throw error;
+    }
   }
 
   /**

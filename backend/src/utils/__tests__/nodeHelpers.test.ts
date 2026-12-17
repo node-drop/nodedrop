@@ -7,9 +7,6 @@ import {
 } from "@nodedrop/utils";
 
 describe("Node Helper Functions", () => {
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
   describe("resolveValue", () => {
     it("should resolve simple placeholders", () => {
       const item = { name: "John", age: 30 };

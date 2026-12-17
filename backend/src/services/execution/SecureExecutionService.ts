@@ -22,6 +22,9 @@ import { variableServiceDrizzle } from "../VariableService.factory";
 import { getBunVMService } from "./BunVMService";
 
 export interface SecureExecutionOptions {
+  signal?: AbortSignal;
+  isCancelled?: () => boolean | Promise<boolean>;
+  workspaceId?: string;
   timeout?: number;
   memoryLimit?: number;
   allowedModules?: string[];
@@ -125,6 +128,12 @@ export class SecureExecutionService {
   // Store node state per execution
   private nodeStates: Map<string, Record<string, any>> = new Map();
 
+  clearExecutionState(executionId: string): void {
+    for (const key of this.nodeStates.keys()) {
+      if (key === executionId || key.startsWith(executionId + ":")) this.nodeStates.delete(key);
+    }
+  }
+
   async createSecureContext(
     parameters: Record<string, any>,
     inputData: NodeInputData,
@@ -149,7 +158,8 @@ export class SecureExecutionService {
         try {
           let resolvedValue = await this.variableService.replaceVariablesInText(
             value,
-            userId
+            userId,
+            { workspaceId: options.workspaceId, workflowId }
           );
 
           // Unwrap simple {{value}} patterns
@@ -172,7 +182,6 @@ export class SecureExecutionService {
           return resolvedValue;
         } catch (error) {
           logger.warn("Failed to resolve variables in parameter value", {
-            originalValue: value,
             error: error instanceof Error ? error.message : "Unknown error",
           });
           return value;
@@ -335,56 +344,17 @@ export class SecureExecutionService {
     const preResolvedParameters: Record<string, any> = {};
     const firstItem = processedItems.length > 0 ? processedItems[0] : {};
     
-    // Debug: Log nodeContext for $node expression resolution
-    if (nodeOutputs && nodeOutputs.size > 0) {
-      logger.info("[SecureExecution] Building $node context for expression resolution", {
-        nodeOutputsSize: nodeOutputs.size,
-        nodeIds: Array.from(nodeOutputs.keys()),
-        nodeContextKeys: Object.keys(nodeContext),
-      });
-    }
-    
     for (const [paramName, paramValue] of Object.entries(resolvedParameters)) {
       let value = this.sanitizeValue(paramValue);
       value = unwrapSimpleValue(value);
       
       // Recursively strip the "=" prefix from all strings (expression mode indicator from frontend)
-      const originalValue = value;
       value = stripExpressionPrefix(value);
-      
-      // Debug: Log if any "=" prefixes were stripped
-      if (JSON.stringify(originalValue) !== JSON.stringify(value)) {
-        logger.debug("[SecureExecution] Stripped '=' prefixes from parameter", {
-          paramName,
-          hadPrefix: true,
-        });
-      }
-      
-      // Debug: Log expression resolution for values containing $node
-      if (typeof value === "string" && value.includes("$node")) {
-        logger.info("[SecureExecution] Resolving $node expression", {
-          paramName,
-          originalValue: value,
-          nodeContextKeys: Object.keys(nodeContext),
-          hasNodeContext: Object.keys(nodeContext).length > 0,
-        });
-      }
-      
-      // Resolve expressions for first item (default case)
       preResolvedParameters[paramName] = resolveExpressions(value, firstItem, expressionContext);
-      
-      // Debug: Log resolved value for $node expressions
-      if (typeof value === "string" && value.includes("$node")) {
-        logger.info("[SecureExecution] Resolved $node expression", {
-          paramName,
-          originalValue: value,
-          resolvedValue: preResolvedParameters[paramName],
-          wasResolved: preResolvedParameters[paramName] !== value,
-        });
-      }
     }
 
     return {
+      workspaceId: options.workspaceId,
       settings: settings || {}, // Node settings from Settings tab
       // Execution context identifiers for nodes that need them (e.g., Wait node)
       executionId,
@@ -433,7 +403,8 @@ export class SecureExecutionService {
         const credential = await this.injectCredentials(
           credentialId,
           userId,
-          executionId
+          executionId,
+          options.workspaceId
         );
         return this.sanitizeCredentials(credential);
       },
@@ -462,7 +433,8 @@ export class SecureExecutionService {
         Array.isArray(credentialIds)
           ? credentialIds
           : Object.values(credentialsMapping),
-        userId
+        userId,
+        options.workspaceId
       ),
       logger: this.createSecureLogger(executionId),
       // Expose userId for service nodes that need to fetch credentials
@@ -583,7 +555,8 @@ export class SecureExecutionService {
   private async injectCredentials(
     credentialId: string,
     userId: string,
-    executionId: string
+    executionId: string,
+    workspaceId?: string
   ): Promise<any> {
     try {
       // Log credential access for audit
@@ -597,7 +570,7 @@ export class SecureExecutionService {
       const credentialData =
         await this.credentialService.getCredentialForExecution(
           credentialId,
-          userId
+          userId, workspaceId
         );
 
       // Check if this is an OAuth credential that might need token refresh
@@ -611,7 +584,8 @@ export class SecureExecutionService {
             const refreshedData = await this.refreshOAuthToken(
               credentialId,
               userId,
-              credentialData
+              credentialData,
+              workspaceId
             );
             
             if (refreshedData) {
@@ -676,13 +650,15 @@ export class SecureExecutionService {
   private async refreshOAuthToken(
     credentialId: string,
     userId: string,
-    credentialData: any
+    credentialData: any,
+    workspaceId?: string
   ): Promise<any> {
     try {
       // Get the full credential from database to access the type
       const credential = await this.credentialService.getCredential(
         credentialId,
-        userId
+        userId,
+        workspaceId ? { workspaceId } : undefined
       );
       
       if (!credential) {
@@ -769,7 +745,8 @@ export class SecureExecutionService {
     limits: ExecutionLimits,
     executionId: string,
     credentialIds: string[] = [],
-    userId: string
+    userId: string,
+    workspaceId?: string
   ): NodeHelpers {
     return {
       request: async (options: RequestOptions) => {
@@ -793,7 +770,7 @@ export class SecureExecutionService {
           const credentialData =
             await this.credentialService.getCredentialForExecution(
               credentialId,
-              userId
+              userId, workspaceId
             );
 
           // Apply authentication to request based on credential type
@@ -953,7 +930,7 @@ export class SecureExecutionService {
    */
   private createSecureConsole() {
     return {
-      log: (...args: any[]) => {
+      log: (..._args: any[]) => {
         // Sandbox console.log - disabled for cleaner output
       },
       error: (...args: any[]) => {
@@ -968,7 +945,7 @@ export class SecureExecutionService {
           args.map((arg) => this.sanitizeValue(arg))
         );
       },
-      info: (...args: any[]) => {
+      info: (..._args: any[]) => {
         // Sandbox console.info - disabled for cleaner output
       },
     };
@@ -1125,7 +1102,7 @@ export class SecureExecutionService {
         return 0;
       }
       return Buffer.byteLength(jsonString, "utf8");
-    } catch (error) {
+    } catch {
       // If JSON.stringify fails, estimate size
       return String(obj).length * 2; // Rough estimate for UTF-8
     }

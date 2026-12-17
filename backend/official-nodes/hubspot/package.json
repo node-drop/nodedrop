@@ -1,0 +1,31 @@
+{
+  "name": "@node-drop/hubspot-nodes",
+  "version": "1.0.0",
+  "description": "HubSpot integration nodes for Node-Drop",
+  "main": "index.js",
+  "nodeDrop": {
+    "nodes": [
+      "nodes/hubspot.node.js"
+    ],
+    "credentials": [
+      "credentials/hubspot.credentials.js"
+    ],
+    "oauthProviders": []
+  },
+  "keywords": [
+    "node-drop",
+    "hubspot",
+    "crm",
+    "contacts",
+    "deals",
+    "companies"
+  ],
+  "author": "Node-Drop",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.6.0"
+  },
+  "peerDependencies": {
+    "@nodedrop/node-sdk": "^1.0.0"
+  }
+}

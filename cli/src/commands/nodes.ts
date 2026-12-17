@@ -40,7 +40,7 @@ nodesCommand
         console.log('');
       });
       
-    } catch (error) {
+    } catch {
       console.error(chalk.red('❌ Failed to fetch nodes. Is the backend running?'));
       console.log(chalk.yellow('💡 Try running "nodedrop start" first.'));
     }

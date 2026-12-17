@@ -10,7 +10,7 @@ vi.mock('@/stores', () => ({
 
 // Mock the credential modal
 vi.mock('@/components/credential/CredentialModal', () => ({
-  CredentialModal: ({ onSave, onClose }: any) => (
+  CredentialModal: ({ open, onSave, onClose }: any) => open && (
     <div data-testid="credential-modal">
       <button onClick={() => onSave({ id: 'new-cred', name: 'New Credential', type: 'apiKey' })}>
         Save
@@ -87,7 +87,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       expect(screen.getByText('Test API Key')).toBeInTheDocument()
@@ -106,7 +106,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       expect(screen.getByText('Test API Key')).toBeInTheDocument()
@@ -125,7 +125,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       fireEvent.click(screen.getByText('Test API Key'))
@@ -145,7 +145,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       expect(screen.getByText('No credential')).toBeInTheDocument()
@@ -163,7 +163,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       expect(screen.queryByText('No credential')).not.toBeInTheDocument()
@@ -194,7 +194,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       fireEvent.click(screen.getByText('Create new credential'))
@@ -213,7 +213,7 @@ describe('CredentialSelector', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /Select credential/ }))
 
     await waitFor(() => {
       fireEvent.click(screen.getByText('Create new credential'))

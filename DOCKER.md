@@ -1,171 +1,105 @@
-# 🐳 Docker Setup
+# Running NodeDrop with Docker
 
-## Architecture
+The API serves the Vite frontend and HTTP endpoints on **5678**. Source Compose starts PostgreSQL 15 with pgvector and Redis 7 on the private Compose network. By default the API also runs an embedded execution worker. The optional worker override creates one separate, headless process.
 
-Node-drop uses a **unified single-container architecture**, where the backend serves the frontend static files. This simplifies deployment - just one image to pull and run!
+The [verification record](PRODUCTION-VERIFICATION.md) distinguishes this source candidate from the closed Coolify demo. The current build and publish workflow targets Linux amd64. Other architectures and a published upgrade still need verification.
 
-- **Single container** running on port **5678**
-- Backend serves frontend via Express
-- Postgres and Redis run as separate services
-- Multi-platform support (amd64, arm64)
+## Prepare a fresh installation
 
-## Quick Start
+Use Docker Compose v2 from the repository root. Tests use Compose 2.40.3 with support for `!override`. Check for an existing installation, project name, container names, volumes and port conflicts first. For upgrades see the recovery section below.
 
-### Option 1: Using Published Images (Recommended)
+Put the following settings in a private, untracked `.env` file or supply them through your deployment secret manager.
 
-The easiest way to run node-drop is using our pre-built Docker images:
+| Setting | Value |
+| --- | --- |
+| `POSTGRES_PASSWORD` | New random URL-safe database password. Compose interpolates this into a connection URL. |
+| `BETTER_AUTH_SECRET` | Unique random value with at least 32 characters. |
+| `CREDENTIAL_ENCRYPTION_KEY` | Exactly 64 hexadecimal characters. Preserve this key with your recovery materials. |
+| `JWT_SECRET` | Separate random secret. |
+| `PUBLIC_URL` | Exact public HTTPS origin without a trailing slash. Use `http://localhost:5678` only for local testing. |
+| `DISABLE_REGISTRATION` | Set to `true` for closed access. Provision an owner in a private environment before exposing the service. |
+| `SMTP_HOST`, `SMTP_FROM` | Required for password reset delivery. Configure the mail server and verified sender on the API. Links use `PUBLIC_URL` and expire after 30 minutes. |
+| `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Port 587 uses STARTTLS by default. Port 465 uses implicit TLS. Set both username and password when authentication is required. |
+| `EXECUTION_WORKER_CONCURRENCY` | Optional positive integer per worker, default 5. `auto` uses available CPU parallelism. |
 
-```bash
-# Pull the latest image
-docker pull ghcr.io/node-drop/nodedrop:latest
+For a fresh deployment generate each secret independently, for example with `openssl rand -hex 32`. Preserve the same secrets across replicas and restarts. The source Compose files derive `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_URL`, `FRONTEND_URL` and `CORS_ORIGIN`. The explicit production commands below keep the database and Redis ports internal. Plain `docker compose up` also reads the development override, which publishes 5432 and 6379 on loopback. The default HTTP mapping publishes port 5678 on all interfaces. Restrict it to a trusted network or use a loopback binding behind a local reverse proxy. Terminate TLS at the proxy and forward WebSocket upgrades.
 
-# Run with docker-compose
-docker-compose -f docker-compose.published.yml up
+## Start from source
+
+Choose one mode. Use the same Compose files and project name for subsequent commands. The API applies migrations automatically before starting the server. Check that the migration user can install the vector extension and create functions.
+
+### Default hybrid mode
+
+```sh
+docker compose -f docker-compose.yml config --quiet
+docker compose -f docker-compose.yml up --build -d --wait --wait-timeout 180
+docker compose -f docker-compose.yml ps
 ```
 
-Access the application at **http://localhost:5678**
+### Dedicated worker test mode
 
-### Option 2: Build from Source
-
-```bash
-# For development (with hot reload)
-npm run docker:setup
-
-# For production (build locally)
-docker-compose up --build
+```sh
+docker compose -f docker-compose.yml -f docker-compose.workers.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.workers.yml up --build -d --wait --wait-timeout 180
+docker compose -f docker-compose.yml -f docker-compose.workers.yml ps
 ```
 
-## Published Images
+The override sets the API to `WORKER_MODE=api-only` and runs `bun src/worker.ts` from `/app/backend` in the worker. Verify the worker independently. A healthy API can accept jobs while all workers are stopped. Dedicated REST and editor requests cannot force direct execution. Standalone previews and polling checks also need an available worker. A preview timeout does not guarantee that an external operation stopped.
 
-Images are automatically published to GitHub Container Registry (GHCR) on every push to `main` and for version tags.
+Use dedicated mode for testing the [verified graph types](PRODUCTION-VERIFICATION.md#graph-and-wait-verification). A workflow needs one connected start and no cycles. Conditional branches and ordered joins are supported. A loop needs separate linear body and completion paths. Timed waits require a saved linear workflow without a loop. Unsupported graphs fail before dispatch. Keep hybrid mode available for trusted self-hosting and direct development runs until the [release checks](TODO.md) pass.
 
-### Image Tags
+## Verify the installation
 
-- `latest` - Latest version from main branch (recommended for users)
-- `1.0.0`, `1.0`, `1` - Semantic version tags (recommended for production)
-- `sha-abc123` - Git commit SHA (for CI/CD and development only)
-
-**For production use, always pin to a specific version tag, not `latest` or SHA tags.**
-
-### Pulling Specific Versions
-
-```bash
-# Latest version (auto-updates on pull)
-docker pull ghcr.io/node-drop/nodedrop:latest
-
-# Specific version (recommended for production)
-docker pull ghcr.io/node-drop/nodedrop:1.0.0
-
-# Major version (gets latest minor/patch)
-docker pull ghcr.io/node-drop/nodedrop:1
+```sh
+curl -fsS http://127.0.0.1:5678/livez
+curl -fsS http://127.0.0.1:5678/readyz
+curl -fsS http://127.0.0.1:5678/health
 ```
 
-### Version Pinning (Recommended)
+- Liveness checks that the HTTP process responds. Readiness and health check startup, node discovery, the database, queue and the embedded worker where required. Expect HTTP 503 on a required dependency outage.
+- In dedicated mode the API reports a null worker. The worker has no HTTP port. Its health check reads the modification time of `/tmp/worker-heartbeat` and rejects a missing file or one older than 30 seconds. The heartbeat contains the worker identity, effective concurrency, active jobs and completion counters.
+- Verify login with a test owner, create an inactive manual-trigger workflow and compare the completed execution with its saved history. Inspect logs privately and redact sensitive fields before sharing.
 
-Set the `NODEDROP_VERSION` environment variable to pin to a specific version:
+To test a candidate in a disposable project with an isolated database, Redis and synthetic accounts, use Node 22+ and Docker.
 
-```bash
-# In .env file
-NODEDROP_VERSION=1.0.0
-
-# Or inline
-NODEDROP_VERSION=1.0.0 docker-compose -f docker-compose.published.yml up
+```sh
+docker build -t nodedrop-candidate:local .
+node tests/production-smoke.mjs nodedrop-candidate:local
+node tests/production-smoke.mjs nodedrop-candidate:local --parity
+node tests/production-smoke.mjs nodedrop-candidate:local --wait
+node tests/production-smoke.mjs nodedrop-candidate:local --triggers
+node tests/production-smoke.mjs nodedrop-candidate:local --provider-cancel
+node tests/production-smoke.mjs nodedrop-candidate:local --schema
+node tests/production-smoke.mjs nodedrop-candidate:local --isolation
+node tests/production-smoke.mjs nodedrop-candidate:local --catalog
+node tests/production-smoke.mjs nodedrop-candidate:local --alerts
+node tests/production-smoke.mjs nodedrop-candidate:local --pilot
+node tests/production-smoke.mjs nodedrop-candidate:local --capacity
+node tests/installer-smoke.mjs
+npm ci --prefix tests/browser --ignore-scripts
+node tests/browser/node_modules/playwright/cli.js install chromium
+node tests/production-smoke.mjs nodedrop-candidate:local --browser
 ```
 
-**Why pin versions?**
-- Prevents unexpected breaking changes
-- Ensures reproducible deployments
-- Allows controlled updates
-- SHA tags are for development/CI only, not for production use
+Use the [operations guide](ops/README.md) to configure local encrypted backups, alert mail, recovery checks and the upgrade drill. The alert drill requires the locked backend dependencies on the test host.
 
-## File Structure
+## Published images
 
-- `Dockerfile` - Unified production image (frontend + backend)
-- `docker-compose.yml` - Build from source
-- `docker-compose.published.yml` - Use published images
-- `docker-compose.override.yml` - Development overrides (auto-loaded)
-- `backend/Dockerfile.dev` - Development backend image
-- `frontend/Dockerfile.dev` - Development frontend image
+The registry path is `ghcr.io/node-drop/nodedrop`. For a published hybrid deployment, set `NODEDROP_VERSION` to a verified release tag and check its digest against the release record. Validate the matching database version and migration path in staging first. The source candidate in the verification record has no published tag.
 
-## How It Works
-
-### Production (Unified Image)
-
-The unified Dockerfile:
-1. **Stage 1**: Builds frontend (Vite)
-2. **Stage 2**: Builds backend (TypeScript)
-3. **Stage 3**: Combines both into single image
-   - Backend serves frontend from `/public`
-   - Single port: 5678
-   - All-in-one container
-
-### Development
-
-Docker Compose automatically loads `docker-compose.override.yml` for development, which:
-- Uses separate dev Dockerfiles for hot reload
-- Mounts source code as volumes
-- Exposes database ports for local tools
-- Sets development environment variables
-
-## Troubleshooting
-
-### Services won't start
-```bash
-# Check Docker is running
-docker info
-
-# View detailed logs
-docker-compose logs nodedrop
-
-# Rebuild from scratch
-docker-compose down -v
-docker-compose up --build --force-recreate
+```sh
+docker compose -f docker-compose.published.yml config --quiet
+docker compose -f docker-compose.published.yml pull
+docker compose -f docker-compose.published.yml up -d --wait --wait-timeout 180
 ```
 
-### Port conflicts
-Edit `docker-compose.yml` or `docker-compose.published.yml` to change ports:
-```yaml
-services:
-  nodedrop:
-    ports:
-      - "8080:5678"  # Change 5678 to 8080
-```
+## Storage, upgrade and recovery
 
-### Database issues
-```bash
-# Reset database
-docker-compose down -v
-docker-compose up postgres -d
-# Wait for it to start, then:
-docker-compose up
-```
+PostgreSQL and Redis use `postgres_data` and `redis_data`. The API and workers run as UID/GID 1001 and mount `custom_nodes_data`, `temp_data` and `logs_data` under `/app/backend`. Inventory any additional Git repositories and uploaded assets before replacing containers. Use private storage for persistent data and keep the Docker socket off application containers.
 
-### Image pull issues
-```bash
-# Login to GHCR (if private)
-echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
+1. Record the current image digest, environment, database major version, volume names and migration journal. Stop new submissions, drain workers and record pending jobs and waits.
+2. Take an encrypted database backup and preserve required assets, queue state and keys. Verify restoration on an isolated network. For a database without pgvector, rehearse the move to a compatible PostgreSQL build before changing the service. Never attach a newer PostgreSQL major version directly to an old data directory.
+3. Rehearse the upgrade with the candidate image on the restored copy. Check workspaces, credentials, schedules, history and a manual run. Keep external effects disabled during the rehearsal.
+4. If startup fails, inspect service status and local migration logs. Check origin, secret formats, database permissions and volume ownership. Preserve the existing volumes. For incompatible schema changes restore the last verified database and matching image together. Reconcile pending work before resuming traffic.
 
-# Pull with specific version
-docker pull ghcr.io/node-drop/nodedrop:latest
-```
-
-## Migration from Multi-Container Setup
-
-If you were using the old setup with separate backend/frontend containers:
-
-1. **Update docker-compose.yml** - Already done, uses unified architecture
-2. **Update environment variables** - Remove `FRONTEND_URL`, `VITE_API_URL`
-3. **Update port** - Change from 3000/4000 to 5678
-4. **Rebuild** - Run `docker-compose down -v && docker-compose up --build`
-
-## Publishing Images (for Maintainers)
-
-Images are automatically published via GitHub Actions when:
-- Pushing to `main` branch → tagged as `latest`
-- Creating version tags (e.g., `v1.0.0`) → tagged with version
-- Manual workflow dispatch
-
-To manually trigger a build:
-1. Go to GitHub Actions tab
-2. Select "Docker Image Publishing" workflow
-3. Click "Run workflow"
+See the [deployment checklist](backend/docs/PRODUCTION_DEPLOYMENT_CHECKLIST.md) for additional release checks.

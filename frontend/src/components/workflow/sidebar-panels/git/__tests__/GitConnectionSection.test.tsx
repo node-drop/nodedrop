@@ -1,340 +1,116 @@
-/**
- * GitConnectionSection Component Tests
- * 
- * Tests for the Git connection management component.
- * 
- * Requirements: 1.1, 1.2, 1.3, 1.5, 5.1, 5.4
- */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import '@testing-library/jest-dom/vitest'
+import { MemoryRouter } from 'react-router'
 import { GitConnectionSection } from '../GitConnectionSection'
-import type { GitRepositoryInfo } from '../../../../services/git.service'
 
-// Mock the git store
-const mockConnectRepository = vi.fn()
-const mockDisconnectRepository = vi.fn()
-
-vi.mock('../../../../stores/git', () => ({
-  useGitStore: vi.fn(() => ({
-    connectRepository: mockConnectRepository,
-    disconnectRepository: mockDisconnectRepository,
-    isConnecting: false,
-    connectionError: null,
-  })),
+const api = vi.hoisted(() => ({
+  connectRepository: vi.fn(), disconnectRepository: vi.fn(), list: vi.fn(),
+  isConnecting: false, connectionError: null as string | null,
+}))
+vi.mock('@/stores/git', () => ({ useGitStore: () => api }))
+vi.mock('@/services/git.service', () => ({
+  GitService: class { getGitCredentials = api.list },
 }))
 
-describe('GitConnectionSection', () => {
+const saved = { id: 'key-1', name: 'Test source', type: 'github' }
+const expired = { ...saved, id: 'old', expiresAt: '2020-01-01T00:00:00Z' }
+const url = 'https://github.com/user/repo.git'
+const info = { workflowId: 'flow', repositoryUrl: url, branch: 'main', connected: true,
+  lastSyncAt: new Date('2024-01-01T12:00:00Z'), lastCommitHash: 'abc123', unpushedCommits: 2 }
+
+async function open(connected = false, readOnly = false) {
+  render(<MemoryRouter><GitConnectionSection workflowId="flow"
+    connected={connected} repositoryInfo={connected ? info : undefined} readOnly={readOnly} /></MemoryRouter>)
+  await waitFor(() => expect(api.list).toHaveBeenCalled())
+}
+const submit = () => screen.getByRole('button', { name: 'Connect Repository' })
+const repository = () => screen.getByLabelText(/Repository URL/)
+const fill = (value: string) => fireEvent.change(repository(), { target: { value } })
+
+describe('Git connection using saved credentials', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    api.list.mockResolvedValue([saved])
+    api.isConnecting = false
+    api.connectionError = null
   })
+  afterEach(() => { vi.restoreAllMocks() })
 
-  describe('Not Connected State', () => {
-    it('should render connection form when not connected', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      expect(screen.getByText('Connect to Git Repository')).toBeInTheDocument()
-      expect(screen.getByLabelText(/Repository URL/)).toBeInTheDocument()
-      expect(screen.getByLabelText(/Branch/)).toBeInTheDocument()
-      expect(screen.getByLabelText(/Git Provider/)).toBeInTheDocument()
-      expect(screen.getByLabelText(/Authentication Method/)).toBeInTheDocument()
-      expect(screen.getByLabelText(/Personal Access Token/)).toBeInTheDocument()
+  it('uses a saved credential and never requests a raw token', async () => {
+    await open()
+    expect(repository()).toBeVisible()
+    expect(screen.queryByLabelText(/access token/i)).not.toBeInTheDocument()
+    expect(submit()).toBeEnabled()
+  })
+  it('requires a URL', async () => {
+    await open()
+    fireEvent.click(submit())
+    expect(screen.getByText('Repository URL is required')).toBeVisible()
+    expect(api.connectRepository).not.toHaveBeenCalled()
+  })
+  for (const bad of ['invalid', 'https://user:example@example.com/repo.git', 'file:///local']) {
+    it('rejects invalid or embedded credentials in ' + bad, async () => {
+      await open()
+      fill(bad)
+      fireEvent.click(submit())
+      expect(screen.getByText('Invalid repository URL format')).toBeVisible()
+      expect(api.connectRepository).not.toHaveBeenCalled()
     })
-
-    it('should show validation error for empty repository URL', async () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      const connectButton = screen.getByRole('button', { name: /Connect Repository/ })
-      fireEvent.click(connectButton)
-
-      await waitFor(() => {
-        expect(screen.getByText('Repository URL is required')).toBeInTheDocument()
-      })
-
-      expect(mockConnectRepository).not.toHaveBeenCalled()
-    })
-
-    it('should show validation error for empty token', async () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      const urlInput = screen.getByLabelText(/Repository URL/)
-      fireEvent.change(urlInput, { target: { value: 'https://github.com/user/repo.git' } })
-
-      const connectButton = screen.getByRole('button', { name: /Connect Repository/ })
-      fireEvent.click(connectButton)
-
-      await waitFor(() => {
-        expect(screen.getByText('Access token is required')).toBeInTheDocument()
-      })
-
-      expect(mockConnectRepository).not.toHaveBeenCalled()
-    })
-
-    it('should show validation error for invalid URL format', async () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      const urlInput = screen.getByLabelText(/Repository URL/)
-      fireEvent.change(urlInput, { target: { value: 'not-a-valid-url' } })
-
-      const tokenInput = screen.getByLabelText(/Personal Access Token/)
-      fireEvent.change(tokenInput, { target: { value: 'test-token' } })
-
-      const connectButton = screen.getByRole('button', { name: /Connect Repository/ })
-      fireEvent.click(connectButton)
-
-      await waitFor(() => {
-        expect(screen.getByText('Invalid repository URL format')).toBeInTheDocument()
-      })
-
-      expect(mockConnectRepository).not.toHaveBeenCalled()
-    })
-
-    it('should call connectRepository with correct config on valid submission', async () => {
-      mockConnectRepository.mockResolvedValue(undefined)
-
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      // Fill in the form
-      const urlInput = screen.getByLabelText(/Repository URL/)
-      fireEvent.change(urlInput, { target: { value: 'https://github.com/user/repo.git' } })
-
-      const branchInput = screen.getByLabelText(/Branch/)
-      fireEvent.change(branchInput, { target: { value: 'develop' } })
-
-      const tokenInput = screen.getByLabelText(/Personal Access Token/)
-      fireEvent.change(tokenInput, { target: { value: 'ghp_test_token_123' } })
-
-      const connectButton = screen.getByRole('button', { name: /Connect Repository/ })
-      fireEvent.click(connectButton)
-
-      await waitFor(() => {
-        expect(mockConnectRepository).toHaveBeenCalledWith('test-workflow', {
-          repositoryUrl: 'https://github.com/user/repo.git',
-          branch: 'develop',
-          credentials: {
-            type: 'personal_access_token',
-            token: 'ghp_test_token_123',
-            provider: 'github',
-          },
-        })
-      })
-    })
-
-    it('should toggle token visibility when eye icon is clicked', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      const tokenInput = screen.getByLabelText(/Personal Access Token/) as HTMLInputElement
-      expect(tokenInput.type).toBe('password')
-
-      // Find and click the eye button
-      const eyeButtons = screen.getAllByRole('button')
-      const eyeButton = eyeButtons.find(btn => btn.querySelector('svg'))
-      
-      if (eyeButton) {
-        fireEvent.click(eyeButton)
-        expect(tokenInput.type).toBe('text')
-
-        fireEvent.click(eyeButton)
-        expect(tokenInput.type).toBe('password')
-      }
-    })
-
-    it('should display connection error from store', () => {
-      const { useGitStore } = require('../../../../stores/git')
-      useGitStore.mockReturnValue({
-        connectRepository: mockConnectRepository,
-        disconnectRepository: mockDisconnectRepository,
-        isConnecting: false,
-        connectionError: 'Invalid credentials',
-      })
-
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      expect(screen.getByText('Invalid credentials')).toBeInTheDocument()
-    })
-
-    it('should disable form inputs when connecting', () => {
-      const { useGitStore } = require('../../../../stores/git')
-      useGitStore.mockReturnValue({
-        connectRepository: mockConnectRepository,
-        disconnectRepository: mockDisconnectRepository,
-        isConnecting: true,
-        connectionError: null,
-      })
-
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-        />
-      )
-
-      expect(screen.getByLabelText(/Repository URL/)).toBeDisabled()
-      expect(screen.getByLabelText(/Branch/)).toBeDisabled()
-      expect(screen.getByLabelText(/Personal Access Token/)).toBeDisabled()
-      expect(screen.getByRole('button', { name: /Connecting.../ })).toBeDisabled()
-    })
-
-    it('should disable form when readOnly is true', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={false}
-          readOnly={true}
-        />
-      )
-
-      expect(screen.getByLabelText(/Repository URL/)).toBeDisabled()
-      expect(screen.getByLabelText(/Branch/)).toBeDisabled()
-      expect(screen.getByLabelText(/Personal Access Token/)).toBeDisabled()
-      expect(screen.getByRole('button', { name: /Connect Repository/ })).toBeDisabled()
+  }
+  it('selects a usable credential, trims the URL and sends only the credential ID', async () => {
+    api.list.mockResolvedValue([expired, saved])
+    await open()
+    fill(' ' + url + ' ')
+    fireEvent.click(submit())
+    expect(api.connectRepository).toHaveBeenCalledWith('flow', {
+      repositoryUrl: url, branch: 'main', credentialId: saved.id,
     })
   })
-
-  describe('Connected State', () => {
-    const mockRepositoryInfo: GitRepositoryInfo = {
-      workflowId: 'test-workflow',
-      repositoryUrl: 'https://github.com/user/repo.git',
-      branch: 'main',
-      connected: true,
-      lastSyncAt: new Date('2024-01-01T12:00:00Z'),
-      lastCommitHash: 'abc123',
-      unpushedCommits: 2,
+  it('blocks expired credentials', async () => {
+    api.list.mockResolvedValue([expired])
+    await open()
+    expect(submit()).toBeDisabled()
+  })
+  it('provides a path to set up a missing credential', async () => {
+    api.list.mockResolvedValue([])
+    await open()
+    expect(await screen.findByText('Create Git Credential')).toBeVisible()
+    expect(submit()).toBeDisabled()
+  })
+  it('displays the connection error', async () => {
+    api.connectionError = 'Connection refused'
+    await open()
+    expect(screen.getByText('Connection refused')).toBeVisible()
+  })
+  it('blocks parallel submissions while connecting', async () => {
+    api.isConnecting = true
+    await open()
+    expect(repository()).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Connecting/ })).toBeDisabled()
+  })
+  it('prevents read-only connections', async () => {
+    await open(false, true)
+    expect(repository()).toBeDisabled()
+    expect(submit()).toBeDisabled()
+  })
+  it('renders the connected branch, last sync and outstanding changes', async () => {
+    await open(true)
+    for (const label of ['Connected Repository', 'Successfully connected to repository', url, 'main', '2 commits', 'Last Sync']) {
+      expect(screen.getByText(label)).toBeVisible()
     }
-
-    it('should render repository information when connected', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-        />
-      )
-
-      expect(screen.getByText('Connected Repository')).toBeInTheDocument()
-      expect(screen.getByText('Successfully connected to repository')).toBeInTheDocument()
-      expect(screen.getByText('https://github.com/user/repo.git')).toBeInTheDocument()
-      expect(screen.getByText('main')).toBeInTheDocument()
-      expect(screen.getByText('2 commits')).toBeInTheDocument()
-    })
-
-    it('should display last sync time when available', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-        />
-      )
-
-      expect(screen.getByText('Last Sync')).toBeInTheDocument()
-    })
-
-    it('should show disconnect button when not readOnly', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-        />
-      )
-
-      expect(screen.getByRole('button', { name: /Disconnect Repository/ })).toBeInTheDocument()
-    })
-
-    it('should not show disconnect button when readOnly', () => {
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-          readOnly={true}
-        />
-      )
-
-      expect(screen.queryByRole('button', { name: /Disconnect Repository/ })).not.toBeInTheDocument()
-    })
-
-    it('should call disconnectRepository with confirmation on disconnect', async () => {
-      // Mock window.confirm
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-      mockDisconnectRepository.mockResolvedValue(undefined)
-
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-        />
-      )
-
-      const disconnectButton = screen.getByRole('button', { name: /Disconnect Repository/ })
-      fireEvent.click(disconnectButton)
-
-      await waitFor(() => {
-        expect(confirmSpy).toHaveBeenCalled()
-        expect(mockDisconnectRepository).toHaveBeenCalledWith('test-workflow')
-      })
-
-      confirmSpy.mockRestore()
-    })
-
-    it('should not disconnect if user cancels confirmation', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-
-      render(
-        <GitConnectionSection
-          workflowId="test-workflow"
-          connected={true}
-          repositoryInfo={mockRepositoryInfo}
-        />
-      )
-
-      const disconnectButton = screen.getByRole('button', { name: /Disconnect Repository/ })
-      fireEvent.click(disconnectButton)
-
-      await waitFor(() => {
-        expect(confirmSpy).toHaveBeenCalled()
-      })
-
-      expect(mockDisconnectRepository).not.toHaveBeenCalled()
-      confirmSpy.mockRestore()
-    })
   })
+  it('does not expose disconnect or edit to readers', async () => {
+    await open(true, true)
+    expect(screen.queryByRole('button', { name: /Disconnect|Edit Credentials/ })).not.toBeInTheDocument()
+  })
+  for (const approved of [true, false]) {
+    it('honors disconnect confirmation ' + approved, async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(approved)
+      await open(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+      expect(confirm).toHaveBeenCalledTimes(1)
+      if (approved) expect(api.disconnectRepository).toHaveBeenCalledWith('flow')
+      else expect(api.disconnectRepository).not.toHaveBeenCalled()
+    })
+  }
 })

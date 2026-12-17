@@ -1,3 +1,5 @@
+import { persistWorkflow } from '@/hooks/workflow/persistWorkflow'
+import { toast } from 'sonner'
 import { NodeIcon } from '@/components/workflow/components/NodeIcon'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -399,62 +401,16 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
       const { userService } = await import('@/services/user')
       const preferences = await userService.getPreferences()
       
-      if (preferences.autoSave?.saveOnExecute && preferences.autoSave?.enabled) {
-        const { isDirty, isTitleDirty } = useWorkflowStore.getState()
-        
-        if (isDirty || isTitleDirty) {
-          console.log('[WorkflowControls] Saving before execution...')
-          
-          // Import workflowService directly instead of using the hook
-          const { workflowService } = await import('@/services')
-          const { setWorkflow, setDirty, saveTitle } = useWorkflowStore.getState()
-          const { user } = await import('@/stores').then(m => m.useAuthStore.getState())
-          
-          if (workflow && user) {
-            try {
-              // Save title changes first if needed
-              if (isTitleDirty) {
-                saveTitle()
-              }
-
-              // Build workflow data
-              const { extractTriggersFromNodes } = await import('@nodedrop/utils')
-              const { useNodeTypes } = await import('@/stores')
-              const activeNodeTypes = useNodeTypes().activeNodeTypes
-              
-              const triggers = extractTriggersFromNodes(workflow.nodes, activeNodeTypes)
-              const workflowData = {
-                name: workflow.name,
-                description: workflow.description,
-                nodes: workflow.nodes,
-                connections: workflow.connections,
-                triggers: triggers,
-                settings: workflow.settings,
-                active: workflow.active,
-                category: workflow.category || undefined,
-                tags: workflow.tags,
-                teamId: workflow.teamId !== undefined && workflow.teamId !== null ? workflow.teamId : undefined,
-              }
-
-              const isNewWorkflow = workflow.id === 'new' || !workflow.id
-              
-              // Save workflow
-              const savedWorkflow = isNewWorkflow
-                ? await workflowService.createWorkflow(workflowData)
-                : await workflowService.updateWorkflow(workflow.id, workflowData)
-
-              setWorkflow(savedWorkflow)
-              setDirty(false)
-              
-              console.log('[WorkflowControls] Saved successfully before execution')
-            } catch (error) {
-              console.error('[WorkflowControls] Failed to save before execution:', error)
-              // Continue with execution anyway
-            }
-          }
+      const current = useWorkflowStore.getState()
+      if (current.workflow?.id !== workflow.id) return
+      if (preferences.autoSave?.saveOnExecute && preferences.autoSave.enabled &&
+          (current.isDirty || current.isTitleDirty)) {
+        if (!(await persistWorkflow(true))) {
+          toast.error('The workflow changed while saving. Review your edits and run again.')
+          return
         }
       }
-      
+
       // Execute the workflow using the workflow store's executeNode method
       const { executeNode } = useWorkflowStore.getState()
       await executeNode(triggerNodeId || workflow.nodes.find(n => 
@@ -462,7 +418,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
         ['manual-trigger', 'webhook-trigger', 'schedule-trigger', 'workflow-called', 'error-trigger'].includes(n.type)
       )?.id || '', undefined, 'workflow')
     } catch (error) {
-      console.error('Failed to execute workflow:', error)
+      toast.error(error instanceof Error ? error.message : 'Failed to execute workflow')
     }
   }
 

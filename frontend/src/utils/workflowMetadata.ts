@@ -165,7 +165,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata",
       message: "Metadata is required",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_MISSING,
     });
     return errors;
   }
@@ -175,7 +175,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.title",
       message: "Title is required",
-      code: ErrorCodes.TITLE_EMPTY,
+      code: ErrorCodes.METADATA_TITLE_EMPTY,
     });
   }
 
@@ -183,7 +183,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.title",
       message: "Title must be 200 characters or less",
-      code: ErrorCodes.TITLE_TOO_LONG,
+      code: ErrorCodes.METADATA_TITLE_TOO_LONG,
     });
   }
 
@@ -191,7 +191,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.lastTitleUpdate",
       message: "Last title update timestamp is required",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_LAST_TITLE_UPDATE_MISSING,
     });
   }
 
@@ -199,7 +199,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.exportVersion",
       message: "Export version is required",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_EXPORT_VERSION_MISSING,
     });
   }
 
@@ -207,7 +207,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.schemaVersion",
       message: "Schema version is required",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_SCHEMA_VERSION_MISSING,
     });
   }
 
@@ -219,7 +219,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.version",
       message: "Version must be a positive integer",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_VERSION_INVALID,
     });
   }
 
@@ -229,7 +229,7 @@ export function validateMetadata(
       errors.push({
         field: "metadata.tags",
         message: "Tags must be an array",
-        code: ErrorCodes.VALIDATION_ERROR,
+        code: ErrorCodes.METADATA_TAGS_INVALID,
       });
     } else {
       metadata.tags.forEach((tag, index) => {
@@ -237,13 +237,13 @@ export function validateMetadata(
           errors.push({
             field: `metadata.tags[${index}]`,
             message: "Tag must be a string",
-            code: ErrorCodes.VALIDATION_ERROR,
+            code: ErrorCodes.METADATA_TAG_INVALID,
           });
         } else if (tag.length > 50) {
           errors.push({
             field: `metadata.tags[${index}]`,
             message: "Tag must be 50 characters or less",
-            code: ErrorCodes.VALIDATION_ERROR,
+            code: ErrorCodes.METADATA_TAG_TOO_LONG,
           });
         }
       });
@@ -258,7 +258,7 @@ export function validateMetadata(
     errors.push({
       field: "metadata.customProperties",
       message: "Custom properties must be an object",
-      code: ErrorCodes.VALIDATION_ERROR,
+      code: ErrorCodes.METADATA_CUSTOM_PROPERTIES_INVALID,
     });
   }
 
@@ -347,7 +347,7 @@ export function removeCustomProperty(
   modifiedBy?: string
 ): Workflow {
   const currentCustomProperties = workflow.metadata?.customProperties || {};
-  const { [key]: removed, ...remainingProperties } = currentCustomProperties;
+  const { [key]: _removed, ...remainingProperties } = currentCustomProperties;
 
   const updatedMetadata = updateMetadata(
     workflow.metadata,

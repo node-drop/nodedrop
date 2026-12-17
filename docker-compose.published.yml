@@ -1,15 +1,15 @@
 services:
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     container_name: node-drop-postgres
     environment:
       POSTGRES_DB: node_drop
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d node_drop"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -35,10 +35,21 @@ services:
     environment:
       - NODE_ENV=production
       - DOCKER_ENV=true
-      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/node_drop
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/node_drop
       - REDIS_URL=redis://redis:6379
       - JWT_SECRET=${JWT_SECRET}
-      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      - FRONTEND_URL=${PUBLIC_URL:-http://localhost:5678}
+      - BETTER_AUTH_URL=${PUBLIC_URL:-http://localhost:5678}
+      - CORS_ORIGIN=${PUBLIC_URL:-http://localhost:5678}
+      - TRUSTED_PROXY_HOST=${TRUSTED_PROXY_HOST:-}
+      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-false}
+      - CREDENTIAL_ENCRYPTION_KEY=${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-}
       - PORT=5678
       - NODE_OPTIONS=--max-old-space-size=2048
       - CONTAINER_NAME=node-drop
@@ -48,10 +59,9 @@ services:
       - EXECUTION_STATE_TTL=${EXECUTION_STATE_TTL:-86400}
       - EXECUTION_COMPLETION_TTL=${EXECUTION_COMPLETION_TTL:-3600}
     volumes:
-      - custom_nodes_data:/app/custom-nodes
-      - temp_data:/app/temp
-      - logs_data:/app/logs
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - custom_nodes_data:/app/backend/custom-nodes
+      - temp_data:/app/backend/temp
+      - logs_data:/app/backend/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,14 +69,12 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5678/api/health"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5678/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
-    # Note: Running as root to access Docker socket for updates
-    # If you don't need in-app updates, you can use: user: "1001:1001"
-    # and remove the Docker socket mount
+    user: "1001:1001"
     deploy:
       resources:
         limits:

@@ -7,7 +7,7 @@
  * - Generating embeddings for nodes (background)
  */
 
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { nodeTypes } from "../db/schema/nodes";
 import { NodeEmbeddingService } from "../modules/ai/services/NodeEmbeddingService";
@@ -37,10 +37,10 @@ export async function initializeNodeSystems(
     await registerNewNodes(nodeService);
 
     // Step 4: Generate embeddings in background (non-blocking)
-    generateMissingEmbeddings(nodeService);
+    if (process.env.GENERATE_NODE_EMBEDDINGS !== "false") generateMissingEmbeddings(nodeService);
   } catch (error) {
     logger.error("❌ Failed to initialize node systems", { error });
-    // Don't throw - allow the application to start
+    throw error;
   }
 }
 
@@ -53,9 +53,9 @@ export async function initializeNodeSystems(
  * where workspace_id IS NULL
  */
 async function registerNewNodes(nodeService: NodeService): Promise<void> {
-  const nodeDefinitions = await nodeDiscovery.getAllNodeDefinitions();
+  const nodeDefinitions = (await nodeDiscovery.loadAllNodes()).map(n => n.definition);
   
-  if (nodeDefinitions.length === 0) return;
+  if (nodeDefinitions.length === 0) throw new Error("No built-in nodes discovered");
 
   // Get all existing CORE node names (workspace_id IS NULL)
   const nodeNames = nodeDefinitions.map(n => n.name);
@@ -63,7 +63,7 @@ async function registerNewNodes(nodeService: NodeService): Promise<void> {
     .select({ name: nodeTypes.name })
     .from(nodeTypes)
     .where(
-      sql`${nodeTypes.name} = ANY(${nodeNames}) AND ${nodeTypes.workspaceId} IS NULL`
+      and(inArray(nodeTypes.name, nodeNames), isNull(nodeTypes.workspaceId))
     );
   
   const existingNames = new Set(existingNodes.map(n => n.name));
@@ -83,7 +83,8 @@ async function registerNewNodes(nodeService: NodeService): Promise<void> {
     // Mark all built-in nodes as core (isCore = true)
     // No workspace context (options = undefined) means workspace_id = NULL
     const result = await nodeService.registerNode(node, true);
-    if (result.success) registered++;
+    if (!result.success) throw new Error("Registration failed for built-in node " + node.name);
+    registered++;
   }
 
   logger.info(`✅ Registered ${registered} new core nodes to database`);

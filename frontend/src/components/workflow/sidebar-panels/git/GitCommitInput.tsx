@@ -76,10 +76,8 @@ export const GitCommitInput = memo(function GitCommitInput({
     const newMessage = e.target.value
     setCommitMessage(newMessage)
     
-    // Clear validation error when user starts typing
-    if (validationError) {
-      setValidationError(null)
-    }
+    // The disabled commit button cannot surface invalid input on click.
+    setValidationError(newMessage.length ? validateMessage(newMessage) : null)
   }
 
   /**
@@ -119,7 +117,7 @@ export const GitCommitInput = memo(function GitCommitInput({
           toast.success('Workflow saved', {
             position: 'top-center',
           })
-        } catch (saveError) {
+        } catch {
           toast.error('Failed to save workflow', {
             position: 'top-center',
           })
@@ -217,6 +215,8 @@ export const GitCommitInput = memo(function GitCommitInput({
           </span>
         </div>
       </div>
+
+      {!workflow && <p role="status" className="text-xs text-muted-foreground">No workflow loaded</p>}
 
       {/* Validation error display */}
       {validationError && (

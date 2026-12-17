@@ -1,413 +1,129 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { WorkflowEditorWrapper } from '../../components/workflow/WorkflowEditor'
-import { useWorkflowStore } from '../../stores/workflow'
-import { useAuthStore } from '../../stores/auth'
+import { describe, it, expect, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { browserDownload, button, canvas, download, editor, editTitle, exampleWorkflow, mountToolbar, selectFile, toast, workflowFile } from '../support/editor'
 
-// Mock the stores
-vi.mock('../../stores/workflow')
-vi.mock('../../stores/auth')
-
-// Mock ReactFlow
-vi.mock('reactflow', () => ({
-  __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => <div data-testid="react-flow">{children}</div>,
-  ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  useNodesState: () => [[], vi.fn(), vi.fn()],
-  useEdgesState: () => [[], vi.fn(), vi.fn()],
-  addEdge: vi.fn(),
-  Controls: () => <div data-testid="controls" />,
-  MiniMap: () => <div data-testid="minimap" />,
-  Background: () => <div data-testid="background" />,
-}))
-
-// Mock other components
-vi.mock('../../components/workflow/CustomNode', () => ({
-  CustomNode: () => <div data-testid="custom-node" />
-}))
-
-vi.mock('../../components/workflow/NodePalette', () => ({
-  NodePalette: () => <div data-testid="node-palette" />
-}))
-
-vi.mock('../../components/workflow/NodeConfigPanel', () => ({
-  NodeConfigPanel: () => <div data-testid="node-config-panel" />
-}))
-
-describe('Workflow Editor Browser Compatibility Tests', () => {
-  const mockWorkflowStore = {
-    currentWorkflow: {
-      id: 'test-workflow',
-      name: 'Test Workflow',
-      description: 'Test Description',
-      userId: 'test-user',
-      nodes: [],
-      connections: [],
-      metadata: {
-        title: 'Browser Test Workflow',
-        lastTitleUpdate: new Date().toISOString(),
-        exportVersion: '1.0.0',
-      }
-    },
-    updateTitle: vi.fn(),
-    titleDirty: false,
-    setTitleDirty: vi.fn(),
-    exportWorkflow: vi.fn(),
-    importWorkflow: vi.fn(),
-    executeWorkflow: vi.fn(),
-    stopExecution: vi.fn(),
-    executionState: {
-      status: 'idle' as const,
-      progress: 0,
-      startTime: undefined,
-      endTime: undefined,
-      error: undefined,
-      executionId: undefined
-    },
-    setExecutionState: vi.fn(),
-    isExporting: false,
-    isImporting: false,
-    exportProgress: 0,
-    importProgress: 0,
-    exportError: null,
-    importError: null,
-    clearImportExportErrors: vi.fn(),
-    canUndo: false,
-    canRedo: false,
-    undo: vi.fn(),
-    redo: vi.fn(),
-    save: vi.fn(),
-    validate: vi.fn(),
-    isDirty: false,
-    isSaving: false,
-    validationErrors: [],
-  }
-
-  const mockAuthStore = {
-    user: { id: 'test-user', email: 'test@example.com' },
-    isAuthenticated: true,
-  }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    ;(useWorkflowStore as any).mockReturnValue(mockWorkflowStore)
-    ;(useAuthStore as any).mockReturnValue(mockAuthStore)
+describe('Workflow browser boundaries', () => {
+  it.each(['file.JSON', 'file.workflow', 'file.json'])('reads %s with FileReader and an empty MIME type', async name => {
+    mountToolbar()
+    const reader = vi.spyOn(FileReader.prototype, 'readAsText')
+    const file = workflowFile({}, name)
+    const input = await selectFile(file)
+    expect(input.accept).toBe('.json,.workflow')
+    await screen.findByText('Imported')
+    expect(reader.mock.calls[0][0]).toBe(file)
   })
 
-  afterEach(() => {
-    vi.clearAllMocks()
+  it('leaves the graph intact when the picker is cancelled', async () => {
+    mountToolbar()
+    const original = editor.getState().workflow
+    await selectFile()
+    expect(editor.getState().workflow).toBe(original)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
-  describe('File API Compatibility', () => {
-    it('should handle File API availability', async () => {
-      const user = userEvent.setup()
-      
-      render(<WorkflowEditorWrapper />)
-      
-      // Test File constructor availability
-      const testFile = new File(['test'], 'test.json', { type: 'application/json' })
-      expect(testFile).toBeInstanceOf(File)
-      expect(testFile.name).toBe('test.json')
-      expect(testFile.type).toBe('application/json')
-      
-      // Test file input functionality
-      const fileInput = screen.getByTestId('workflow-import-input')
-      await user.upload(fileInput, testFile)
-      
-      expect(mockWorkflowStore.importWorkflow).toHaveBeenCalledWith(testFile)
+  it('downloads a JSON blob using a connected anchor and releases its URL', async () => {
+    const { click, create, revoke } = browserDownload()
+    let filename = ''
+    click.mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.isConnected).toBe(true)
+      filename = this.download
     })
-
-    it('should handle FileReader API', async () => {
-      const user = userEvent.setup()
-      
-      // Mock FileReader
-      const mockFileReader = {
-        readAsText: vi.fn(),
-        result: '{"test": "data"}',
-        onload: null as any,
-        onerror: null as any,
-      }
-      
-      global.FileReader = vi.fn(() => mockFileReader) as any
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const testFile = new File(['{"test": "data"}'], 'test.json', { type: 'application/json' })
-      const fileInput = screen.getByTestId('workflow-import-input')
-      
-      await user.upload(fileInput, testFile)
-      
-      // Simulate FileReader onload
-      if (mockFileReader.onload) {
-        mockFileReader.onload({ target: mockFileReader } as any)
-      }
-      
-      expect(mockWorkflowStore.importWorkflow).toHaveBeenCalledWith(testFile)
-    })
-
-    it('should handle Blob API for exports', async () => {
-      const user = userEvent.setup()
-      
-      // Mock Blob constructor
-      global.Blob = vi.fn((content, options) => ({
-        size: content[0].length,
-        type: options?.type || '',
-        slice: vi.fn(),
-        stream: vi.fn(),
-        text: vi.fn().mockResolvedValue(content[0]),
-        arrayBuffer: vi.fn(),
-      })) as any
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const exportButton = screen.getByRole('button', { name: /export/i })
-      await user.click(exportButton)
-      
-      expect(mockWorkflowStore.exportWorkflow).toHaveBeenCalled()
-    })
+    mountToolbar()
+    await download()
+    await waitFor(() => expect(click).toHaveBeenCalledOnce())
+    expect(filename).toMatch(/^test_workflow_.*\.json$/)
+    expect(create.mock.calls[0][0]).toBeInstanceOf(Blob)
+    expect(create.mock.calls[0][0].type).toBe('application/json')
+    expect(revoke).toHaveBeenCalledWith(create.mock.results[0].value)
+    expect(document.querySelector('a[download]')).toBeNull()
   })
 
-  describe('URL API Compatibility', () => {
-    it('should handle URL.createObjectURL availability', async () => {
-      const user = userEvent.setup()
-      
-      // Mock URL.createObjectURL
-      const mockCreateObjectURL = vi.fn(() => 'blob:mock-url')
-      const mockRevokeObjectURL = vi.fn()
-      
-      Object.defineProperty(window.URL, 'createObjectURL', {
-        value: mockCreateObjectURL,
-        configurable: true,
-      })
-      
-      Object.defineProperty(window.URL, 'revokeObjectURL', {
-        value: mockRevokeObjectURL,
-        configurable: true,
-      })
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const exportButton = screen.getByRole('button', { name: /export/i })
-      await user.click(exportButton)
-      
-      // Should use URL.createObjectURL for modern browsers
-      await waitFor(() => {
-        expect(mockCreateObjectURL).toHaveBeenCalled()
-      })
-    })
-
-    it('should handle fallback when URL.createObjectURL is not available', async () => {
-      const user = userEvent.setup()
-      
-      // Remove URL.createObjectURL to simulate older browser
-      const originalCreateObjectURL = window.URL.createObjectURL
-      delete (window.URL as any).createObjectURL
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const exportButton = screen.getByRole('button', { name: /export/i })
-      await user.click(exportButton)
-      
-      // Should still attempt export (fallback behavior)
-      expect(mockWorkflowStore.exportWorkflow).toHaveBeenCalled()
-      
-      // Restore original method
-      window.URL.createObjectURL = originalCreateObjectURL
-    })
+  it('cleans up even when a browser blocks a download', async () => {
+    const { click, revoke } = browserDownload()
+    click.mockImplementation(() => { throw new Error('Blocked download') })
+    mountToolbar()
+    await download()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Blocked download')))
+    expect(revoke).toHaveBeenCalledOnce()
+    expect(document.querySelector('a[download]')).toBeNull()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
-  describe('Local Storage Compatibility', () => {
-    it('should handle localStorage availability', async () => {
-      const user = userEvent.setup()
-      
-      // Mock localStorage
-      const mockLocalStorage = {
-        getItem: vi.fn(),
-        setItem: vi.fn(),
-        removeItem: vi.fn(),
-        clear: vi.fn(),
-      }
-      
-      Object.defineProperty(window, 'localStorage', {
-        value: mockLocalStorage,
-        configurable: true,
-      })
-      
-      render(<WorkflowEditorWrapper />)
-      
-      // Edit title to trigger potential localStorage usage
-      const titleInput = screen.getByDisplayValue('Browser Test Workflow')
-      await user.clear(titleInput)
-      await user.type(titleInput, 'LocalStorage Test')
-      
-      // Should handle localStorage operations gracefully
-      expect(() => {
-        localStorage.setItem('test', 'value')
-      }).not.toThrow()
-    })
-
-    it('should handle localStorage quota exceeded', async () => {
-      const user = userEvent.setup()
-      
-      // Mock localStorage quota exceeded
-      const mockSetItem = vi.fn(() => {
-        throw new DOMException('QuotaExceededError')
-      })
-      
-      Object.defineProperty(window, 'localStorage', {
-        value: {
-          getItem: vi.fn(),
-          setItem: mockSetItem,
-          removeItem: vi.fn(),
-          clear: vi.fn(),
-        },
-        configurable: true,
-      })
-      
-      render(<WorkflowEditorWrapper />)
-      
-      // Should handle quota exceeded gracefully
-      expect(() => {
-        localStorage.setItem('large-data', 'x'.repeat(10000000))
-      }).toThrow('QuotaExceededError')
-    })
+  it('reports an unavailable URL API', async () => {
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = undefined })
+    mountToolbar()
+    await download()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('createObjectURL')))
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
-  describe('Event Handling Compatibility', () => {
-    it('should handle keyboard events across browsers', async () => {
-      const user = userEvent.setup()
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const titleInput = screen.getByDisplayValue('Browser Test Workflow')
-      await user.click(titleInput)
-      
-      // Test Enter key
-      await user.keyboard('{Enter}')
-      expect(mockWorkflowStore.updateTitle).toHaveBeenCalled()
-      
-      // Test Escape key
-      await user.keyboard('{Escape}')
-      // Should cancel editing (implementation dependent)
+  it('handles a read error without replacing the workflow', async () => {
+    vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
+      this.dispatchEvent(new ProgressEvent('error'))
     })
-
-    it('should handle mouse events', async () => {
-      const user = userEvent.setup()
-      
-      render(<WorkflowEditorWrapper />)
-      
-      // Test click events
-      const titleInput = screen.getByDisplayValue('Browser Test Workflow')
-      await user.click(titleInput)
-      
-      // Test double-click
-      await user.dblClick(titleInput)
-      
-      // Should handle mouse events without errors
-      expect(titleInput).toHaveFocus()
-    })
-
-    it('should handle touch events for mobile compatibility', async () => {
-      const user = userEvent.setup()
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const titleInput = screen.getByDisplayValue('Browser Test Workflow')
-      
-      // Simulate touch events
-      fireEvent.touchStart(titleInput)
-      fireEvent.touchEnd(titleInput)
-      
-      // Should handle touch events gracefully
-      expect(titleInput).toBeInTheDocument()
-    })
+    mountToolbar()
+    await selectFile(workflowFile())
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/read/i)))
+    expect(editor.getState().workflowTitle).toBe('Test Workflow')
   })
 
-  describe('Performance and Memory Management', () => {
-    it('should handle large workflow files', async () => {
-      const user = userEvent.setup()
-      
-      // Create large workflow data
-      const largeWorkflow = {
-        ...mockWorkflowStore.currentWorkflow,
-        nodes: Array(5000).fill(null).map((_, i) => ({
-          id: `node-${i}`,
-          type: 'test-node',
-          name: `Node ${i}`,
-          parameters: { data: 'x'.repeat(1000) },
-          position: { x: i % 100 * 200, y: Math.floor(i / 100) * 200 },
-          credentials: [],
-          disabled: false
-        }))
-      }
-      
-      const largeFile = new File(
-        [JSON.stringify(largeWorkflow)],
-        'large-workflow.json',
-        { type: 'application/json' }
-      )
-      
-      render(<WorkflowEditorWrapper />)
-      
-      const fileInput = screen.getByTestId('workflow-import-input')
-      
-      // Should handle large files without crashing
-      await user.upload(fileInput, largeFile)
-      
-      expect(mockWorkflowStore.importWorkflow).toHaveBeenCalledWith(largeFile)
-    })
-
-    it('should handle memory cleanup on unmount', () => {
-      const { unmount } = render(<WorkflowEditorWrapper />)
-      
-      // Should unmount without memory leaks
-      expect(() => unmount()).not.toThrow()
-    })
+  it('accepts a graph with many nodes below the size limit', async () => {
+    const nodes = Array.from({ length: 500 }, (_, i) => ({ ...exampleWorkflow().nodes[0], id: String(i) }))
+    mountToolbar()
+    await selectFile(workflowFile({ nodes }))
+    await screen.findByText('Imported')
+    expect(editor.getState().workflow?.nodes).toHaveLength(500)
   })
 
-  describe('Error Boundary Compatibility', () => {
-    it('should handle component errors gracefully', () => {
-      // Mock console.error to avoid test noise
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-      
-      // Force an error in a child component
-      const ErrorComponent = () => {
-        throw new Error('Test error')
-      }
-      
-      // Should handle errors without crashing the entire app
-      expect(() => {
-        render(<ErrorComponent />)
-      }).toThrow('Test error')
-      
-      consoleSpy.mockRestore()
-    })
+  it.each(['ctrlKey', 'metaKey'])('opens a node picker at the viewport center with %s + K', modifier => {
+    const screenToFlowPosition = vi.fn(() => ({ x: 30, y: 80 }))
+    const setNodes = vi.fn()
+    canvas.setState({ reactFlowInstance: { screenToFlowPosition, setNodes } })
+    const { unmount } = mountToolbar()
+    const event = { key: 'k', [modifier]: true }
+    fireEvent.keyDown(document, { ...event, shiftKey: true })
+    expect(setNodes).not.toHaveBeenCalled()
+    fireEvent.keyDown(document, event)
+    expect(screenToFlowPosition).toHaveBeenCalledWith({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    expect(setNodes.mock.calls[0][0]([])[0]).toMatchObject({ type: 'node-selector', position: { x: 30, y: 80 } })
+    unmount()
+    fireEvent.keyDown(document, event)
+    expect(setNodes).toHaveBeenCalledOnce()
   })
 
-  describe('Accessibility Compatibility', () => {
-    it('should support keyboard navigation', async () => {
-      const user = userEvent.setup()
-      
-      render(<WorkflowEditorWrapper />)
-      
-      // Test tab navigation
-      await user.tab()
-      
-      // Should have focusable elements
-      const focusedElement = document.activeElement
-      expect(focusedElement).toBeInTheDocument()
-    })
+  it('keeps title editing usable without local storage writes', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Quota', 'QuotaExceededError') })
+    mountToolbar()
+    editTitle('Working draft')
+    expect(button('Working draft')).toBeVisible()
+  })
 
-    it('should support screen readers', () => {
-      render(<WorkflowEditorWrapper />)
-      
-      // Check for ARIA labels and roles
-      const titleInput = screen.getByDisplayValue('Browser Test Workflow')
-      expect(titleInput).toHaveAttribute('aria-label')
-      
-      const exportButton = screen.getByRole('button', { name: /export/i })
-      expect(exportButton).toHaveAttribute('role', 'button')
-    })
+  it('supports a touch followed by a click on the title', () => {
+    mountToolbar()
+    const title = button('Test Workflow')
+    fireEvent.touchStart(title)
+    fireEvent.touchEnd(title)
+    fireEvent.click(title)
+    expect(screen.getByRole('textbox', { name: 'Workflow title' })).toHaveFocus()
+  })
+
+  it('exposes keyboard-focusable title and activation buttons', () => {
+    mountToolbar()
+    for (const name of ['Test Workflow', 'Inactive', 'Workflow actions', 'Save options']) {
+      const control = button(name)
+      expect(control.tabIndex).toBe(0)
+      expect(control).toHaveAccessibleName(name)
+    }
+  })
+
+  it('shows a single named confirmation for an unsaved draft', async () => {
+    editor.setState({ isDirty: true })
+    mountToolbar()
+    await selectFile(workflowFile())
+    const dialog = await screen.findByRole('dialog', { name: 'Import Workflow' })
+    expect(dialog).toHaveAccessibleDescription(/unsaved changes/)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(editor.getState().isDirty).toBe(true)
   })
 })

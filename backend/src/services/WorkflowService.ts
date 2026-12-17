@@ -6,25 +6,17 @@
 
 import { WorkflowServiceDrizzle } from './WorkflowService.drizzle';
 import { logger } from '../utils/logger';
-import { AppError } from "../middleware/errorHandler";
+
 import {
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
   WorkflowQueryRequest,
 } from "../types/api";
-import {
-  getTriggerService,
-  isTriggerServiceInitialized,
-} from "./triggerServiceSingleton";
-import { validateWorkflow } from "../utils/workflowValidator";
-import { prepareTriggersForSave } from "../utils/triggerUtils";
 
-interface WorkflowFilters {
-  search?: string;
-  tags?: string[];
-  createdAfter?: Date;
-  createdBefore?: Date;
-}
+
+
+
+
 
 /**
  * Options for workspace-scoped queries
@@ -37,8 +29,8 @@ interface WorkspaceQueryOptions {
 export interface IWorkflowService {
   createWorkflow(userId: string, data: CreateWorkflowRequest, options?: WorkspaceQueryOptions): Promise<any>;
   getWorkflow(id: string, userId?: string, options?: WorkspaceQueryOptions): Promise<any>;
-  updateWorkflow(id: string, userId: string, data: UpdateWorkflowRequest): Promise<any>;
-  deleteWorkflow(id: string, userId: string): Promise<any>;
+  updateWorkflow(id: string, userId: string, data: UpdateWorkflowRequest, options?: WorkspaceQueryOptions): Promise<any>;
+  deleteWorkflow(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<any>;
   listWorkflows(userId: string, query: WorkflowQueryRequest, options?: WorkspaceQueryOptions): Promise<any>;
   searchWorkflows(userId: string, filters: any, options?: WorkspaceQueryOptions): Promise<any>;
   duplicateWorkflow(id: string, userId: string, newName?: string, options?: WorkspaceQueryOptions): Promise<any>;

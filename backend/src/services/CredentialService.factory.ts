@@ -20,14 +20,13 @@ export interface ICredentialService {
     expiresAt?: Date,
     options?: any
   ): Promise<any>;
-  getCredential(id: string, userId: string): Promise<any>;
-  getCredentialById(id: string): Promise<any>;
+  getCredential(id: string, userId: string, options?: { workspaceId: string }): Promise<any>;
   getCredentials(userId: string, type?: string, options?: any): Promise<any>;
   updateCredential(id: string, userId: string, updates: any): Promise<any>;
   deleteCredential(id: string, userId: string): Promise<void>;
-  getCredentialForExecution(credentialId: string, userId: string): Promise<any>;
+  getCredentialForExecution(credentialId: string, userId: string, workspaceId?: string): Promise<any>;
   testCredential(type: string, data: any): Promise<any>;
-  getExpiringCredentials(userId: string, warningDays?: number): Promise<any>;
+  getExpiringCredentials(userId: string, warningDays?: number, options?: { workspaceId: string }): Promise<any>;
   rotateCredential(id: string, userId: string, newData: any): Promise<any>;
   getCredentialTypes(): any[];
   getCredentialType(type: string): any;
@@ -68,7 +67,7 @@ export interface ICredentialService {
     teamId: string,
     newPermission: string
   ): Promise<any>;
-  getSharedCredentials(userId: string): Promise<any>;
+  getSharedCredentials(userId: string, options?: { workspaceId: string }): Promise<any>;
 }
 
 /**

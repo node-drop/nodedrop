@@ -68,16 +68,18 @@ export function LogsTabContent({ executionLogs, isActive, onClearLogs }: LogsTab
           return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
         case 'time-asc':
           return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-        case 'node-asc':
+        case 'node-asc': {
           if (!a.nodeId && !b.nodeId) return 0
           if (!a.nodeId) return 1
           if (!b.nodeId) return -1
           const nameA = getNodeDisplayName(a.nodeId)
           const nameB = getNodeDisplayName(b.nodeId)
           return nameA.localeCompare(nameB)
-        case 'level-desc':
+        }
+        case 'level-desc': {
           const levelPriority = { error: 3, warn: 2, info: 1, debug: 0 }
           return levelPriority[b.level] - levelPriority[a.level]
+        }
         default:
           return 0
       }

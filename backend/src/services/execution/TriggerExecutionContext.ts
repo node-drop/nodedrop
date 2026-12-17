@@ -222,7 +222,7 @@ export class TriggerImpactAnalyzer {
     }
 
     let totalOverlapNodes = 0;
-    let totalNodes = targetContext.affectedNodes.size;
+    const totalNodes = targetContext.affectedNodes.size;
 
     for (const otherContext of otherContexts) {
       const sharedNodes = this.getSharedNodes(targetContext, otherContext);

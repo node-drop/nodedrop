@@ -104,7 +104,7 @@ interface GitStore {
 
   // Actions - Push/Pull Operations
   push: (workflowId: string, options?: PushOptions) => Promise<void>;
-  pull: (workflowId: string, options?: PullOptions) => Promise<void>;
+  pull: (workflowId: string, options?: PullOptions) => Promise<PullResult>;
   sync: (workflowId: string) => Promise<void>;
 
   // Actions - Conflict Resolution
@@ -648,6 +648,7 @@ export const useGitStore = createWithEqualityFn<GitStore>()(
           if (!result.success) {
             throw new Error(result.error || 'Pull failed');
           }
+          return result;
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Failed to pull changes';
           set({
@@ -669,16 +670,11 @@ export const useGitStore = createWithEqualityFn<GitStore>()(
        * Requirements: 3.1, 7.1
        */
       sync: async (workflowId: string) => {
-        try {
-          // First pull changes
-          await get().pull(workflowId);
-
-          // Then push local commits
-          await get().push(workflowId);
-        } catch (error) {
-          // Error already set by pull or push
-          throw error;
+        const result = await get().pull(workflowId);
+        if (result.conflicts || get().hasConflicts) {
+          throw new Error('Resolve conflicts before pushing changes');
         }
+        await get().push(workflowId);
       },
 
       // Conflict Resolution Actions

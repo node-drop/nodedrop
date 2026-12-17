@@ -107,7 +107,7 @@ export const JsonNode: NodeDefinition = {
     },
   ],
   execute: async function (
-    inputData: NodeInputData
+    _inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
     const mode = (await this.getNodeParameter("mode")) as string;
 

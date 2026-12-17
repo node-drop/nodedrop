@@ -4,7 +4,8 @@ import {
   workflowEnvironmentDeployments,
   workflows,
 } from "../db/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { workflowScope } from "./execution/ExecutionAccess";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import {
   CreateEnvironmentInput,
   DeployEnvironmentInput,
@@ -26,6 +27,19 @@ import { AppError } from "../utils/errors";
  * Handles deployment, promotion, rollback, and comparison of workflows across environments
  */
 export class WorkflowEnvironmentServiceDrizzle {
+  constructor(private readonly workspaceId: string) {
+    if (!workspaceId) throw new AppError("Workspace required", 403);
+  }
+
+  private scope(workflowId: string, userId: string, write = false) {
+    return and(eq(workflows.id, workflowId), workflowScope(userId, this.workspaceId, write));
+  }
+
+  private writableEnvironment(workflowId: string, userId: string) {
+    return inArray(workflowEnvironments.workflowId,
+      db.select({ id: workflows.id }).from(workflows).where(this.scope(workflowId, userId, true)));
+  }
+
   /**
    * Get all environments for a workflow
    */
@@ -75,12 +89,12 @@ export class WorkflowEnvironmentServiceDrizzle {
     const { workflowId, environment, version, deploymentNote } = input;
 
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     // Check if environment already exists
     const existing = await db.query.workflowEnvironments.findFirst({
       where: and(
-        eq(workflowEnvironments.workflowId, workflowId),
+        this.writableEnvironment(workflowId, userId),
         eq(workflowEnvironments.environment, environment)
       ),
     });
@@ -94,7 +108,7 @@ export class WorkflowEnvironmentServiceDrizzle {
 
     // Get current workflow state
     const workflow = await db.query.workflows.findFirst({
-      where: eq(workflows.id, workflowId),
+      where: this.scope(workflowId, userId, true),
     });
 
     if (!workflow) {
@@ -151,11 +165,11 @@ export class WorkflowEnvironmentServiceDrizzle {
     } = input;
 
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     // Get current workflow state
     const workflow = await db.query.workflows.findFirst({
-      where: eq(workflows.id, workflowId),
+      where: this.scope(workflowId, userId, true),
     });
 
     if (!workflow) {
@@ -165,7 +179,7 @@ export class WorkflowEnvironmentServiceDrizzle {
     // Get existing environment
     const existingEnv = await db.query.workflowEnvironments.findFirst({
       where: and(
-        eq(workflowEnvironments.workflowId, workflowId),
+        this.writableEnvironment(workflowId, userId),
         eq(workflowEnvironments.environment, environment)
       ),
     });
@@ -194,7 +208,7 @@ export class WorkflowEnvironmentServiceDrizzle {
         deploymentNote:
           deploymentNote || `Updated from workflow (v${newVersion})`,
       })
-      .where(eq(workflowEnvironments.id, existingEnv.id))
+      .where(and(eq(workflowEnvironments.id, existingEnv.id), this.writableEnvironment(workflowId, userId)))
       .returning();
 
     // Create deployment record
@@ -228,12 +242,12 @@ export class WorkflowEnvironmentServiceDrizzle {
     } = input;
 
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     // Get source environment
     const source = await db.query.workflowEnvironments.findFirst({
       where: and(
-        eq(workflowEnvironments.workflowId, workflowId),
+        this.writableEnvironment(workflowId, userId),
         eq(workflowEnvironments.environment, sourceEnvironment)
       ),
     });
@@ -251,7 +265,7 @@ export class WorkflowEnvironmentServiceDrizzle {
     // Check if target environment exists
     const existingTarget = await db.query.workflowEnvironments.findFirst({
       where: and(
-        eq(workflowEnvironments.workflowId, workflowId),
+        this.writableEnvironment(workflowId, userId),
         eq(workflowEnvironments.environment, targetEnvironment)
       ),
     });
@@ -279,7 +293,7 @@ export class WorkflowEnvironmentServiceDrizzle {
             ? EnvironmentStatus.ACTIVE
             : EnvironmentStatus.INACTIVE,
         })
-        .where(eq(workflowEnvironments.id, existingTarget.id))
+        .where(and(eq(workflowEnvironments.id, existingTarget.id), this.writableEnvironment(workflowId, userId)))
         .returning();
       targetEnv = updated;
     } else {
@@ -363,28 +377,18 @@ export class WorkflowEnvironmentServiceDrizzle {
     const { deploymentId, deploymentNote } = input;
 
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     // Get deployment record with environment
     const deployment = await db.query.workflowEnvironmentDeployments.findFirst({
-      where: eq(workflowEnvironmentDeployments.id, deploymentId),
+      where: and(eq(workflowEnvironmentDeployments.id, deploymentId),
+        inArray(workflowEnvironmentDeployments.environmentId, db.select({ id: workflowEnvironments.id })
+          .from(workflowEnvironments).where(and(this.writableEnvironment(workflowId, userId),
+            eq(workflowEnvironments.environment, environment))))),
       with: { environment: true },
     });
 
-    if (!deployment) {
-      throw new AppError("Deployment record not found", 404);
-    }
-
-    if (deployment.environment.workflowId !== workflowId) {
-      throw new AppError("Deployment does not belong to this workflow", 400);
-    }
-
-    if (deployment.environment.environment !== environment) {
-      throw new AppError(
-        "Deployment does not belong to the specified environment",
-        400
-      );
-    }
+    if (!deployment) throw new AppError("Deployment record not found", 404);
 
     const snapshot = deployment.snapshot as any;
 
@@ -403,7 +407,7 @@ export class WorkflowEnvironmentServiceDrizzle {
         deploymentNote:
           deploymentNote || `Rollback to version ${deployment.version}`,
       })
-      .where(eq(workflowEnvironments.id, deployment.environmentId))
+      .where(and(eq(workflowEnvironments.id, deployment.environmentId), this.writableEnvironment(workflowId, userId)))
       .returning();
 
     // Create rollback deployment record
@@ -682,7 +686,7 @@ export class WorkflowEnvironmentServiceDrizzle {
     userId: string
   ): Promise<WorkflowEnvironment> {
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     const [env] = await db
       .update(workflowEnvironments)
@@ -692,12 +696,13 @@ export class WorkflowEnvironmentServiceDrizzle {
       })
       .where(
         and(
-          eq(workflowEnvironments.workflowId, workflowId),
+          this.writableEnvironment(workflowId, userId),
           eq(workflowEnvironments.environment, environment)
         )
       )
       .returning();
 
+    if (!env) throw new AppError("Environment not found", 404);
     return env as any;
   }
 
@@ -710,7 +715,7 @@ export class WorkflowEnvironmentServiceDrizzle {
     userId: string
   ): Promise<WorkflowEnvironment> {
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     const [env] = await db
       .update(workflowEnvironments)
@@ -720,12 +725,13 @@ export class WorkflowEnvironmentServiceDrizzle {
       })
       .where(
         and(
-          eq(workflowEnvironments.workflowId, workflowId),
+          this.writableEnvironment(workflowId, userId),
           eq(workflowEnvironments.environment, environment)
         )
       )
       .returning();
 
+    if (!env) throw new AppError("Environment not found", 404);
     return env as any;
   }
 
@@ -738,12 +744,12 @@ export class WorkflowEnvironmentServiceDrizzle {
     userId: string
   ): Promise<void> {
     // Verify workflow ownership
-    await this.verifyWorkflowOwnership(workflowId, userId);
+    await this.verifyWorkflowOwnership(workflowId, userId, true);
 
     // Don't allow deleting production environment if it's active
     const env = await db.query.workflowEnvironments.findFirst({
       where: and(
-        eq(workflowEnvironments.workflowId, workflowId),
+        this.writableEnvironment(workflowId, userId),
         eq(workflowEnvironments.environment, environment)
       ),
     });
@@ -763,7 +769,7 @@ export class WorkflowEnvironmentServiceDrizzle {
       .delete(workflowEnvironments)
       .where(
         and(
-          eq(workflowEnvironments.workflowId, workflowId),
+          this.writableEnvironment(workflowId, userId),
           eq(workflowEnvironments.environment, environment)
         )
       );
@@ -771,25 +777,12 @@ export class WorkflowEnvironmentServiceDrizzle {
 
   // Helper methods
 
-  private async verifyWorkflowOwnership(
-    workflowId: string,
-    userId: string
-  ): Promise<void> {
+  private async verifyWorkflowOwnership(workflowId: string, userId: string, write = false) {
     const workflow = await db.query.workflows.findFirst({
-      where: eq(workflows.id, workflowId),
-      columns: { userId: true },
+      where: this.scope(workflowId, userId, write),
+      columns: { id: true },
     });
-
-    if (!workflow) {
-      throw new AppError("Workflow not found", 404);
-    }
-
-    if (workflow.userId !== userId) {
-      throw new AppError(
-        "You don't have permission to access this workflow",
-        403
-      );
-    }
+    if (!workflow) throw new AppError("Workflow not found", 404);
   }
 
   private async createDeploymentRecord(
@@ -828,6 +821,6 @@ export class WorkflowEnvironmentServiceDrizzle {
 /**
  * Factory function to get WorkflowEnvironmentService instance
  */
-export function getWorkflowEnvironmentService(): WorkflowEnvironmentServiceDrizzle {
-  return new WorkflowEnvironmentServiceDrizzle();
+export function getWorkflowEnvironmentService(workspaceId: string): WorkflowEnvironmentServiceDrizzle {
+  return new WorkflowEnvironmentServiceDrizzle(workspaceId);
 }

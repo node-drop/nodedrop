@@ -85,7 +85,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
             const now = new Date()
             
             // Simple format implementation (you can expand this)
-            let formatted = format
+            const formatted = format
               .replace('YYYY', now.getFullYear().toString())
               .replace('MM', String(now.getMonth() + 1).padStart(2, '0'))
               .replace('DD', String(now.getDate()).padStart(2, '0'))
@@ -339,7 +339,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
 
   // Helper function to get nested value from object
   const getNestedValue = (obj: any, path: string): any => {
-    const parts = path.split(/[.\[\]]/).filter(Boolean)
+    const parts = path.split(/[.[\]]/).filter(Boolean)
     let current = obj
 
     for (const part of parts) {
@@ -552,7 +552,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
                     const result = itemData.includes(searchValue)
                     return String(result)
                   }
-                } catch {}
+                } catch { /* Leave unresolved expressions for execution. */ }
                 return `[Will check if array includes value - result available at execution]`
               }
               case 'indexOf': {
@@ -563,13 +563,13 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
                     const result = itemData.indexOf(searchValue)
                     return String(result)
                   }
-                } catch {}
+                } catch { /* Leave unresolved expressions for execution. */ }
                 return `[Will find index in array - result available at execution]`
               }
               default:
                 return `[Array method '${method}' result available at execution]`
             }
-          } catch (error) {
+          } catch {
             return `[Error previewing array method: ${method}]`
           }
         }
@@ -729,7 +729,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
               default:
                 return formatValue(fieldValue)
             }
-          } catch (error) {
+          } catch {
             return `[Error applying method: ${method}]`
           }
         } else if (method && Array.isArray(fieldValue)) {
@@ -747,7 +747,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
               default:
                 return formatValue(fieldValue)
             }
-          } catch (error) {
+          } catch {
             return `[Error applying method: ${method}]`
           }
         }
@@ -789,7 +789,7 @@ export function ExpressionPreview({ value, nodeId }: ExpressionPreviewProps) {
           // eslint-disable-next-line no-eval
           const result = eval(resolvedExpression)
           return String(result)
-        } catch (error) {
+        } catch {
           // If evaluation fails, return the resolved expression as-is
           return `[Expression: ${resolvedExpression}]`
         }

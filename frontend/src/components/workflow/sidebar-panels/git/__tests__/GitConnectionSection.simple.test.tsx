@@ -4,17 +4,26 @@
  * Basic tests to verify component structure and rendering.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { MemoryRouter } from 'react-router'
+import { render, screen } from '@testing-library/react'
 import { GitConnectionSection } from '../GitConnectionSection'
 
+vi.mock('@/services/git.service', () => ({
+  GitService: class {
+    async getGitCredentials() { return [] }
+  },
+}))
+
 describe('GitConnectionSection - Component Structure', () => {
-  it('should be defined and exportable', () => {
+  it('should be defined and exportable', async () => {
     expect(GitConnectionSection).toBeDefined()
-    expect(typeof GitConnectionSection).toBe('function')
+    render(<MemoryRouter><GitConnectionSection workflowId="test-workflow" connected={false} readOnly /></MemoryRouter>)
+    expect(await screen.findByLabelText(/Repository URL/i)).toBeDisabled()
   })
 
   it('should have correct display name', () => {
-    expect(GitConnectionSection.name).toBe('GitConnectionSection')
+    expect(GitConnectionSection.displayName).toBe('GitConnectionSection')
   })
 
   it('should accept required props', () => {

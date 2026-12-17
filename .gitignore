@@ -110,17 +110,19 @@ ehthumbs.db
 Thumbs.db
 
 # Docker
-.dockerignore
+!.dockerignore
 
 # Prisma
 prisma/migrations/
 backend/src/generated/
 
-# Custom nodes - keep folder only
+# Local node mirror and snapshots are never build inputs
 backend/custom-nodes/*
-!backend/custom-nodes/.gitkeep
+backend/custom-nodes.zip
 
 # Git repositories storage
 git-repos/
 
 .kiro
+*.ndpg
+*.ndpg.*.partial

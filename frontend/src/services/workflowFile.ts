@@ -68,19 +68,16 @@ class WorkflowFileService {
       console.log('🔗 Object URL created:', url)
       
       const link = document.createElement('a')
-      link.href = url
-      link.download = filename
-      
-      // Add link to DOM (required for Firefox)
-      document.body.appendChild(link)
-      console.log('🖱️ Triggering download...')
-      
-      // Trigger download
-      link.click()
-      
-      // Clean up
-      document.body.removeChild(link)
-      URL.revokeObjectURL(url)
+      try {
+        link.href = url
+        link.download = filename
+        // Firefox needs a connected anchor for the download.
+        document.body.appendChild(link)
+        link.click()
+      } finally {
+        link.remove()
+        URL.revokeObjectURL(url)
+      }
       
       console.log('✅ Export completed successfully')
     } catch (error) {
@@ -145,7 +142,7 @@ class WorkflowFileService {
           errors.push(...structureValidation.errors)
           warnings.push(...structureValidation.warnings)
           
-        } catch (parseError) {
+        } catch {
           errors.push('Invalid JSON format')
         }
       }
@@ -393,7 +390,7 @@ class WorkflowFileService {
    */
   private getFileExtension(filename: string): string {
     const lastDotIndex = filename.lastIndexOf('.')
-    return lastDotIndex >= 0 ? filename.slice(lastDotIndex) : ''
+    return lastDotIndex >= 0 ? filename.slice(lastDotIndex).toLowerCase() : ''
   }
 
   /**

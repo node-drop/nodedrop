@@ -1,0 +1,33 @@
+{
+  "name": "postgres",
+  "version": "1.0.1",
+  "description": "PostgreSQL Node for workflow automation - Execute queries, insert, update, and delete data",
+  "main": "index.js",
+  "author": "",
+  "keywords": [
+    "nodeDrop",
+    "nd-node",
+    "workflow",
+    "automation",
+    "postgres",
+    "postgresql",
+    "database",
+    "sql"
+  ],
+  "scripts": {},
+  "dependencies": {
+    "pg": "^8.11.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "nodeDrop": {
+    "nodes": [
+      "nodes/postgres.node.js"
+    ],
+    "credentials": [
+      "credentials/postgresDb.credentials.js"
+    ],
+    "oauthProviders": []
+  }
+}

@@ -1,3 +1,4 @@
+import { useWorkflowStore } from '@/stores/workflow'
 import { memo, useState } from 'react'
 import { NodeProps } from '@xyflow/react'
 import { ServiceHandles } from '../components/ServiceHandles'
@@ -45,6 +46,7 @@ export const AIAgentNode = memo(function AIAgentNode({
     canPaste,
   } = useNodeActions(id)
   
+  const readOnly = useWorkflowStore(state => state.readOnly)
   const nodeData = data as any
   const { nodeExecutionState, nodeVisualState } = useNodeExecution(id, nodeData.nodeType)
   const effectiveStatus = nodeVisualState.status || nodeData.status || 'idle'
@@ -94,7 +96,7 @@ export const AIAgentNode = memo(function AIAgentNode({
               onInputMouseLeave={() => setHoveredInput(null)}
               onOutputClick={handleOutputClick}
               onInputClick={handleInputClick}
-              readOnly={false}
+              readOnly={readOnly}
               showInputLabels={false}
               showOutputLabels={false}
             />
@@ -118,6 +120,8 @@ export const AIAgentNode = memo(function AIAgentNode({
               workflowExecutionStatus={nodeVisualState.status}
               onExecute={handleExecuteFromContext}
               onRetry={handleExecuteFromContext}
+              onToggleDisabled={handleToggleDisabled}
+              isReadOnly={readOnly}
             />
 
             {/* Node Header */}
@@ -144,6 +148,7 @@ export const AIAgentNode = memo(function AIAgentNode({
 
       <NodeContextMenu
         nodeType={nodeData.nodeType}
+        readOnly={readOnly}
         isDisabled={nodeData.disabled}
         isLocked={nodeData.locked}
         onOpenProperties={handleOpenProperties}

@@ -65,6 +65,14 @@ export class ExecutionService {
     return response.data;
   }
 
+  async retryExecution(executionId: string) {
+    const response = await apiClient.post<{ executionId: string; retryOf: string }>(
+      `/executions/${executionId}/retry`, {}
+    );
+    if (!response.success || !response.data) throw new Error("Failed to retry execution");
+    return response.data;
+  }
+
   /**
    * Cancel a running execution
    */
@@ -213,7 +221,7 @@ export class ExecutionService {
     const params = new URLSearchParams();
 
     if (options?.workflowId) params.append("workflowId", options.workflowId);
-    if (options?.status) params.append("status", options.status);
+    if (options?.status) params.append("status", options.status.toUpperCase());
     if (options?.page) params.append("page", options.page.toString());
     if (options?.limit) params.append("limit", options.limit.toString());
     if (options?.startedAfter)

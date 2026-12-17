@@ -4,14 +4,14 @@ import { NodeExecutionStatus } from '@nodedrop/types'
 
 // Mock the ExecutionWebSocket
 vi.mock('@/services/ExecutionWebSocket', () => ({
-  ExecutionWebSocket: vi.fn().mockImplementation(() => ({
+  ExecutionWebSocket: vi.fn(function () { return {
     connect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn(),
     subscribeToExecution: vi.fn().mockResolvedValue(undefined),
     unsubscribeFromExecution: vi.fn().mockResolvedValue(undefined),
     addEventListener: vi.fn().mockReturnValue(() => {}),
     isConnected: vi.fn().mockReturnValue(true)
-  }))
+  } })
 }))
 
 describe('NodeExecutionState Integration', () => {

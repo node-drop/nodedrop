@@ -1,5 +1,5 @@
 import { db } from "../../config/database";
-import { eq, and } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { WorkflowService } from "../../services/WorkflowService";
 import { NodePropertyOption } from "../../types/node.types";
@@ -18,7 +18,7 @@ export class WorkflowTriggerHelper {
     waitForCompletion: boolean = true,
     timeout: number = 30000
   ): Promise<any> {
-    try {
+    {
       // Validate the workflow and trigger combination
       const validation = await this.validateWorkflowTrigger(
         workflowId,
@@ -102,8 +102,6 @@ export class WorkflowTriggerHelper {
         executionTime: completionResult.executionTime,
         error: completionResult.error,
       };
-    } catch (error) {
-      throw error;
     }
   }
 
@@ -333,7 +331,7 @@ export class WorkflowTriggerHelper {
   /**
    * Get workflow details
    */
-  static async getWorkflowDetails(workflowId: string, userId?: string) {
+  static async getWorkflowDetails(workflowId: string, _userId?: string) {
     try {
       // Don't pass userId to allow cross-user workflow triggers if policy allows
       return await this.workflowService.getWorkflow(workflowId);

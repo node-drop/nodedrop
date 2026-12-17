@@ -135,7 +135,7 @@ export class ExecutionContextManager {
       case NodeExecutionStatus.PAUSED:
         this.setNodePaused(executionId, nodeId);
         break;
-      case NodeExecutionStatus.IDLE:
+      case NodeExecutionStatus.IDLE: {
         // Remove from all sets
         const context = this.executions.get(executionId);
         if (context) {
@@ -143,8 +143,10 @@ export class ExecutionContextManager {
           context.queuedNodes.delete(nodeId);
           context.completedNodes.delete(nodeId);
           context.failedNodes.delete(nodeId);
+          context.pausedNodes.delete(nodeId);
         }
         break;
+      }
     }
   }
 
@@ -174,6 +176,7 @@ export class ExecutionContextManager {
     context.runningNodes.delete(nodeId);
     context.completedNodes.delete(nodeId);
     context.failedNodes.delete(nodeId);
+    context.pausedNodes.delete(nodeId);
   }
 
   /**
@@ -183,10 +186,12 @@ export class ExecutionContextManager {
     const context = this.executions.get(executionId);
     if (!context || !context.affectedNodeIds.has(nodeId)) return;
 
+    if (context.status === "paused" && context.pausedNodes.has(nodeId)) context.status = "running";
     context.runningNodes.add(nodeId);
     context.queuedNodes.delete(nodeId);
     context.completedNodes.delete(nodeId);
     context.failedNodes.delete(nodeId);
+    context.pausedNodes.delete(nodeId);
   }
 
   /**
@@ -200,6 +205,7 @@ export class ExecutionContextManager {
     context.runningNodes.delete(nodeId);
     context.queuedNodes.delete(nodeId);
     context.failedNodes.delete(nodeId);
+    context.pausedNodes.delete(nodeId);
   }
 
   /**

@@ -1,6 +1,6 @@
 import { Response, Router } from 'express'
 import { requireAuth } from '../middleware/auth'
-import { WorkspaceRequest, requireWorkspace } from '../middleware/workspace'
+import { WorkspaceRequest, requireWorkspace, requireWorkspaceRole } from '../middleware/workspace'
 import { webhookRequestLogService } from '../services/WebhookRequestLogService.factory'
 
 const router = Router()
@@ -11,7 +11,7 @@ router.get('/webhook-logs', requireAuth, requireWorkspace, async (req: Workspace
     const { limit, offset, status, startDate, endDate } = req.query
     
     const result = await webhookRequestLogService.getAllLogsForUser(
-      req.user!.id,
+      req.user!.id, req.workspace!.workspaceId,
       {
         limit: limit ? parseInt(limit as string) : undefined,
         offset: offset ? parseInt(offset as string) : undefined,
@@ -25,10 +25,10 @@ router.get('/webhook-logs', requireAuth, requireWorkspace, async (req: Workspace
       success: true,
       data: result,
     })
-  } catch (error) {
+  } catch {
     res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to get webhook logs',
+      error: 'Failed to get webhook logs',
     })
   }
 })
@@ -41,7 +41,7 @@ router.get('/webhooks/:webhookId/logs', requireAuth, requireWorkspace, async (re
     
     const result = await webhookRequestLogService.getLogsForWebhook(
       webhookId,
-      req.user!.id,
+      req.user!.id, req.workspace!.workspaceId,
       {
         limit: limit ? parseInt(limit as string) : undefined,
         offset: offset ? parseInt(offset as string) : undefined,
@@ -55,10 +55,10 @@ router.get('/webhooks/:webhookId/logs', requireAuth, requireWorkspace, async (re
       success: true,
       data: result,
     })
-  } catch (error) {
+  } catch {
     res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to get webhook logs',
+      error: 'Failed to get webhook logs',
     })
   }
 })
@@ -67,7 +67,7 @@ router.get('/webhooks/:webhookId/logs', requireAuth, requireWorkspace, async (re
 router.get('/webhook-logs/:logId', requireAuth, requireWorkspace, async (req: WorkspaceRequest, res: Response) => {
   try {
     const { logId } = req.params
-    const log = await webhookRequestLogService.getLog(logId, req.user!.id)
+    const log = await webhookRequestLogService.getLog(logId, req.user!.id, req.workspace!.workspaceId)
     
     if (!log) {
       return res.status(404).json({
@@ -80,10 +80,10 @@ router.get('/webhook-logs/:logId', requireAuth, requireWorkspace, async (req: Wo
       success: true,
       data: log,
     })
-  } catch (error) {
+  } catch {
     res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to get log',
+      error: 'Failed to get log',
     })
   }
 })
@@ -92,34 +92,34 @@ router.get('/webhook-logs/:logId', requireAuth, requireWorkspace, async (req: Wo
 router.get('/webhooks/:webhookId/stats', requireAuth, requireWorkspace, async (req: WorkspaceRequest, res: Response) => {
   try {
     const { webhookId } = req.params
-    const stats = await webhookRequestLogService.getWebhookStats(webhookId, req.user!.id)
+    const stats = await webhookRequestLogService.getWebhookStats(webhookId, req.user!.id, req.workspace!.workspaceId)
     
     res.json({
       success: true,
       data: stats,
     })
-  } catch (error) {
+  } catch {
     res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to get stats',
+      error: 'Failed to get stats',
     })
   }
 })
 
 // Delete logs for a webhook
-router.delete('/webhooks/:webhookId/logs', requireAuth, requireWorkspace, async (req: WorkspaceRequest, res: Response) => {
+router.delete('/webhooks/:webhookId/logs', requireAuth, requireWorkspace, requireWorkspaceRole(['OWNER', 'ADMIN', 'MEMBER']), async (req: WorkspaceRequest, res: Response) => {
   try {
     const { webhookId } = req.params
-    await webhookRequestLogService.deleteLogsForWebhook(webhookId, req.user!.id)
+    await webhookRequestLogService.deleteLogsForWebhook(webhookId, req.user!.id, req.workspace!.workspaceId)
     
     res.json({
       success: true,
       message: 'Logs deleted successfully',
     })
-  } catch (error) {
+  } catch {
     res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete logs',
+      error: 'Failed to delete logs',
     })
   }
 })
