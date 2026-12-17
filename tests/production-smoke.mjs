@@ -403,7 +403,21 @@ async function cancellationFixture(a) {
   });
 }
 
+async function checkDirectNodeFailure(a, workflowId) {
+  const preview = { workflowId, nodeId: "missing", mode: "single" };
+  await a.call("executions", preview, [422]);
+  const failure = await a.call("executions", { ...preview, nodeId: "blocked", workflowData: {
+    nodes: [{ id: "blocked", name: "Blocked", type: "code", parameters: { language: "javascript", code: "return items;" } }],
+    connections: [],
+  } });
+  assert.ok(failure.executionId && failure.hasFailures);
+  assert.equal(failure.status, "failed");
+  assert.deepEqual(failure.failedNodes, ["blocked"]);
+  console.log("PASS direct node failure retained its run ID and invalid start returned no acceptance");
+}
+
 async function checkActiveCancellation(a, chain, queued) {
+  if (!queued) await checkDirectNodeFailure(a, chain.id);
   // Keep the first node in flight until the other process has cancelled.
   compose(["exec", "-d", "-T", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
     "-U", "postgres", "-d", "node_drop", "-c",

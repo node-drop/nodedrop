@@ -1,3 +1,4 @@
+import { getExecutionStateStore } from "./ExecutionStateStore";
 import { workflowScope, executionScope, authorizedWorkflow } from "./ExecutionAccess";
 import { DuplicateRetryError, RUN_SNAPSHOT_VERSION, isRunSnapshot } from "./RunSnapshot";
 import { queueRequired } from "../../config/execution";
@@ -685,35 +686,26 @@ export class ExecutionServiceDrizzle {
         });
       }
 
-      // Execute the node directly
+      // Use the same ID in the runtime and the caller's result, including node failures.
+      const executionId = uuidv4();
       const result = await this.nodeService.executeNode(
         node.type,
         nodeParameters,
         nodeInputData,
         credentialsMapping,
-        undefined, // executionId - not needed for single node
+        executionId,
         userId,
-        { timeout: 30000, nodeId },
+        { timeout: 30000, nodeId, workspaceId: workspaceId ?? undefined },
         workflowId,
         node.settings,
         nodeOutputs, // Use nodeOutputs from inputData
         nodeIdToName  // Use nodeIdToName mapping
       );
 
-      if (!result.success) {
-        logger.error(`Node execution failed for ${nodeId}:`, {
-          nodeId,
-          nodeType: node.type,
-          error: result.error?.message,
-          errorStack: result.error?.stack,
-        });
-        throw new Error(result.error?.message || 'Node execution failed');
-      }
-
       const endTime = Date.now();
       const duration = endTime - startTime;
 
-      logger.info(`Single node execution completed successfully for ${nodeId}`, {
+      logger.info(`Single node execution finished for ${nodeId}`, {
         nodeId,
         nodeType: node.type,
         hasData: !!result.data,
@@ -721,15 +713,13 @@ export class ExecutionServiceDrizzle {
         duration,
       });
 
-      // Generate execution ID for consistency with workflow execution
-      const executionId = uuidv4();
-
       // Format the response to match the old service structure
       // This ensures consistency between single node and workflow execution
       const nodeExecutionResult = {
         nodeId: nodeId,
         status: result.success ? "completed" : "failed",
         data: result.data ? JSON.parse(JSON.stringify(result.data)) : undefined,
+        error: result.success ? undefined : "Node execution failed",
         duration,
       };
 
@@ -870,8 +860,17 @@ export class ExecutionServiceDrizzle {
   }
 
   /**
-   * Get execution progress
+   * Reauthorize the transient preview before reading its result or cancelling it.
    */
+  private async transientPreview(executionId: string, userId: string, workspaceId: string) {
+    if (!workspaceId || !this.isQueueAvailable()) return null;
+    const context = await getExecutionStateStore().getState(executionId);
+    if (!context?.singleNodeMode || context.saveToDatabase !== false || !context.triggerNodeId ||
+        context.executionId !== executionId || context.userId !== userId || context.workspaceId !== workspaceId ||
+        !await authorizedWorkflow(context.workflowId, userId, true, workspaceId)) return null;
+    return context;
+  }
+
   async getExecutionProgress(
     executionId: string,
     userId: string,
@@ -888,7 +887,27 @@ export class ExecutionServiceDrizzle {
       });
 
       if (!execution) {
-        return null;
+        // Single-node previews are deliberately absent from persistent history.
+        const preview = await this.transientPreview(executionId, userId, workspaceId);
+        if (!preview?.triggerNodeId) return null;
+        const nodeId = preview.triggerNodeId;
+        const completed = preview.status === "completed";
+        const failed = preview.status === "failed";
+        const terminal = completed || failed || preview.status === "cancelled";
+        return {
+          executionId, totalNodes: 1, completedNodes: Number(completed), failedNodes: Number(failed),
+          status: completed ? "success" : failed ? "error" : preview.status === "pending" ? "queued" : preview.status,
+          currentNode: nodeId, startedAt: new Date(preview.startTime),
+          singleNodeResult: terminal ? {
+            executionId, status: preview.status, hasFailures: failed,
+            executedNodes: preview.status === "cancelled" ? [] : [nodeId], failedNodes: failed ? [nodeId] : [],
+            nodeExecutions: [{
+              nodeId,
+              outputData: completed ? await getExecutionStateStore().getNodeOutput(executionId, nodeId) : undefined,
+              error: failed ? "Node execution failed" : undefined,
+            }],
+          } : undefined,
+        };
       }
 
       const nodeExecutionsList = (execution as any).nodeExecutions || [];
@@ -931,13 +950,12 @@ export class ExecutionServiceDrizzle {
         where: and(eq(executions.id, executionId), executionScope(userId, workspaceId, true)),
       });
       if (!execution) {
-        return {
-          success: false,
-          error: { message: 'Execution not found' },
-        };
-      }
-
-      if (execution.status !== ExecutionStatus.QUEUED && execution.status !== ExecutionStatus.RUNNING && execution.status !== ExecutionStatus.PAUSED) {
+        const preview = await this.transientPreview(executionId, userId, workspaceId);
+        if (!preview) return { success: false, error: { message: "Execution not found" } };
+        if (preview.status !== "pending" && preview.status !== "running") {
+          return { success: false, error: { message: "Execution already finished", code: "EXECUTION_FINISHED" } };
+        }
+      } else if (execution.status !== ExecutionStatus.QUEUED && execution.status !== ExecutionStatus.RUNNING && execution.status !== ExecutionStatus.PAUSED) {
         return { success: false, error: { message: "Execution already finished", code: "EXECUTION_FINISHED" } };
       }
       await this.realtimeEngine.cancelExecution(executionId);

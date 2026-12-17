@@ -28,7 +28,7 @@ export class ExecutionService {
       request
     );
 
-    if (!response.success || !response.data) {
+    if (!response.success || !response.data?.executionId) {
       throw new Error("Failed to start workflow execution");
     }
 
@@ -47,7 +47,9 @@ export class ExecutionService {
       throw new Error("Failed to get execution progress");
     }
 
-    return response.data;
+    // Persisted runs use database enum casing. Redis previews already use API casing.
+    const status = response.data.status.toLowerCase() as ExecutionProgress["status"];
+    return { ...response.data, status };
   }
 
   /**
@@ -116,8 +118,10 @@ export class ExecutionService {
   async pollExecutionProgress(
     executionId: string,
     onProgress?: (progress: ExecutionProgress) => void,
-    pollInterval: number = 1000
+    pollInterval: number = 1000,
+    deadlineMs?: number
   ): Promise<ExecutionProgress> {
+    const started = Date.now();
     return new Promise((resolve, reject) => {
       const poll = async () => {
         try {
@@ -132,12 +136,17 @@ export class ExecutionService {
             progress.status === "success" ||
             progress.status === "error" ||
             progress.status === "cancelled" ||
+            progress.status === "timeout" ||
             progress.status === "partial"
           ) {
             resolve(progress);
             return;
           }
 
+          if (deadlineMs && Date.now() - started >= deadlineMs) {
+            reject(new Error("Stopped waiting for the worker. The preview may still be running."));
+            return;
+          }
           // For paused executions, we poll at a slower rate to reduce server load
           const interval =
             progress.status === "paused" ? pollInterval * 3 : pollInterval;
@@ -171,7 +180,7 @@ export class ExecutionService {
       }
     );
 
-    if (!response.success || !response.data) {
+    if (!response.success || !response.data?.executionId) {
       // Extract detailed error information from response
       let errorMessage = "Failed to execute single node";
       let stackTrace: string | undefined;
@@ -204,6 +213,13 @@ export class ExecutionService {
       throw new Error(fullErrorMessage);
     }
 
+    if (response.data.status === "queued") {
+      const progress = await this.pollExecutionProgress(response.data.executionId, undefined, 750, 300_000);
+      if (!progress.singleNodeResult || progress.singleNodeResult.executionId !== response.data.executionId) {
+        throw new Error("Node execution result unavailable");
+      }
+      return progress.singleNodeResult;
+    }
     return response.data;
   }
 

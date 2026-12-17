@@ -340,7 +340,7 @@ router.get(
       data: progress,
     };
 
-    res.json(response);
+    res.set("Cache-Control", "private, no-store").json(response);
   })
 );
 

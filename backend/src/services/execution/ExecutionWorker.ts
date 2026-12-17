@@ -1101,9 +1101,9 @@ export class ExecutionWorker {
       );
 
       // Prepare input data from trigger data
-      const inputData = context.triggerData
-        ? { main: [[{ json: context.triggerData }]] }
-        : { main: [[]] };
+      const inputData = Array.isArray(context.triggerData?.main)
+        ? context.triggerData
+        : { main: [[{ json: context.triggerData ?? {} }]] };
 
       // Convert nodeIdToName to Map
       const nodeIdToNameMap = new Map(Object.entries(context.nodeIdToName));

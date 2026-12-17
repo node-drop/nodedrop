@@ -300,7 +300,7 @@ function serializeError(error: any): string | undefined {
 }
 
 function isFinal(status?: string) {
-  return status !== undefined && ["success", "error", "cancelled", "completed", "failed"].includes(status);
+  return status !== undefined && ["success", "error", "cancelled", "completed", "failed", "partial", "timeout"].includes(status);
 }
 
 export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
@@ -1746,7 +1746,7 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
             // Get output data from the execution result (no database query needed for single node execution)
             let nodeOutputData: any = undefined;
-            let nodeError: any = undefined;
+            let nodeError: any = result.status === "cancelled" ? "Execution cancelled" : undefined;
 
             // Single node executions now return output data directly in the response
             if (result.nodeExecutions && result.nodeExecutions.length > 0) {
@@ -1757,14 +1757,14 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
               if (nodeExecution) {
                 // Use 'data' property to match the structure from external webhook triggers
                 nodeOutputData = nodeExecution.data || nodeExecution.outputData; // Fallback for backward compatibility
-                nodeError = serializeError(nodeExecution.error);
+                nodeError = serializeError(nodeExecution.error) ?? nodeError;
               }
             }
 
             get().updateNodeExecutionResult(nodeId, {
               nodeId,
               nodeName: node.name,
-              status: isSuccess ? "success" : "error",
+              status: result.status === "cancelled" ? "skipped" : isSuccess ? "success" : "error",
               startTime,
               endTime,
               duration: result.duration,
@@ -1787,11 +1787,13 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
             }
 
             // Update node visual states for single node execution
-            const visualStatus = isSuccess
+            const visualStatus = result.status === "cancelled" ? NodeExecutionStatus.CANCELLED : isSuccess
               ? NodeExecutionStatus.COMPLETED
               : NodeExecutionStatus.FAILED;
 
-            if (isSuccess) {
+            if (result.status === "cancelled") {
+              executionManager.cancelExecution(result.executionId);
+            } else if (isSuccess) {
               executionManager.setNodeCompleted(result.executionId, nodeId);
               executionManager.completeExecution(result.executionId);
             } else {
@@ -1813,9 +1815,9 @@ export const useWorkflowStore = createWithEqualityFn<WorkflowStore>()(
 
             get().addExecutionLog({
               timestamp: new Date().toISOString(),
-              level: isSuccess ? "info" : "error",
+              level: result.status === "cancelled" ? "warn" : isSuccess ? "info" : "error",
               nodeId,
-              message: `Node execution ${isSuccess ? "completed successfully" : "failed"
+              message: `Node execution ${result.status === "cancelled" ? "cancelled" : isSuccess ? "completed successfully" : "failed"
                 }: ${node.name}`,
               data: {
                 nodeId,
