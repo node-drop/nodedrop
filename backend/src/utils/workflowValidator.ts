@@ -40,7 +40,7 @@ const WorkflowDataSchema = z.object({
   settings: WorkflowSettingsSchema.optional(),
 });
 
-type WorkflowData = z.infer<typeof WorkflowDataSchema>;
+
 
 // =============================================================================
 // Main Validation Function

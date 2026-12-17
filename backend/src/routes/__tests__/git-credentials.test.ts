@@ -1,239 +1,97 @@
-/**
- * Git Credentials API Tests
- * 
- * Tests for the new Git credentials endpoint
- */
+import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import express, { type Request, type Response, type NextFunction } from 'express'
+import request from 'supertest'
+import { getCredential, getCredentials, scope } from '../../services/git/testFixture'
+import { errorHandler } from '../../middleware/errorHandler'
 
-import request from 'supertest';
-import { app } from '../../app';
-import { getCredentialService } from '../../services/CredentialService.factory';
+mock.module('../../middleware/auth', () => ({
+  requireAuth(req: Request, res: Response, next: NextFunction) {
+    if (!req.get('x-test-user')) return res.sendStatus(401)
+    Object.assign(req, { user: { id: req.get('x-test-user') } })
+    next()
+  },
+}))
+mock.module('../../middleware/workspace', () => ({
+  requireWorkspace(req: Request, _res: Response, next: NextFunction) {
+    Object.assign(req, { workspace: { ...scope, userRole: req.get('x-role') || scope.userRole } })
+    next()
+  }
+}))
+const remote = mock(async () => [{ ref: 'refs/heads/main' }])
+mock.module('isomorphic-git', () => ({
+  listServerRefs: remote, addRemote: mock(), init: mock(), fetch: mock(),
+  resolveRef: mock(async () => { throw new Error('Empty remote') })
+}))
+const { gitRouter } = await import('../git')
+const app = express()
+app.use(express.json(), gitRouter, errorHandler)
+const user = 'test-user-456'
+const headers = { 'x-test-user': user }
+const connection = { workflowId: 'workflow', repositoryUrl: 'https://example.invalid/repo.git', credentialId: 'sample' }
 
-// Mock the credential service
-jest.mock('../../services/CredentialService.factory');
-
-describe('GET /api/git/credentials', () => {
-  const mockCredentialService = {
-    getCredentials: jest.fn(),
-  };
-
+describe('Git routes', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    (getCredentialService as jest.Mock).mockReturnValue(mockCredentialService);
-  });
+    remote.mockClear()
+    getCredential.mockClear()
+    getCredentials.mockClear()
+  })
 
-  it('should return only Git-related credentials', async () => {
-    // Mock credentials with mixed types
-    const mockCredentials = [
-      {
-        id: 'cred_1',
-        name: 'My GitHub',
-        type: 'githubOAuth2',
-        userId: 'user_123',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'cred_2',
-        name: 'My GitLab',
-        type: 'gitlabOAuth2',
-        userId: 'user_123',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'cred_3',
-        name: 'Google OAuth',
-        type: 'googleOAuth2',
-        userId: 'user_123',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'cred_4',
-        name: 'My Bitbucket',
-        type: 'bitbucketOAuth2',
-        userId: 'user_123',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ];
+  it('requires authentication before listing credentials', async () => {
+    await request(app).get('/credentials').expect(401)
+    expect(getCredentials).not.toHaveBeenCalled()
+  })
 
-    mockCredentialService.getCredentials.mockResolvedValue(mockCredentials);
+  it('filters by workspace and provider, returning metadata only', async () => {
+    const types = ['githubOAuth2', 'gitlabOAuth2', 'bitbucketOAuth2', 'githubPAT', 'gitlabPAT', 'bitbucketPAT']
+    getCredentials.mockResolvedValueOnce([...types, 'apiKey'].map(type => ({ id: type, type, name: type, data: 'private' })))
+    const { body } = await request(app).get('/credentials').set(headers).expect(200)
+    expect(getCredentials).toHaveBeenCalledWith(user, undefined, { workspaceId: 'ws' })
+    expect(body.data.map((row: { type: string }) => row.type)).toEqual(types)
+    expect(JSON.stringify(body)).not.toContain('private')
+  })
 
-    const response = await request(app)
-      .get('/api/git/credentials')
-      .set('Authorization', 'Bearer mock-token')
-      .expect(200);
+  it('returns an empty list when no Git credentials exist', async () => {
+    getCredentials.mockResolvedValueOnce([{ id: 'key', type: 'apiKey' }])
+    const { body } = await request(app).get('/credentials').set(headers).expect(200)
+    expect(body.data).toEqual([])
+  })
 
-    expect(response.body.success).toBe(true);
-    expect(response.body.data).toHaveLength(3); // Only Git credentials
-    
-    const gitCredentialIds = response.body.data.map((c: any) => c.id);
-    expect(gitCredentialIds).toContain('cred_1'); // GitHub
-    expect(gitCredentialIds).toContain('cred_2'); // GitLab
-    expect(gitCredentialIds).toContain('cred_4'); // Bitbucket
-    expect(gitCredentialIds).not.toContain('cred_3'); // Google (filtered out)
-  });
+  it('does not expose service exception details', async () => {
+    getCredentials.mockRejectedValueOnce(new Error('private service detail'))
+    const { body } = await request(app).get('/credentials').set(headers).expect(500)
+    expect(body.success).toBe(false)
+    expect(body.error.message).toBe('Internal Server Error')
+  })
 
-  it('should return empty array when no Git credentials exist', async () => {
-    mockCredentialService.getCredentials.mockResolvedValue([
-      {
-        id: 'cred_1',
-        name: 'Google OAuth',
-        type: 'googleOAuth2',
-        userId: 'user_123',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ]);
+  it('requires complete connection parameters', async () => {
+    await request(app).post('/connect').set(headers).send({}).expect(400)
+    expect(getCredential).not.toHaveBeenCalled()
+  })
 
-    const response = await request(app)
-      .get('/api/git/credentials')
-      .set('Authorization', 'Bearer mock-token')
-      .expect(200);
+  it('requires access to the selected workflow before looking up credentials', async () => {
+    await request(app).post('/connect').set('x-test-user', 'another').send(connection).expect(404)
+    await request(app).post('/connect').set(headers).set('x-role', 'VIEWER').send(connection).expect(403)
+    expect(getCredential).not.toHaveBeenCalled()
+    expect(remote).not.toHaveBeenCalled()
+  })
 
-    expect(response.body.success).toBe(true);
-    expect(response.body.data).toHaveLength(0);
-  });
+  it('rejects a missing credential before contacting Git', async () => {
+    getCredential.mockResolvedValueOnce(null)
+    await request(app).post('/connect').set(headers).send(connection).expect(404)
+    expect(remote).not.toHaveBeenCalled()
+  })
 
-  it('should require authentication', async () => {
-    const response = await request(app)
-      .get('/api/git/credentials')
-      .expect(401);
+  it('rejects non-Git credentials', async () => {
+    getCredential.mockResolvedValueOnce({ type: 'apiKey' })
+    await request(app).post('/connect').set(headers).send(connection).expect(400)
+    expect(remote).not.toHaveBeenCalled()
+  })
 
-    expect(response.body.success).toBe(false);
-  });
-
-  it('should handle service errors gracefully', async () => {
-    mockCredentialService.getCredentials.mockRejectedValue(
-      new Error('Database error')
-    );
-
-    const response = await request(app)
-      .get('/api/git/credentials')
-      .set('Authorization', 'Bearer mock-token')
-      .expect(500);
-
-    expect(response.body.success).toBe(false);
-  });
-});
-
-describe('POST /api/git/connect with credentialId', () => {
-  const mockCredentialService = {
-    getCredential: jest.fn(),
-  };
-
-  const mockGitService = {
-    connectRepository: jest.fn(),
-  };
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (getCredentialService as jest.Mock).mockReturnValue(mockCredentialService);
-  });
-
-  it('should connect repository with valid Git credential', async () => {
-    const mockCredential = {
-      id: 'cred_123',
-      name: 'My GitHub',
-      type: 'githubOAuth2',
-      userId: 'user_123',
-      data: {
-        accessToken: 'ghp_token123',
-        refreshToken: 'refresh_token',
-        clientId: 'client_id',
-        clientSecret: 'client_secret',
-      },
-      expiresAt: new Date('2025-12-31'),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    mockCredentialService.getCredential.mockResolvedValue(mockCredential);
-
-    const mockRepoInfo = {
-      workflowId: 'workflow_123',
-      repositoryUrl: 'https://github.com/user/repo.git',
-      branch: 'main',
-      connected: true,
-    };
-
-    mockGitService.connectRepository.mockResolvedValue(mockRepoInfo);
-
-    const response = await request(app)
-      .post('/api/git/connect')
-      .set('Authorization', 'Bearer mock-token')
-      .send({
-        workflowId: 'workflow_123',
-        repositoryUrl: 'https://github.com/user/repo.git',
-        branch: 'main',
-        credentialId: 'cred_123',
-      })
-      .expect(200);
-
-    expect(response.body.success).toBe(true);
-    expect(mockCredentialService.getCredential).toHaveBeenCalledWith(
-      'cred_123',
-      'user_123'
-    );
-  });
-
-  it('should reject non-Git credential types', async () => {
-    const mockCredential = {
-      id: 'cred_123',
-      name: 'Google OAuth',
-      type: 'googleOAuth2', // Not a Git credential
-      userId: 'user_123',
-      data: {
-        accessToken: 'token',
-      },
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    mockCredentialService.getCredential.mockResolvedValue(mockCredential);
-
-    const response = await request(app)
-      .post('/api/git/connect')
-      .set('Authorization', 'Bearer mock-token')
-      .send({
-        workflowId: 'workflow_123',
-        repositoryUrl: 'https://github.com/user/repo.git',
-        credentialId: 'cred_123',
-      })
-      .expect(400);
-
-    expect(response.body.success).toBe(false);
-    expect(response.body.error.message).toContain('Invalid credential type');
-  });
-
-  it('should return 404 when credential not found', async () => {
-    mockCredentialService.getCredential.mockResolvedValue(null);
-
-    const response = await request(app)
-      .post('/api/git/connect')
-      .set('Authorization', 'Bearer mock-token')
-      .send({
-        workflowId: 'workflow_123',
-        repositoryUrl: 'https://github.com/user/repo.git',
-        credentialId: 'cred_nonexistent',
-      })
-      .expect(404);
-
-    expect(response.body.success).toBe(false);
-    expect(response.body.error.message).toContain('Credential not found');
-  });
-
-  it('should validate required fields', async () => {
-    const response = await request(app)
-      .post('/api/git/connect')
-      .set('Authorization', 'Bearer mock-token')
-      .send({
-        workflowId: 'workflow_123',
-        // Missing repositoryUrl and credentialId
-      })
-      .expect(400);
-
-    expect(response.body.success).toBe(false);
-  });
-});
+  it('connects with a workspace credential and omits the token from the result', async () => {
+    const { body } = await request(app).post('/connect').set(headers).send(connection).expect(200)
+    expect(getCredential).toHaveBeenCalledWith('sample', user, { workspaceId: 'ws' })
+    expect(remote).toHaveBeenCalledOnce()
+    expect(body.data.connected).toBe(true)
+    expect(JSON.stringify(body)).not.toContain('test-token-123')
+  })
+})

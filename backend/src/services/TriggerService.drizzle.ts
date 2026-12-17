@@ -1,7 +1,7 @@
-import { eq, and, or } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { db } from '../db/client';
 import { triggerJobs } from '../db/schema/triggers';
-import { workflows } from '../db/schema/workflows';
+
 import { AppError } from '../middleware/errorHandler';
 import { logger } from '../utils/logger';
 

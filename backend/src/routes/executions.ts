@@ -1,3 +1,8 @@
+import { db } from "../db/client";
+import { sql } from "drizzle-orm";
+import { claimDispatch } from "../services/execution/DispatchReceipt";
+import { authorizedWorkflow } from "../services/execution/ExecutionAccess";
+import { queueRequired } from "../config/execution";
 import { Response, Router } from "express";
 import { requireAuth } from "../middleware/auth";
 import { AppError, asyncHandler } from "../middleware/errorHandler";
@@ -5,46 +10,48 @@ import { validateParams, validateQuery } from "../middleware/validation";
 import {
     WorkspaceRequest,
     requireWorkspace,
+    requireWorkspaceRole,
 } from "../middleware/workspace";
 import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
-import ExecutionHistoryService from "../services/execution/ExecutionHistoryService";
-import { workflowService } from "../services/WorkflowService";
+
+
 import { ApiResponse, ExecutionQuerySchema, IdParamSchema, ScheduledExecutionsQuerySchema } from "../types/api";
 import { logger } from "../utils/logger";
 
 const router = Router();
-// Use lazy initialization to get services when needed
-let localNodeService: any = null;
-
-const getNodeService = () => {
-  if (!global.nodeService) {
-    logger.warn("Global NodeService not available, creating local instance", {
-      globalNodeService: typeof global.nodeService,
-      globalKeys: Object.keys(global),
-    });
-
-    // Create a local instance as fallback
-    if (!localNodeService) {
-      const { NodeService } = require("../services/NodeService");
-      localNodeService = new NodeService(null);
-      logger.info("Created local NodeService instance as fallback");
-    }
-    return localNodeService;
-  }
-  return global.nodeService;
-};
-
-let executionHistoryService: ExecutionHistoryService;
-
 const getExecutionService = () => {
   return getExecutionServiceInstance();
 };
 
-// POST /api/executions - Execute a workflow or single node
+router.get("/notifications/failures", requireAuth, requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const row = (await db.execute(sql`SELECT enabled FROM failure_subscriptions
+      WHERE workspace_id=${req.workspace!.workspaceId} AND user_id=${req.user!.id}`)).rows[0];
+    res.set("Cache-Control", "no-store").json({ success: true, data: {
+      enabled: row?.enabled === true, configured: Boolean(process.env.SMTP_HOST?.trim()),
+    } });
+  }));
+
+router.put("/notifications/failures", requireAuth, requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean" || Object.keys(req.body).length !== 1) throw new AppError("Provide enabled only", 400);
+    if (enabled && !process.env.SMTP_HOST?.trim()) throw new AppError("Email delivery is unavailable", 503);
+    if (enabled && !(await db.execute(sql`SELECT FROM users WHERE id=${req.user!.id} AND email_verified AND active`)).rowCount) {
+      throw new AppError("Verify your email address first", 403);
+    }
+    await db.execute(sql`INSERT INTO failure_subscriptions (workspace_id,user_id,enabled)
+      VALUES (${req.workspace!.workspaceId},${req.user!.id},${enabled})
+      ON CONFLICT (workspace_id,user_id) DO UPDATE SET enabled=excluded.enabled,changed_at=now()
+      WHERE failure_subscriptions.enabled IS DISTINCT FROM excluded.enabled`);
+    res.json({ success: true, data: { enabled } });
+  }));
+
 router.post(
   "/",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const {
       workflowId,
@@ -64,6 +71,7 @@ router.post(
     }
 
     let result;
+    let receipt: Awaited<ReturnType<typeof claimDispatch>>;
 
     // Handle single node execution if nodeId is provided
     if (nodeId) {
@@ -82,21 +90,40 @@ router.post(
         inputData,
         parameters,
         mode,
-        workflowData // Pass the optional workflow data
+        workflowData,
+        { workspaceId }
       );
     } else {
+      const key = req.get("Idempotency-Key");
+      if (key !== undefined) {
+        if (!workspaceId || !await authorizedWorkflow(workflowId, req.user!.id, true, workspaceId)) {
+          throw new AppError("Workflow not found", 404);
+        }
+        receipt = await claimDispatch(["api", workspaceId, req.user!.id, workflowId], key, req.body);
+        if (receipt?.previous) {
+          res.set("Idempotency-Replayed", "true").status(200).json({ success: true, data: receipt.previous });
+          return;
+        }
+      }
       // Handle regular workflow execution
       result = await getExecutionService().executeWorkflow(
         workflowId,
         req.user!.id,
         triggerData,
-        options,
+        { ...options, workspaceId },
         triggerNodeId, // Pass the specific trigger node ID
         workflowData // Pass the optional workflow data
       );
     }
 
-    // Always return success for started executions, but include failure details
+    if (!result.data?.executionId) {
+      await receipt?.reject?.();
+      if (queueRequired(options?.useQueue) && !getExecutionService().isQueueAvailable()) {
+        throw new AppError("Execution queue temporarily unavailable", 503, "QUEUE_UNAVAILABLE");
+      }
+      throw new AppError("Execution could not be started", 422, result.error?.code || "EXECUTION_START_FAILED");
+    }
+    await receipt?.accept?.(result.data.executionId, result.data.status);
     const response: ApiResponse = {
       success: true,
       data: result.data,
@@ -116,7 +143,6 @@ router.post(
   })
 );
 
-// GET /api/executions/scheduled - Get upcoming scheduled executions
 router.get(
   "/scheduled",
   requireAuth,
@@ -141,13 +167,13 @@ router.get(
       workflows = [workflow];
     } else {
       // Get all workflows (not just active ones) with schedule triggers
-      const result = await workflowService.listWorkflows(req.user!.id, {}, { workspaceId });
+      const result = await workflowService.listWorkflows(req.user!.id, { page: 1, limit: 1000, sortOrder: "desc" }, { workspaceId });
       const allWorkflows = result.workflows || [];
 
       logger.info(`Found ${allWorkflows.length} workflows for user ${req.user!.id}`);
 
       // Filter workflows that have active schedule triggers
-      workflows = allWorkflows.filter((w) => {
+      workflows = allWorkflows.filter((w: { id: string; name: string; triggers?: unknown }) => {
         const triggers = (w.triggers as any[]) || [];
         const hasScheduleTrigger = triggers.some((t) => {
           // If active is undefined, treat as true (for backwards compatibility)
@@ -195,7 +221,6 @@ router.get(
   })
 );
 
-// GET /api/executions/paused - Get paused executions for a workflow
 router.get(
   "/paused",
   requireAuth,
@@ -205,6 +230,11 @@ router.get(
 
     if (!workflowId) {
       throw new AppError("Workflow ID is required", 400, "MISSING_WORKFLOW_ID");
+    }
+
+    if (typeof workflowId !== "string" ||
+        !await authorizedWorkflow(workflowId, req.user!.id, false, req.workspace!.workspaceId)) {
+      throw new AppError("Workflow not found", 404, "WORKFLOW_NOT_FOUND");
     }
 
     // Import WaitJobManager
@@ -223,7 +253,7 @@ router.get(
     }
 
     // Get pending waits for this workflow
-    const pendingWaits = await waitJobManager.getPendingWaitsForWorkflow(workflowId);
+    const pendingWaits = await waitJobManager.getPendingWaitsForWorkflow(workflowId, req.user!.id, req.workspace!.workspaceId);
 
     // Format the response - include execution state for full restoration
     const pausedExecutions = pendingWaits.map((wait: any) => ({
@@ -255,7 +285,6 @@ router.get(
   })
 );
 
-// GET /api/executions - List executions
 router.get(
   "/",
   requireAuth,
@@ -303,7 +332,6 @@ router.get(
   })
 );
 
-// GET /api/executions/:id - Get execution by ID
 router.get(
   "/:id",
   requireAuth,
@@ -337,10 +365,11 @@ router.get(
   requireWorkspace,
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const workspaceId = req.workspace?.workspaceId;
+
     const progress = await getExecutionService().getExecutionProgress(
       req.params.id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     if (!progress) {
@@ -352,7 +381,7 @@ router.get(
       data: progress,
     };
 
-    res.json(response);
+    res.set("Cache-Control", "private, no-store").json(response);
   })
 );
 
@@ -361,47 +390,34 @@ router.delete(
   "/:id",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const workspaceId = req.workspace?.workspaceId;
-    const result = await getExecutionService().deleteExecution(
-      req.params.id,
-      req.user!.id
-    );
 
-    if (!result.success) {
-      const errorMessage =
-        result.error?.message || "Failed to delete execution";
-      const statusCode = errorMessage.includes("not found") ? 404 : 400;
-      throw new AppError(errorMessage, statusCode, "EXECUTION_DELETE_FAILED");
-    }
-
-    const response: ApiResponse = {
-      success: true,
-      data: result.data,
-    };
-
-    res.json(response);
+    const deleted = await getExecutionService().deleteExecution(req.params.id, req.workspace!.workspaceId, req.user!.id);
+    if (!deleted) throw new AppError("Execution not found", 404, "EXECUTION_NOT_FOUND");
+    res.json({ success: true, data: { id: req.params.id } });
   })
 );
 
-// POST /api/executions/:id/cancel - Cancel execution
 router.post(
   "/:id/cancel",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const workspaceId = req.workspace?.workspaceId;
+
     const result = await getExecutionService().cancelExecution(
       req.params.id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     if (!result.success) {
       const errorMessage =
         result.error?.message || "Failed to cancel execution";
-      const statusCode = errorMessage.includes("not found") ? 404 : 400;
+      const statusCode = result.error?.code === "EXECUTION_FINISHED" ? 409 : errorMessage.includes("not found") ? 404 : 400;
       throw new AppError(errorMessage, statusCode, "EXECUTION_CANCEL_FAILED");
     }
 
@@ -414,20 +430,23 @@ router.post(
   })
 );
 
-// POST /api/executions/:id/retry - Retry execution
 router.post(
   "/:id/retry",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const workspaceId = req.workspace?.workspaceId;
+
     const result = await getExecutionService().retryExecution(
       req.params.id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     if (!result.success) {
+      if (result.error?.code === "OUTCOME_UNKNOWN") throw new AppError(result.error.message, 409, "OUTCOME_UNKNOWN");
+      if (result.error?.code === "DUPLICATE_RETRY") throw new AppError("This execution already has a retry", 409, "DUPLICATE_RETRY");
       const errorMessage = result.error?.message || "Failed to retry execution";
       const statusCode = errorMessage.includes("not found") ? 404 : 400;
       throw new AppError(errorMessage, statusCode, "EXECUTION_RETRY_FAILED");
@@ -503,6 +522,9 @@ router.get(
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const socketService = global.socketService;
+    if (!await getExecutionService().getExecution(req.params.id, req.user!.id, req.workspace)) {
+      throw new AppError("Execution not found", 404, "EXECUTION_NOT_FOUND");
+    }
     const subscribersCount = socketService
       ? socketService.getExecutionSubscribersCount(req.params.id)
       : 0;
@@ -526,10 +548,11 @@ router.get(
   requireWorkspace,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { start = 0, limit = 10 } = req.query as any;
-    const startIndex = parseInt(start.toString(), 10);
-    const endIndex = startIndex + parseInt(limit.toString(), 10);
+    const startIndex = Number(start);
+    if (!Number.isSafeInteger(startIndex) || startIndex < 0 || !Number.isSafeInteger(Number(limit)) || Number(limit) < 1 || Number(limit) > 100) throw new AppError("Invalid pagination", 400, "VALIDATION_ERROR");
+    const endIndex = startIndex + Number(limit) - 1;
 
-    const result = await getExecutionService().getFailedJobs(startIndex, endIndex);
+    const result = await getExecutionService().getFailedJobs(startIndex, endIndex, req.workspace!.workspaceId, req.user!.id);
 
     if (!result) {
       const response: ApiResponse = {
@@ -547,8 +570,9 @@ router.get(
       success: true,
       data: result,
       pagination: {
-        start: startIndex,
-        limit: parseInt(limit.toString(), 10),
+        page: Math.floor(startIndex / Number(limit)) + 1,
+        totalPages: Math.ceil(result.total / Number(limit)),
+        limit: Number(limit),
         total: result.total,
       },
     };
@@ -562,14 +586,18 @@ router.post(
   "/queue/failed/:id/retry",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   validateParams(IdParamSchema),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const result = await getExecutionService().retryFailedJob(
       req.params.id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     if (!result.success) {
+      if (result.error?.code === "OUTCOME_UNKNOWN") throw new AppError(result.error.message, 409, "OUTCOME_UNKNOWN");
+      if (result.error?.code === "DUPLICATE_RETRY") throw new AppError("This execution already has a retry", 409, "DUPLICATE_RETRY");
       const errorMessage = result.error?.message || "Failed to retry job";
       const statusCode = errorMessage.includes("not found") ? 404 : 400;
       throw new AppError(errorMessage, statusCode, "RETRY_FAILED_JOB_ERROR");
@@ -581,6 +609,20 @@ router.post(
     };
 
     res.status(201).json(response);
+  })
+);
+
+// Dismiss only the failed queue entry. Keep the durable execution history.
+router.delete(
+  "/queue/failed/:id",
+  requireAuth,
+  requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  validateParams(IdParamSchema),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const removed = await getExecutionService().dismissFailedJob(req.params.id, req.user!.id, req.workspace!.workspaceId);
+    if (!removed) throw new AppError("Failed job not found", 404, "FAILED_JOB_NOT_FOUND");
+    res.json({ success: true, data: { id: req.params.id } });
   })
 );
 

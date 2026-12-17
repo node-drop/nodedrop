@@ -5,8 +5,10 @@
  * Used for human-in-the-loop functionality.
  */
 
-import { Router, Request, Response } from 'express';
+import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from '../middleware/workspace';
+import { getExecutionServiceInstance } from '../services/execution/ExecutionService.factory';
 
 const router = Router();
 
@@ -31,9 +33,12 @@ function getExecutionPauseManager() {
  * POST /api/executions/:executionId/resume
  * Resume a paused execution with user's response
  */
-router.post('/:executionId/resume', requireAuth, async (req: Request, res: Response) => {
+router.post('/:executionId/resume', requireAuth, requireWorkspace, requireWorkspaceRole(['OWNER', 'ADMIN', 'MEMBER']), async (req: WorkspaceRequest, res: Response) => {
   try {
     const { executionId } = req.params;
+    if (!await getExecutionServiceInstance().getExecution(executionId, req.user!.id, { workspaceId: req.workspace!.workspaceId })) {
+      return res.status(404).json({ success: false, error: 'Execution not found' });
+    }
     const { response } = req.body;
 
     if (!response || typeof response !== 'string') {
@@ -72,7 +77,7 @@ router.post('/:executionId/resume', requireAuth, async (req: Request, res: Respo
     console.error('[Execution Resume] Error:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to resume execution',
+      error: 'Failed to resume execution',
     });
   }
 });
@@ -81,9 +86,12 @@ router.post('/:executionId/resume', requireAuth, async (req: Request, res: Respo
  * GET /api/executions/:executionId/status
  * Check if execution is paused and waiting for response
  */
-router.get('/:executionId/status', requireAuth, async (req: Request, res: Response) => {
+router.get('/:executionId/status', requireAuth, requireWorkspace, async (req: WorkspaceRequest, res: Response) => {
   try {
     const { executionId } = req.params;
+    if (!await getExecutionServiceInstance().getExecution(executionId, req.user!.id, { workspaceId: req.workspace!.workspaceId })) {
+      return res.status(404).json({ success: false, error: 'Execution not found' });
+    }
     const manager = getExecutionPauseManager();
 
     const isPaused = manager.isPaused(executionId);
@@ -99,69 +107,10 @@ router.get('/:executionId/status', requireAuth, async (req: Request, res: Respon
     console.error('[Execution Resume] Error:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to check execution status',
+      error: 'Failed to check execution status',
     });
   }
 });
 
-/**
- * GET /api/executions/paused
- * Get all paused executions
- */
-router.get('/paused', requireAuth, async (req: Request, res: Response) => {
-  try {
-    const manager = getExecutionPauseManager();
-    const pausedExecutions = manager.getAllPausedExecutions();
-
-    res.json({
-      success: true,
-      count: pausedExecutions.length,
-      executions: pausedExecutions,
-    });
-  } catch (error: any) {
-    console.error('[Execution Resume] Error:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message || 'Failed to get paused executions',
-    });
-  }
-});
-
-/**
- * POST /api/executions/:executionId/cancel
- * Cancel a paused execution
- */
-router.post('/:executionId/cancel', requireAuth, async (req: Request, res: Response) => {
-  try {
-    const { executionId } = req.params;
-    const { reason } = req.body;
-
-    const manager = getExecutionPauseManager();
-
-    const cancelled = manager.cancelExecution(
-      executionId,
-      reason || 'Cancelled by user'
-    );
-
-    if (!cancelled) {
-      return res.status(404).json({
-        success: false,
-        error: 'Execution not found or not paused',
-      });
-    }
-
-    res.json({
-      success: true,
-      message: 'Execution cancelled successfully',
-      executionId,
-    });
-  } catch (error: any) {
-    console.error('[Execution Resume] Error:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message || 'Failed to cancel execution',
-    });
-  }
-});
-
+// The main executions router owns the scoped paused list and cancellation.
 export default router;

@@ -20,6 +20,7 @@ vi.mock('@/services/git.service', () => ({
     commit: vi.fn(),
     push: vi.fn(),
     pull: vi.fn(),
+    getConflicts: vi.fn(),
     listBranches: vi.fn(),
     createBranch: vi.fn(),
     switchBranch: vi.fn(),
@@ -355,7 +356,7 @@ describe('Git Store', () => {
 
       const state = useGitStore.getState();
       expect(state.commits).toContainEqual(mockCommit);
-      expect(gitService.commit).toHaveBeenCalledWith('workflow-1', 'Test commit', mockWorkflow);
+      expect(gitService.commit).toHaveBeenCalledWith('workflow-1', 'Test commit', mockWorkflow, undefined);
     });
 
     it('should load commit history successfully', async () => {
@@ -426,6 +427,15 @@ describe('Git Store', () => {
       const state = useGitStore.getState();
       expect(state.lastPushResult).toEqual(mockResult);
       expect(gitService.push).toHaveBeenCalledWith('workflow-1', undefined);
+    });
+
+    it('stops sync before pushing even if conflict details are unavailable', async () => {
+      vi.mocked(gitService.pull).mockResolvedValue({ success: true, conflicts: true, commits: [] });
+      vi.mocked(gitService.getConflicts).mockResolvedValue([]);
+      vi.mocked(gitService.getCommitHistory).mockResolvedValue([]);
+      await expect(useGitStore.getState().sync('workflow-1')).rejects.toThrow('Resolve conflicts');
+      expect(gitService.push).not.toHaveBeenCalled();
+      expect(useGitStore.getState().lastPullResult?.conflicts).toBe(true);
     });
 
     it('should pull successfully', async () => {

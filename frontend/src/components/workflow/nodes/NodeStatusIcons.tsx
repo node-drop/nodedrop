@@ -39,13 +39,11 @@ function StatusIcon({ bgColor, Icon, tooltip, position = 'top-right', type }: St
   // Pinned icon is just the icon with color, no background
   if (type === 'pinned') {
     return (
-      <TooltipProvider delayDuration={200}>
+      <TooltipProvider delay={200}>
         <Tooltip>
-          <TooltipTrigger asChild>
-            <div className={`absolute ${positionClasses} z-10 cursor-help`}>
+          <TooltipTrigger render={<div className={`absolute ${positionClasses} z-10 cursor-help`}>
               <Icon className="w-2.5 h-2.5 text-muted-foreground rotate-45" />
-            </div>
-          </TooltipTrigger>
+            </div>} />
           <TooltipContent side="right" className="max-w-xs">
             {tooltip}
           </TooltipContent>
@@ -55,13 +53,11 @@ function StatusIcon({ bgColor, Icon, tooltip, position = 'top-right', type }: St
   }
   
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delay={200}>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <div className={`${BASE_CLASSES} ${positionClasses} ${bgColor} text-white cursor-help`}>
+        <TooltipTrigger render={<div className={`${BASE_CLASSES} ${positionClasses} ${bgColor} text-white cursor-help`}>
             <Icon className={ICON_CLASSES} />
-          </div>
-        </TooltipTrigger>
+          </div>} />
         <TooltipContent side="right" className="max-w-xs">
           {tooltip}
         </TooltipContent>

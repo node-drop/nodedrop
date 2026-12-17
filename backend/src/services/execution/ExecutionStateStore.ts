@@ -21,6 +21,7 @@ import { logger } from "../../utils/logger";
  * Execution status values for queue-based execution
  */
 export type QueueExecutionStatus =
+  | "paused"
   | "pending"
   | "running"
   | "completed"
@@ -80,6 +81,7 @@ export interface QueueExecutionContext {
 const REDIS_KEYS = {
   /** Key for execution context JSON */
   context: (executionId: string) => `execution:${executionId}:context`,
+  progress: (executionId: string) => `execution:${executionId}:progress`,
   /** Key for node outputs hash */
   outputs: (executionId: string) => `execution:${executionId}:outputs`,
   /** Key for execution status */
@@ -174,6 +176,10 @@ export class ExecutionStateStore {
     }
   }
 
+  isReady(): boolean {
+    return this.initialized && this.redisClient?.isReady === true;
+  }
+
   /**
    * Ensure Redis connection is available
    *
@@ -186,7 +192,7 @@ export class ExecutionStateStore {
       await this.initialize();
     }
 
-    if (!this.redisClient) {
+    if (!this.redisClient?.isReady) {
       throw new Error("Redis client not available");
     }
 
@@ -278,6 +284,7 @@ export class ExecutionStateStore {
 
     // Use pipeline for atomic operations
     const pipeline = redis.multi();
+    pipeline.del(REDIS_KEYS.progress(executionId));
     pipeline.setEx(contextKey, TTL.DEFAULT, serializedContext);
     pipeline.setEx(statusKey, TTL.DEFAULT, context.status);
     // Initialize empty outputs hash with TTL
@@ -303,14 +310,17 @@ export class ExecutionStateStore {
     const redis = await this.ensureRedis();
 
     const contextKey = REDIS_KEYS.context(executionId);
-    const data = await redis.get(contextKey);
+    const [data, progress] = await Promise.all([redis.get(contextKey), redis.hGetAll(REDIS_KEYS.progress(executionId))]);
 
     if (!data) {
       logger.debug(`[ExecutionStateStore] State not found for execution ${executionId}`);
       return null;
     }
 
-    return this.deserializeContext(data);
+    const context = this.deserializeContext(data);
+    if (progress.current) context.currentNodeId = progress.current;
+    if (progress.last) context.lastCompletedNodeId = progress.last;
+    return context;
   }
 
   /**
@@ -400,7 +410,7 @@ export class ExecutionStateStore {
     const contextKey = REDIS_KEYS.context(executionId);
 
     // Update status key
-    await redis.set(statusKey, status);
+    await redis.setEx(statusKey, TTL.DEFAULT, status);
 
     // Also update status in context
     const contextData = await redis.get(contextKey);
@@ -436,6 +446,7 @@ export class ExecutionStateStore {
     pipeline.expire(contextKey, TTL.COMPLETION);
     pipeline.expire(statusKey, TTL.COMPLETION);
     pipeline.expire(outputsKey, TTL.COMPLETION);
+    pipeline.expire(REDIS_KEYS.progress(executionId), TTL.COMPLETION);
 
     await pipeline.exec();
 
@@ -459,7 +470,7 @@ export class ExecutionStateStore {
     const statusKey = REDIS_KEYS.status(executionId);
     const outputsKey = REDIS_KEYS.outputs(executionId);
 
-    await redis.del([contextKey, statusKey, outputsKey]);
+    await redis.del([contextKey, statusKey, outputsKey, REDIS_KEYS.progress(executionId)]);
 
     logger.info(`[ExecutionStateStore] Deleted state for execution ${executionId}`, {
       executionId,
@@ -479,21 +490,9 @@ export class ExecutionStateStore {
     nodeId: string
   ): Promise<void> {
     const redis = await this.ensureRedis();
-
-    const contextKey = REDIS_KEYS.context(executionId);
-    const contextData = await redis.get(contextKey);
-
-    if (contextData) {
-      const context = this.deserializeContext(contextData);
-      context.lastCompletedNodeId = nodeId;
-      const ttl = await redis.ttl(contextKey);
-      await redis.setEx(contextKey, ttl > 0 ? ttl : TTL.DEFAULT, this.serializeContext(context));
-
-      logger.debug(`[ExecutionStateStore] Updated lastCompletedNodeId for execution ${executionId}`, {
-        executionId,
-        nodeId,
-      });
-    }
+    // Avoid reading and rewriting the entire workflow graph at each node.
+    const key = REDIS_KEYS.progress(executionId);
+    await redis.multi().hSet(key, "last", nodeId).expire(key, TTL.DEFAULT).exec();
   }
 
   /**
@@ -508,16 +507,9 @@ export class ExecutionStateStore {
     nodeId: string
   ): Promise<void> {
     const redis = await this.ensureRedis();
-
-    const contextKey = REDIS_KEYS.context(executionId);
-    const contextData = await redis.get(contextKey);
-
-    if (contextData) {
-      const context = this.deserializeContext(contextData);
-      context.currentNodeId = nodeId;
-      const ttl = await redis.ttl(contextKey);
-      await redis.setEx(contextKey, ttl > 0 ? ttl : TTL.DEFAULT, this.serializeContext(context));
-    }
+    // Avoid reading and rewriting the entire workflow graph at each node.
+    const key = REDIS_KEYS.progress(executionId);
+    await redis.multi().hSet(key, "current", nodeId).expire(key, TTL.DEFAULT).exec();
   }
 
   /**

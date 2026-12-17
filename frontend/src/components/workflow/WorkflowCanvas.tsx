@@ -100,7 +100,7 @@ export function WorkflowCanvas({
     )
 
     const backgroundColor = useMemo(() =>
-        isDisabled ? 'hsl(var(--muted))' : undefined,
+        isDisabled ? 'var(--muted)' : undefined,
         [isDisabled]
     )
 
@@ -118,7 +118,7 @@ export function WorkflowCanvas({
 
     // Memoize MiniMap style to prevent object re-creation
     const miniMapStyle = useMemo(() => ({
-        backgroundColor: isDarkMode ? 'hsl(var(--card))' : '#fff',
+        backgroundColor: isDarkMode ? 'var(--card)' : '#fff',
     }), [isDarkMode])
 
     // Memoize disabled handlers (undefined) vs enabled handlers

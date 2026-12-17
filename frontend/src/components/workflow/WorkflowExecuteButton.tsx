@@ -63,7 +63,7 @@ export function WorkflowExecuteButton({
   // Find all trigger nodes in the workflow using node definitions
   const triggerNodes = useMemo(() => {
     if (!workflow?.nodes || !activeNodeTypes.length) return []
-    return getTriggerNodes(workflow.nodes, activeNodeTypes)
+    return getTriggerNodes(workflow.nodes, activeNodeTypes).filter(node => !node.disabled)
   }, [workflow?.nodes, activeNodeTypes])
 
   // Check if workflow is currently executing
@@ -101,9 +101,9 @@ export function WorkflowExecuteButton({
   if (triggerNodes.length === 0) {
     return (
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-block">
+        <TooltipTrigger render={<span className="inline-block">
             <Button
+              aria-label="Execute workflow"
               disabled={true}
               variant="outline"
               size="sm"
@@ -111,8 +111,7 @@ export function WorkflowExecuteButton({
             >
               <Play className="h-3.5 w-3.5 text-gray-400" />
             </Button>
-          </span>
-        </TooltipTrigger>
+          </span>} />
         <TooltipContent>
           <p>Add a trigger node to execute workflow</p>
         </TooltipContent>
@@ -126,8 +125,8 @@ export function WorkflowExecuteButton({
     
     return (
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
+        <TooltipTrigger render={<Button
+            aria-label="Execute workflow"
             onClick={() => handleExecute(trigger.id)}
             disabled={disabled || isCurrentlyExecuting}
             variant="outline"
@@ -139,8 +138,7 @@ export function WorkflowExecuteButton({
             ) : (
               <Play className="h-3.5 w-3.5 text-green-600" />
             )}
-          </Button>
-        </TooltipTrigger>
+          </Button>} />
         <TooltipContent>
           <p>Execute workflow from {getTriggerDisplayName(trigger, trigger.name)}</p>
         </TooltipContent>
@@ -152,9 +150,8 @@ export function WorkflowExecuteButton({
   return (
     <DropdownMenu>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button
+        <TooltipTrigger render={<DropdownMenuTrigger render={<Button
+              aria-label="Choose workflow trigger"
               disabled={disabled || isCurrentlyExecuting}
               variant="outline"
               size="sm"
@@ -166,9 +163,7 @@ export function WorkflowExecuteButton({
                 <Play className="h-3.5 w-3.5 text-green-600" />
               )}
               <ChevronDown className="h-2.5 w-2.5 ml-0.5" />
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
+            </Button>} />} />
         <TooltipContent>
           <p>Execute workflow (multiple triggers available)</p>
         </TooltipContent>

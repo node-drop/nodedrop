@@ -140,8 +140,7 @@ function UnifiedTreeNode({
     <div style={indentStyle}>
       <Collapsible open={isNodeExpanded} onOpenChange={(open) => onExpandedChange(inputNode.id, open)}>
         {/* Node Header */}
-        <CollapsibleTrigger asChild>
-          <div className="flex items-center justify-between w-full p-3 bg-muted/30 hover:bg-muted/50 border-b border-border/50 transition-colors text-left group cursor-pointer">
+        <CollapsibleTrigger nativeButton={false} render={<div className="flex items-center justify-between w-full p-3 bg-muted/30 hover:bg-muted/50 border-b border-border/50 transition-colors text-left group cursor-pointer">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               {isNodeExpanded ? (
                 <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -150,8 +149,7 @@ function UnifiedTreeNode({
               )}
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div 
+                  <TooltipTrigger render={<div
                       className="flex items-center gap-2 cursor-grab active:cursor-grabbing select-none hover:opacity-80 transition-opacity"
                       draggable
                       onDragStart={(e) => {
@@ -176,8 +174,7 @@ function UnifiedTreeNode({
                       <span className="text-sm font-medium truncate">
                         {inputNode.name}
                       </span>
-                    </div>
-                  </TooltipTrigger>
+                    </div>} />
                   <TooltipContent side="top">
                     <p className="text-xs font-mono">{`{{$node["${inputNode.name}"]}}`}</p>
                     <p className="text-xs text-muted-foreground">Drag to insert full node output</p>
@@ -192,9 +189,7 @@ function UnifiedTreeNode({
               {connection.id && (
                 <TooltipProvider>
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Info className="h-3 w-3 text-muted-foreground hover:text-foreground cursor-help" />
-                    </TooltipTrigger>
+                    <TooltipTrigger render={<Info className="h-3 w-3 text-muted-foreground hover:text-foreground cursor-help" />} />
                     <TooltipContent>
                       <p className="text-xs">
                         Output: <code className="bg-muted px-1 rounded">{connection.sourceOutput}</code>
@@ -208,9 +203,7 @@ function UnifiedTreeNode({
               {!connection.id && (
                 <TooltipProvider>
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Info className="h-3 w-3 text-blue-500 hover:text-blue-600 cursor-help" />
-                    </TooltipTrigger>
+                    <TooltipTrigger render={<Info className="h-3 w-3 text-blue-500 hover:text-blue-600 cursor-help" />} />
                     <TooltipContent>
                       <p className="text-xs">
                         Previous node in workflow (not directly connected)
@@ -239,8 +232,7 @@ function UnifiedTreeNode({
               {nodeTypeDefinition && isNodeExecutable(nodeTypeDefinition) && (
                 <TooltipProvider>
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
+                    <TooltipTrigger render={<Button
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
@@ -250,8 +242,7 @@ function UnifiedTreeNode({
                         }}
                       >
                         <Play className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
+                      </Button>} />
                     <TooltipContent>
                       Execute {inputNode.name}
                     </TooltipContent>
@@ -265,8 +256,7 @@ function UnifiedTreeNode({
                 </div>
               )}
             </div>
-          </div>
-        </CollapsibleTrigger>
+          </div>} />
 
         {/* Node Data as part of the tree */}
         <CollapsibleContent className="space-y-0">
@@ -407,8 +397,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
         {keyName && (
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span 
+              <TooltipTrigger render={<span
                   className="font-mono text-xs text-foreground bg-muted px-1.5 py-0.5 rounded border border-border/50 cursor-grab active:cursor-grabbing select-none"
                   draggable
                   onDragStart={(e) => {
@@ -417,8 +406,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
                   }}
                 >
                   {keyName}
-                </span>
-              </TooltipTrigger>
+                </span>} />
               <TooltipContent side="top">
                 <p className="text-xs font-mono">{`{{${currentPath}}}`}</p>
               </TooltipContent>
@@ -427,8 +415,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
         )}
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <span 
+            <TooltipTrigger render={<span
                 className="text-xs text-muted-foreground truncate max-w-[180px] cursor-grab active:cursor-grabbing select-none"
                 draggable
                 onDragStart={(e) => {
@@ -439,8 +426,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
                 }}
               >
                 {getValuePreview(data)}
-              </span>
-            </TooltipTrigger>
+              </span>} />
             <TooltipContent side="top">
               <p className="text-xs">Drag to copy value</p>
             </TooltipContent>
@@ -462,8 +448,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
       open={isExpanded}
       onOpenChange={(open) => onExpandedChange?.(itemKey, open)}
     >
-      <CollapsibleTrigger asChild>
-        <div className="flex items-center gap-2 py-1 px-2 rounded-md cursor-pointer group">
+      <CollapsibleTrigger nativeButton={false} render={<div className="flex items-center gap-2 py-1 px-2 rounded-md cursor-pointer group">
           <div className="flex items-center justify-center w-4 h-4">
             {isExpanded ? (
               <ChevronDown className="h-3 w-3 text-muted-foreground/60" />
@@ -474,8 +459,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
           {keyName && (
             <TooltipProvider>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <span 
+                <TooltipTrigger render={<span
                     className="font-mono text-xs text-foreground bg-muted px-1.5 py-0.5 rounded border border-border/50 cursor-grab active:cursor-grabbing select-none"
                     draggable
                     onDragStart={(e) => {
@@ -486,8 +470,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
                     onClick={(e) => e.stopPropagation()}
                   >
                     {keyName}
-                  </span>
-                </TooltipTrigger>
+                  </span>} />
                 <TooltipContent side="top">
                   <p className="text-xs font-mono">{`{{${currentPath}}}`}</p>
                 </TooltipContent>
@@ -496,8 +479,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
           )}
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span 
+              <TooltipTrigger render={<span
                   className="text-xs text-muted-foreground cursor-grab active:cursor-grabbing select-none"
                   draggable
                   onDragStart={(e) => {
@@ -509,8 +491,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
                   onClick={(e) => e.stopPropagation()}
                 >
                   {isArray ? `[${itemCount}]` : `{${itemCount}}`}
-                </span>
-              </TooltipTrigger>
+                </span>} />
               <TooltipContent side="top">
                 <p className="text-xs">Drag to copy value</p>
               </TooltipContent>
@@ -519,8 +500,7 @@ function SchemaViewer({ data, level, keyName, parentPath = '$json', expandedStat
           <span className="text-[10px] text-muted-foreground/50 ml-auto">
             {isArray ? 'array' : 'object'}
           </span>
-        </div>
-      </CollapsibleTrigger>
+        </div>} />
 
       <CollapsibleContent>
         {/* Sidebar menu sub style - border-l for guide line */}
@@ -831,11 +811,9 @@ export function InputsColumn({ node }: InputsColumnProps) {
               <Badge variant="outline">0</Badge>
             </div>
             <HoverCard>
-              <HoverCardTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0">
+              <HoverCardTrigger render={<Button variant="ghost" size="sm" className="h-6 w-6 p-0">
                   <Info className="w-4 h-4 text-gray-400 hover:text-gray-600" />
-                </Button>
-              </HoverCardTrigger>
+                </Button>} />
               <HoverCardContent className="w-80" side="bottom" align="end">
                 <div className="space-y-2">
                   <h4 className="text-sm font-semibold text-foreground">Input Connections</h4>

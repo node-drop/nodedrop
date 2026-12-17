@@ -4,6 +4,7 @@ import {
   integer,
   timestamp,
   index,
+  uniqueIndex,
   json,
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
@@ -52,6 +53,7 @@ export const executions = pgTable(
     progress: integer('progress').default(0),
 
     // Workflow snapshot at execution time
+    retryOf: text('retry_of'),
     workflowSnapshot: json('workflow_snapshot'),
     snapshotVersion: text('snapshot_version'),
     snapshotHash: text('snapshot_hash'),
@@ -60,6 +62,7 @@ export const executions = pgTable(
     updatedAt: timestamp('updated_at').defaultNow(),
   },
   (table) => ({
+    retryOfIdx: uniqueIndex('executions_retry_of_idx').on(table.retryOf),
     workflowIdIdx: index('executions_workflow_id_idx').on(table.workflowId),
     workspaceIdIdx: index('executions_workspace_id_idx').on(table.workspaceId),
     environmentIdx: index('executions_environment_idx').on(table.environment),

@@ -1,6 +1,6 @@
 import { AppError } from '../utils/errors';
 import { logger } from '../utils/logger';
-import type { Workflow, Node, Connection, Trigger, WorkflowSettings } from '../types/database';
+
 
 /**
  * Serialized workflow structure for Git storage
@@ -26,10 +26,7 @@ export interface SerializedWorkflow {
  * Workflow files structure for Git repository
  * Simplified to single file + optional README
  */
-export interface WorkflowFiles {
-  'workflow.json': string;
-  'README.md'?: string;
-}
+export type WorkflowFiles = Partial<Record<"workflow.json" | `workflow-${string}.json` | "README.md", string>>;
 
 /**
  * Workflow data structure (matches database structure)
@@ -171,7 +168,7 @@ export class WorkflowSerializer {
       const serialized = await this.serializeWorkflow(workflow);
 
       // Determine filename based on environment
-      const workflowFileName = environment ? `workflow-${environment}.json` : 'workflow.json';
+      const workflowFileName: 'workflow.json' | `workflow-${string}.json` = environment ? `workflow-${environment}.json` : 'workflow.json';
 
       const files: WorkflowFiles = {
         [workflowFileName]: JSON.stringify(serialized, null, 2),
@@ -203,7 +200,7 @@ export class WorkflowSerializer {
       logger.debug('Converting files to workflow');
 
       // Determine which file to read based on environment
-      const workflowFileName = environment ? `workflow-${environment}.json` : 'workflow.json';
+      const workflowFileName: 'workflow.json' | `workflow-${string}.json` = environment ? `workflow-${environment}.json` : 'workflow.json';
       
       // Parse workflow file (try environment-specific, fall back to base)
       let serialized: SerializedWorkflow;
@@ -218,8 +215,9 @@ export class WorkflowSerializer {
         logger.debug(`Using base workflow.json file`);
       } else {
         // Try to find any workflow file
-        const foundKey = Object.keys(files).find(key => key.startsWith('workflow-') && key.endsWith('.json')) || 'workflow.json';
-        serialized = JSON.parse(files[foundKey]) as SerializedWorkflow;
+        const [foundKey, content] = Object.entries(files).find(([key]) => key.startsWith('workflow-') && key.endsWith('.json')) ?? [];
+        if (!content) throw new Error('Missing workflow JSON file');
+        serialized = JSON.parse(content) as SerializedWorkflow;
         logger.debug(`Using found workflow file: ${foundKey}`);
       }
 

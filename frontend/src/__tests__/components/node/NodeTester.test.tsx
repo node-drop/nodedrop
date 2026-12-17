@@ -195,14 +195,22 @@ describe('NodeTester', () => {
     })
   })
 
-  // Enhanced features tests - skipped due to test environment issues
-  // The enhanced features work in practice but have timing/rendering issues in tests
-  it.skip('should show enhanced testing features', () => {
-    // Enhanced features include:
-    // - Load Sample and Reset buttons
-    // - Test history tracking
-    // - Copy and download result buttons
-    // - Improved result display with timestamps
-    // These features are implemented but difficult to test reliably
+  it('loads samples, exposes result controls and clears test history', async () => {
+    vi.mocked(nodeService.testNode).mockResolvedValue({ success: true, data: [], executionTime: 50 })
+    render(<NodeTester node={mockNode} nodeType={mockNodeType} />)
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.click(screen.getByText('Load Sample'))
+    expect(JSON.parse(input.value).main[0][0].json.name).toBe('Sample Item')
+    fireEvent.click(screen.getByText('Reset'))
+    expect(JSON.parse(input.value)).toEqual({ test: 'data' })
+    fireEvent.click(screen.getByText('Test Node'))
+    await screen.findByText('Test Successful')
+    expect(screen.getByTitle('Copy result to clipboard')).toBeEnabled()
+    expect(screen.getByTitle('Download result as JSON')).toBeEnabled()
+    fireEvent.click(screen.getByTitle('View test history'))
+    expect(screen.getByText('Test History')).toBeVisible()
+    expect(screen.getByText('Success')).toBeVisible()
+    fireEvent.click(screen.getByText('Clear History'))
+    expect(screen.queryByText('Test History')).toBeNull()
   })
 })

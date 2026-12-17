@@ -56,7 +56,7 @@ const JsonEditor = React.forwardRef<HTMLTextAreaElement, JsonEditorProps>(
         setInternalValue(formatted)
         setValidationError("")
         onValueChange?.(formatted)
-      } catch (error) {
+      } catch {
         // If JSON is invalid, don't format
       }
     }

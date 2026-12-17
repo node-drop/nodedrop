@@ -95,7 +95,7 @@ export const ImagePreviewNode: NodeDefinition = {
     },
   ],
   execute: async function (
-    inputData: NodeInputData
+    _inputData: NodeInputData
   ): Promise<NodeOutputData[]> {
     // getNodeParameter now automatically resolves {{...}} placeholders from the first item
     const imageUrl = await this.getNodeParameter("imageUrl") as string;
@@ -114,7 +114,7 @@ export const ImagePreviewNode: NodeDefinition = {
             ? JSON.parse(dimensionsParam)
             : dimensionsParam;
       }
-    } catch (error) {
+    } catch {
       // Ignore parsing errors, dimensions are optional
     }
 

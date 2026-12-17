@@ -53,29 +53,14 @@ export class ExecutionWebSocket {
   /**
    * Connect to the WebSocket server
    */
-  connect(token?: string): Promise<void> {
-    return new Promise(async (resolve, reject) => {
-      if (this.socket?.connected) {
-        resolve();
-        return;
-      }
-
-      // Get authentication token
-      if (!token) {
-        try {
-          const { useAuthStore } = await import("../stores/auth");
-          const authStore = useAuthStore.getState();
-          token = authStore.token || undefined;
-        } catch (error) {
-          console.error("Failed to get auth token:", error);
-        }
-      }
-
-      if (!token) {
-        reject(new Error("Authentication token required"));
-        return;
-      }
-
+  async connect(token?: string): Promise<void> {
+    if (this.socket?.connected) return;
+    if (!token) {
+      const { useAuthStore } = await import("../stores/auth");
+      token = useAuthStore.getState().token || undefined;
+    }
+    if (!token) throw new Error("Authentication token required");
+    return new Promise<void>((resolve, reject) => {
       this.socket = io(this.baseUrl, {
         auth: {
           token,

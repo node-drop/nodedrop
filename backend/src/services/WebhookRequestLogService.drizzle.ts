@@ -1,4 +1,6 @@
-import { eq, and, gte, lte, desc, sql } from 'drizzle-orm';
+import { or, inArray, eq, and, gte, lte, desc, sql } from 'drizzle-orm';
+import { workflows } from '../db/schema/workflows';
+import { workflowScope } from './execution/ExecutionAccess';
 import { db } from '../db/client';
 import { webhookRequestLogs } from '../db/schema/webhooks';
 import { logger } from '../utils/logger';
@@ -25,7 +27,6 @@ export interface WebhookRequestLogData {
 }
 
 export class WebhookRequestLogServiceDrizzle {
-  private maxBodySize = 10000; // 10KB max body size
   private maxLogsPerWebhook = 100;
   private retentionDays = 7;
 
@@ -36,36 +37,34 @@ export class WebhookRequestLogServiceDrizzle {
    */
   async logRequest(data: WebhookRequestLogData): Promise<void> {
     try {
-      // Sanitize headers (remove sensitive data)
-      const sanitizedHeaders = this.sanitizeHeaders(data.headers);
+      // Resolve ownership from the workflow, never from an inbound header.
+      const owner = await db.query.workflows.findFirst({
+        where: and(eq(workflows.id, data.workflowId), eq(workflows.userId, data.userId)),
+        columns: { workspaceId: true },
+      });
+      const workspaceId = owner?.workspaceId;
+      if (!workspaceId || (data.workspaceId && data.workspaceId !== workspaceId)) return;
 
-      // Truncate body if too large
-      const truncatedBody = this.truncateBody(data.body);
-
-      // Create log entry
+      // Persist routing and outcome metadata only.
       await db.insert(webhookRequestLogs).values({
         type: data.type || 'webhook', // Default to 'webhook' for backward compatibility
         webhookId: data.webhookId,
         workflowId: data.workflowId,
         userId: data.userId,
         method: data.method,
-        path: data.path,
-        headers: sanitizedHeaders,
-        body: truncatedBody,
-        query: data.query,
+        path: "/" + (data.type || "webhook"),
+        headers: {},
         ip: data.ip,
-        userAgent: data.userAgent,
         status: data.status,
-        reason: data.reason,
         executionId: data.executionId,
         responseCode: data.responseCode,
         responseTime: data.responseTime,
         testMode: data.testMode || false,
-        workspaceId: data.workspaceId,
+        workspaceId,
       });
 
       // Cleanup old logs (async, don't wait)
-      this.cleanupOldLogs(data.webhookId).catch((err) => {
+      this.cleanupOldLogs(data.webhookId, data.workflowId, data.userId, workspaceId).catch((err) => {
         logger.error('Error cleaning up old webhook logs:', err);
       });
     } catch (error) {
@@ -79,7 +78,7 @@ export class WebhookRequestLogServiceDrizzle {
    */
   async getLogsForWebhook(
     webhookId: string,
-    userId: string,
+    userId: string, workspaceId: string,
     options?: {
       limit?: number;
       offset?: number;
@@ -89,12 +88,12 @@ export class WebhookRequestLogServiceDrizzle {
       type?: 'webhook' | 'form' | 'chat'; // Filter by type
     }
   ) {
-    const limit = options?.limit || 50;
-    const offset = options?.offset || 0;
+    const limit = Math.min(100, Math.max(1, options?.limit || 50));
+    const offset = Math.max(0, options?.offset || 0);
 
     const whereConditions = [
       eq(webhookRequestLogs.webhookId, webhookId),
-      eq(webhookRequestLogs.userId, userId), // Ensure user can only see their own logs
+      this.scope(userId, workspaceId), // Ensure user can only see their own logs
     ];
 
     if (options?.type) {
@@ -116,7 +115,7 @@ export class WebhookRequestLogServiceDrizzle {
 
     const [logs, countResult] = await Promise.all([
       db
-        .select()
+        .select(logMetadata)
         .from(webhookRequestLogs)
         .where(and(...whereConditions))
         .orderBy(desc(webhookRequestLogs.timestamp))
@@ -137,7 +136,7 @@ export class WebhookRequestLogServiceDrizzle {
    * Get all logs for a user
    */
   async getAllLogsForUser(
-    userId: string,
+    userId: string, workspaceId: string,
     options?: {
       limit?: number;
       offset?: number;
@@ -147,10 +146,10 @@ export class WebhookRequestLogServiceDrizzle {
       type?: 'webhook' | 'form' | 'chat'; // Filter by type
     }
   ) {
-    const limit = options?.limit || 50;
-    const offset = options?.offset || 0;
+    const limit = Math.min(100, Math.max(1, options?.limit || 50));
+    const offset = Math.max(0, options?.offset || 0);
 
-    const whereConditions = [eq(webhookRequestLogs.userId, userId)];
+    const whereConditions = [this.scope(userId, workspaceId)];
 
     if (options?.type) {
       whereConditions.push(eq(webhookRequestLogs.type, options.type));
@@ -171,7 +170,7 @@ export class WebhookRequestLogServiceDrizzle {
 
     const [logs, countResult] = await Promise.all([
       db
-        .select()
+        .select(logMetadata)
         .from(webhookRequestLogs)
         .where(and(...whereConditions))
         .orderBy(desc(webhookRequestLogs.timestamp))
@@ -193,23 +192,23 @@ export class WebhookRequestLogServiceDrizzle {
    */
   async getLogsForWorkflow(
     workflowId: string,
-    userId: string,
+    userId: string, workspaceId: string,
     options?: {
       limit?: number;
       offset?: number;
     }
   ) {
-    const limit = options?.limit || 50;
-    const offset = options?.offset || 0;
+    const limit = Math.min(100, Math.max(1, options?.limit || 50));
+    const offset = Math.max(0, options?.offset || 0);
 
     const whereConditions = [
       eq(webhookRequestLogs.workflowId, workflowId),
-      eq(webhookRequestLogs.userId, userId),
+      this.scope(userId, workspaceId),
     ];
 
     const [logs, countResult] = await Promise.all([
       db
-        .select()
+        .select(logMetadata)
         .from(webhookRequestLogs)
         .where(and(...whereConditions))
         .orderBy(desc(webhookRequestLogs.timestamp))
@@ -229,14 +228,14 @@ export class WebhookRequestLogServiceDrizzle {
   /**
    * Get a single log entry
    */
-  async getLog(logId: string, userId: string) {
+  async getLog(logId: string, userId: string, workspaceId: string) {
     const log = await db
-      .select()
+      .select(logMetadata)
       .from(webhookRequestLogs)
       .where(
         and(
           eq(webhookRequestLogs.id, logId),
-          eq(webhookRequestLogs.userId, userId) // Ensure user can only see their own logs
+          this.scope(userId, workspaceId) // Ensure user can only see their own logs
         )
       )
       .limit(1);
@@ -247,12 +246,12 @@ export class WebhookRequestLogServiceDrizzle {
   /**
    * Get statistics for a webhook
    */
-  async getWebhookStats(webhookId: string, userId: string) {
+  async getWebhookStats(webhookId: string, userId: string, workspaceId: string) {
     const last24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
     const baseConditions = [
       eq(webhookRequestLogs.webhookId, webhookId),
-      eq(webhookRequestLogs.userId, userId),
+      this.scope(userId, workspaceId),
     ];
 
     const [totalResult, last24hResult, successResult, rejectedResult, failedResult] =
@@ -306,13 +305,13 @@ export class WebhookRequestLogServiceDrizzle {
   /**
    * Delete logs for a webhook
    */
-  async deleteLogsForWebhook(webhookId: string, userId: string) {
+  async deleteLogsForWebhook(webhookId: string, userId: string, workspaceId: string) {
     await db
       .delete(webhookRequestLogs)
       .where(
         and(
           eq(webhookRequestLogs.webhookId, webhookId),
-          eq(webhookRequestLogs.userId, userId)
+          this.scope(userId, workspaceId, true)
         )
       );
   }
@@ -320,89 +319,31 @@ export class WebhookRequestLogServiceDrizzle {
   /**
    * Cleanup old logs (keep only last N per webhook)
    */
-  private async cleanupOldLogs(webhookId: string) {
-    // Get count of logs for this webhook
-    const countResult = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(webhookRequestLogs)
-      .where(eq(webhookRequestLogs.webhookId, webhookId));
-
-    const count = countResult[0]?.count || 0;
-
-    if (count > this.maxLogsPerWebhook) {
-      // Get IDs of logs to delete (keep newest N)
-      const logsToDelete = await db
-        .select({ id: webhookRequestLogs.id })
-        .from(webhookRequestLogs)
-        .where(eq(webhookRequestLogs.webhookId, webhookId))
-        .orderBy(desc(webhookRequestLogs.timestamp))
-        .limit(count - this.maxLogsPerWebhook)
-        .offset(this.maxLogsPerWebhook);
-
-      if (logsToDelete.length > 0) {
-        const idsToDelete = logsToDelete.map((l) => l.id);
-        await db
-          .delete(webhookRequestLogs)
-          .where(sql`${webhookRequestLogs.id} = ANY(${idsToDelete})`);
-
-        logger.info(
-          `Cleaned up ${logsToDelete.length} old webhook logs for ${webhookId}`
-        );
-      }
-    }
-
-    // Also delete logs older than retention period
-    const cutoffDate = new Date(
-      Date.now() - this.retentionDays * 24 * 60 * 60 * 1000
-    );
-    await db
-      .delete(webhookRequestLogs)
-      .where(
-        and(
-          eq(webhookRequestLogs.webhookId, webhookId),
-          lte(webhookRequestLogs.timestamp, cutoffDate)
-        )
-      );
+  private async cleanupOldLogs(webhookId: string, workflowId: string, userId: string, workspaceId: string) {
+    const scope = and(eq(webhookRequestLogs.webhookId, webhookId),
+      eq(webhookRequestLogs.workflowId, workflowId), eq(webhookRequestLogs.userId, userId),
+      eq(webhookRequestLogs.workspaceId, workspaceId));
+    const cutoff = new Date(Date.now() - this.retentionDays * 86400000);
+    const oldest = db.select({ id: webhookRequestLogs.id }).from(webhookRequestLogs)
+      .where(scope).orderBy(desc(webhookRequestLogs.timestamp), desc(webhookRequestLogs.id))
+      .offset(this.maxLogsPerWebhook);
+    await db.delete(webhookRequestLogs).where(and(scope,
+      or(lte(webhookRequestLogs.timestamp, cutoff), inArray(webhookRequestLogs.id, oldest))));
   }
 
-  /**
-   * Sanitize headers (remove sensitive data)
-   */
-  private sanitizeHeaders(headers: Record<string, string>): Record<string, string> {
-    const sanitized = { ...headers };
-
-    // Remove or mask sensitive headers
-    const sensitiveHeaders = [
-      'authorization',
-      'cookie',
-      'x-api-key',
-      'x-auth-token',
-    ];
-
-    for (const key of Object.keys(sanitized)) {
-      if (sensitiveHeaders.includes(key.toLowerCase())) {
-        sanitized[key] = '[REDACTED]';
-      }
-    }
-
-    return sanitized;
-  }
-
-  /**
-   * Truncate body if too large
-   */
-  private truncateBody(body: any): any {
-    if (!body) return null;
-
-    const bodyStr = JSON.stringify(body);
-    if (bodyStr.length > this.maxBodySize) {
-      return {
-        _truncated: true,
-        _originalSize: bodyStr.length,
-        _preview: bodyStr.substring(0, this.maxBodySize),
-      };
-    }
-
-    return body;
+  private scope(userId: string, workspaceId: string, write = false) {
+    return and(eq(webhookRequestLogs.userId, userId), eq(webhookRequestLogs.workspaceId, workspaceId),
+      inArray(webhookRequestLogs.workflowId, db.select({ id: workflows.id }).from(workflows)
+        .where(workflowScope(userId, workspaceId, write))))!;
   }
 }
+
+// Explicit projection also protects records written by older versions.
+const logMetadata = {
+  id: webhookRequestLogs.id, type: webhookRequestLogs.type,
+  webhookId: webhookRequestLogs.webhookId, workflowId: webhookRequestLogs.workflowId,
+  workspaceId: webhookRequestLogs.workspaceId, executionId: webhookRequestLogs.executionId,
+  method: webhookRequestLogs.method, ip: webhookRequestLogs.ip, status: webhookRequestLogs.status,
+  responseCode: webhookRequestLogs.responseCode, responseTime: webhookRequestLogs.responseTime,
+  testMode: webhookRequestLogs.testMode, timestamp: webhookRequestLogs.timestamp,
+};

@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import * as Collapsible from "@radix-ui/react-collapsible";
+import { Collapsible } from "@base-ui/react/collapsible";
 import { BrainCircuit, CheckCircle2, ChevronRight, Loader2, PenTool, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -160,12 +160,10 @@ function TimelineItem({ icon, label, isLoading, expandable, highlight, children 
 
     return (
         <Collapsible.Root open={isOpen} onOpenChange={setIsOpen}>
-            <Collapsible.Trigger asChild>
-                {content}
-            </Collapsible.Trigger>
-            <Collapsible.Content className="overflow-hidden data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0">
+            <Collapsible.Trigger nativeButton={false} render={content} />
+            <Collapsible.Panel className="overflow-hidden data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0">
                 {children}
-            </Collapsible.Content>
+            </Collapsible.Panel>
         </Collapsible.Root>
     );
 }

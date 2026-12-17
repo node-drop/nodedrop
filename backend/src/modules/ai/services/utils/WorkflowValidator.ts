@@ -22,7 +22,7 @@ interface WorkflowConnection {
   targetInput: string;
 }
 
-interface Workflow {
+export interface Workflow {
   nodes: WorkflowNode[];
   connections: WorkflowConnection[];
 }
@@ -276,7 +276,7 @@ export class WorkflowValidator {
     const errors: string[] = [];
     const warnings: string[] = [];
     let fixed = false;
-    let fixedWorkflow = { ...workflow, nodes: [...workflow.nodes] };
+    const fixedWorkflow = { ...workflow, nodes: [...workflow.nodes] };
     
     // Validate each node
     for (let i = 0; i < fixedWorkflow.nodes.length; i++) {

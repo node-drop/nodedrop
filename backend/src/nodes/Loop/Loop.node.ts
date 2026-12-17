@@ -136,7 +136,11 @@ export const LoopNode: NodeDefinition = {
         inputData: NodeInputData
     ): Promise<NodeOutputData[]> {
         const loopOver = (await this.getNodeParameter("loopOver")) as string;
-        const batchSize = (await this.getNodeParameter("batchSize")) as number;
+        const batchSize = Number((await this.getNodeParameter("batchSize")) ?? 1);
+        if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+            throw new Error("Batch size must be greater than 0 and a whole number");
+        }
+        if (!["repeat", "field", "items"].includes(loopOver)) throw new Error("Unsupported loop mode");
 
         // Get or initialize loop state
         const loopState = (this.getNodeState?.() || {}) as {
@@ -151,9 +155,9 @@ export const LoopNode: NodeDefinition = {
 
             if (loopOver === "repeat") {
                 // Repeat N times - generate array (ignore input data)
-                const repeatTimes = (await this.getNodeParameter("repeatTimes")) as number;
+                const repeatTimes = Number(await this.getNodeParameter("repeatTimes"));
 
-                if (repeatTimes <= 0) {
+                if (!Number.isSafeInteger(repeatTimes) || repeatTimes <= 0) {
                     throw new Error("Number of iterations must be greater than 0");
                 }
 
@@ -264,7 +268,7 @@ export const LoopNode: NodeDefinition = {
             const globalIndex = currentIndex + batchIdx;
             return {
                 json: {
-                    ...item,
+                    ...(item !== null && typeof item === "object" ? item : { value: item }),
                     $index: globalIndex,
                     $iteration: globalIndex + 1,
                     $total: totalItems,

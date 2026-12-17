@@ -82,7 +82,7 @@ describe("Workflow Store - Node State Preservation on Unsubscribe", () => {
 
     // Setup: Create a mock execution with node states
     const executionId = "execution-123";
-    const currentFlowState = store.flowExecutionState;
+    const currentFlowState = useWorkflowStore.getState().flowExecutionState;
 
     // Simulate an execution with completed and failed nodes
     currentFlowState.activeExecutions.set(executionId, {
@@ -168,7 +168,7 @@ describe("Workflow Store - Node State Preservation on Unsubscribe", () => {
     expect(currentFlowState.nodeVisualStates.get("node-2")?.status).toBe(
       NodeExecutionStatus.FAILED
     );
-    expect(store.executionLogs).toHaveLength(2);
+    expect(useWorkflowStore.getState().executionLogs).toHaveLength(2);
 
     // Act: Unsubscribe from execution
     await store.unsubscribeFromExecution(executionId);
@@ -221,7 +221,7 @@ describe("Workflow Store - Node State Preservation on Unsubscribe", () => {
     });
 
     // Verify initial state
-    expect(store.executionLogs).toHaveLength(2);
+    expect(useWorkflowStore.getState().executionLogs).toHaveLength(2);
 
     // Act: Clear execution state (this is called after successful executions)
     store.clearExecutionState();
@@ -236,22 +236,13 @@ describe("Workflow Store - Node State Preservation on Unsubscribe", () => {
     expect(freshStore.executionState.executionId).toBeUndefined();
   });
 
-  it("should allow getting node visual states after unsubscribing", () => {
+  it("should allow getting node visual states after unsubscribing", async () => {
     // Setup: Set a workflow
     store.setWorkflow(mockWorkflow);
 
-    // Setup: Create node visual states
-    const currentFlowState = store.flowExecutionState;
-    currentFlowState.nodeVisualStates.set("node-1", {
-      nodeId: "node-1",
-      status: NodeExecutionStatus.COMPLETED,
-      progress: 100,
-      animationState: "success",
-      lastUpdated: Date.now(),
-      executionTime: 2000,
-    });
-
-    useWorkflowStore.setState({ flowExecutionState: currentFlowState });
+    store.initializeFlowExecution("run-1", ["node-1", "node-2"]);
+    store.updateNodeExecutionState("node-1", NodeExecutionStatus.COMPLETED, { progress: 100 });
+    await store.unsubscribeFromExecution("run-1");
 
     // Act & Assert: Should be able to get node visual state
     const nodeState = store.getNodeVisualState("node-1");

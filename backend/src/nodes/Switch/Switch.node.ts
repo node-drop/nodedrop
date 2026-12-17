@@ -6,17 +6,17 @@ import {
 
 /**
  * Switch Node - Route data to different outputs based on rules
- * 
+ *
  * Similar to n8n's Switch node, this routes incoming data to different outputs
  * based on defined rules. Each rule can have multiple conditions, and data is
  * routed to the first matching rule's output.
- * 
+ *
  * Features:
  * - Multiple routing rules with conditions
  * - Support for various comparison operations
  * - Fallback output for unmatched items
  * - Route each item independently or all items together
- * 
+ *
  * Example use cases:
  * - Route orders by status (pending, completed, cancelled)
  * - Categorize users by role or subscription level
@@ -192,22 +192,14 @@ export const SwitchNode: NodeDefinition = {
     execute: async function (
         inputData: NodeInputData
     ): Promise<NodeOutputData[]> {
-        console.log(`[Switch Node] 🔀 Starting execution`, {
-            inputData: JSON.stringify(inputData, null, 2),
-        });
 
         // Normalize and extract input items
         const items = this.normalizeInputItems(inputData.main || []);
         const processedItems = this.extractJsonData(items);
 
-        console.log(`[Switch Node] 🔀 Processed items`, {
-            itemsCount: items.length,
-            processedItemsCount: processedItems.length,
-        });
-
         // Get configuration
         const mode = (await this.getNodeParameter("mode")) as string;
-        
+
         // Calculate number of outputs based on mode
         let outputsCount: number;
         if (mode === "expression") {
@@ -218,11 +210,6 @@ export const SwitchNode: NodeDefinition = {
             const rules = (await this.getNodeParameter("rules")) as any[];
             outputsCount = rules?.length || 0;
         }
-
-        console.log(`[Switch Node] 🔀 Configuration`, {
-            mode,
-            outputsCount,
-        });
 
         // Initialize output arrays: one per rule
         const outputs: any[][] = Array.from({ length: outputsCount }, () => []);
@@ -320,7 +307,7 @@ export const SwitchNode: NodeDefinition = {
                     try {
                         const regex = new RegExp(val2);
                         return regex.test(val1);
-                    } catch (error) {
+                    } catch {
                         throw new Error(`Invalid regex pattern: ${val2}`);
                     }
 
@@ -332,14 +319,10 @@ export const SwitchNode: NodeDefinition = {
         if (mode === "rules") {
             // Rules mode: evaluate rules for each item
             const rules = (await this.getNodeParameter("rules")) as any[];
-            console.log(`[Switch Node] 🔀 Rules:`, JSON.stringify(rules, null, 2));
 
             // Process each item
             for (let itemIndex = 0; itemIndex < processedItems.length; itemIndex++) {
                 const item = processedItems[itemIndex];
-                let matched = false;
-
-                console.log(`[Switch Node] 🔀 Processing item ${itemIndex}:`, JSON.stringify(item, null, 2));
 
                 // Try to match against each rule (rule index = output index)
                 for (let ruleIndex = 0; ruleIndex < (rules || []).length; ruleIndex++) {
@@ -347,29 +330,14 @@ export const SwitchNode: NodeDefinition = {
                     const rule = ruleConfig.values || ruleConfig;
                     const condition = rule.condition;
 
-                    console.log(`[Switch Node] 🔀 Evaluating Rule ${ruleIndex + 1}:`, {
-                        condition,
-                        hasCondition: !!condition,
-                        hasKey: !!condition?.key,
-                    });
-
                     // Skip if no condition defined
                     if (!condition || !condition.key) {
-                        console.log(`[Switch Node] ⚠️ Rule ${ruleIndex + 1} skipped: no condition or key`);
+
                         continue;
                     }
 
                     // Evaluate the condition
                     const keyValue = resolveValue(item, condition.key);
-                    console.log(`[Switch Node] 🔀 Rule ${ruleIndex + 1} evaluation:`, {
-                        field: condition.key,
-                        fieldValue: keyValue,
-                        fieldValueType: typeof keyValue,
-                        operation: condition.expression,
-                        compareValue: condition.value,
-                        compareValueType: typeof condition.value,
-                        item: item,
-                    });
 
                     const result = evaluateSingleCondition(
                         keyValue,
@@ -377,29 +345,19 @@ export const SwitchNode: NodeDefinition = {
                         condition.value
                     );
 
-                    console.log(`[Switch Node] 🔀 Rule ${ruleIndex + 1} result:`, result);
-
                     // If condition met, route to this output
                     if (result) {
                         outputs[ruleIndex].push(item);
-                        matched = true;
-                        console.log(`[Switch Node] ✅ Item ${itemIndex} routed to Output ${ruleIndex}`);
+
                         break; // Stop at first matching rule
                     }
                 }
 
-                // If no rule matched, item is not routed anywhere (discarded)
-                if (!matched) {
-                    console.log(`[Switch Node] ❌ Item ${itemIndex} discarded (no matching rule)`);
-                }
+
             }
         } else {
             // Expression mode: evaluate expression for each item
             const outputExpression = (await this.getNodeParameter("outputExpression")) as string;
-
-            console.log(`[Switch Node] 🔀 Expression mode`, {
-                outputExpression,
-            });
 
             for (const item of processedItems) {
                 try {
@@ -413,18 +371,12 @@ export const SwitchNode: NodeDefinition = {
                             const fieldPath = fieldMatch[1];
                             const value = resolvePath(item, fieldPath);
                             outputIndex = Number(value) || 0;
-                            
-                            console.log(`[Switch Node] 🔀 Expression evaluated (field):`, {
-                                expression: outputExpression,
-                                fieldPath,
-                                fieldValue: value,
-                                outputIndex,
-                            });
+
                         } else {
                             // Complex expression - try to evaluate
                             // For now, just parse as number
                             outputIndex = Number(outputExpression) || 0;
-                            console.warn(`[Switch Node] ⚠️ Complex expressions not yet supported, using default output 0`);
+
                         }
                     } else {
                         // Direct number or field name
@@ -436,25 +388,19 @@ export const SwitchNode: NodeDefinition = {
                             // It's a field name without {{}}
                             const value = resolvePath(item, outputExpression);
                             outputIndex = Number(value) || 0;
-                            
-                            console.log(`[Switch Node] 🔀 Expression evaluated (direct field):`, {
-                                fieldName: outputExpression,
-                                fieldValue: value,
-                                outputIndex,
-                            });
+
                         }
                     }
 
                     // Validate and route
                     if (outputIndex >= 0 && outputIndex < outputsCount) {
                         outputs[outputIndex].push(item);
-                        console.log(`[Switch Node] ✅ Item routed to Output ${outputIndex} via expression`);
+
                     } else {
-                        console.warn(`[Switch Node] ⚠️ Expression returned invalid output index: ${outputIndex} (valid: 0-${outputsCount - 1})`);
+
                         // Discard item on invalid index
                     }
-                } catch (error) {
-                    console.error(`[Switch Node] ❌ Error evaluating expression:`, error);
+                } catch {
                     // Discard item on error
                 }
             }
@@ -464,14 +410,6 @@ export const SwitchNode: NodeDefinition = {
         const wrappedOutputs = outputs.map((outputItems) =>
             outputItems.map((item) => ({ json: item }))
         );
-
-        // Log output counts
-        const outputCounts = wrappedOutputs.reduce((acc, output, index) => {
-            acc[`output${index}`] = output.length;
-            return acc;
-        }, {} as Record<string, number>);
-
-        console.log(`[Switch Node] 🔀 Routing complete`, outputCounts);
 
         // Return dynamic outputs based on outputsCount
         return wrappedOutputs.map((output, index) => ({

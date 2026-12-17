@@ -157,7 +157,7 @@ export const MergeNode: NodeDefinition = {
             if (!inputConnection) return [];
 
             // inputConnection is an array of items from one connection
-            let items = Array.isArray(inputConnection) ? inputConnection : [inputConnection];
+            const items = Array.isArray(inputConnection) ? inputConnection : [inputConnection];
 
             // Extract json if wrapped
             return items.map((item: any) => {

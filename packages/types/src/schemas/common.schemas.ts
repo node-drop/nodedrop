@@ -32,7 +32,7 @@ export const JsonValueSchema: z.ZodType<
   z.union([
     JsonPrimitiveSchema,
     z.array(JsonValueSchema),
-    z.record(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
   ])
 );
 export type JsonValue = z.infer<typeof JsonValueSchema>;
@@ -40,7 +40,7 @@ export type JsonValue = z.infer<typeof JsonValueSchema>;
 /**
  * Valid JSON object type
  */
-export const JsonObjectSchema = z.record(JsonValueSchema);
+export const JsonObjectSchema = z.record(z.string(), JsonValueSchema);
 export type JsonObject = z.infer<typeof JsonObjectSchema>;
 
 /**
@@ -59,7 +59,7 @@ export type JsonArray = z.infer<typeof JsonArraySchema>;
  */
 export const NodeOutputItemSchema = z.object({
   json: JsonObjectSchema,
-  binary: z.record(z.unknown()).optional(),
+  binary: z.record(z.string(), z.unknown()).optional(),
   pairedItem: z
     .object({
       item: z.number(),
@@ -103,13 +103,13 @@ export const ExpressionContextSchema = z
     /** Direct access to immediate input data */
     $json: z.union([JsonObjectSchema, JsonArraySchema]).optional(),
     /** Access to specific node outputs by name or ID */
-    $node: z.record(z.any()).optional(),
+    $node: z.record(z.string(), z.any()).optional(),
     /** Workflow metadata */
     $workflow: ExpressionWorkflowContextSchema.optional(),
     /** Execution metadata */
     $execution: ExpressionExecutionContextSchema.optional(),
     /** Workflow variables */
-    $vars: z.record(z.string()).optional(),
+    $vars: z.record(z.string(), z.string()).optional(),
     /** Current item index (0-based) */
     $itemIndex: z.number().optional(),
     /** Current timestamp (ISO string) */

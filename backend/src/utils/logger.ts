@@ -1,106 +1,54 @@
+import { positiveSetting } from "../services/execution/Limits";
 import winston from 'winston';
 
-/**
- * Custom serializer for Error objects to ensure they're properly logged
- */
-function serializeError(error: any): any {
-  if (error instanceof Error) {
-    return {
-      message: error.message,
-      name: error.name,
-      stack: error.stack,
-      code: (error as any).code,
-      detail: (error as any).detail,
+import { diagnosticJSON, trace } from './diagnostics';
+
+const rotation = {
+  maxsize: positiveSetting('LOG_FILE_BYTES', 10485760),
+  maxFiles: positiveSetting('LOG_FILE_COUNT', 5, 100),
+};
+
+// Framework and provider console output can bypass the structured serializer.
+// Preserve startup diagnostics and suppress raw request/job arguments.
+if (process.env.NODE_ENV === "production") {
+  for (const level of ["log", "info", "debug", "warn", "error", "trace", "dir"] as const) {
+    const original = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      if (!trace.getStore()) return original(...args);
+      if (level === "warn" || level === "error") {
+        original(diagnosticJSON({ ...trace.getStore(), level, message: "Application event" }));
+      }
     };
   }
-  return error;
 }
 
-/**
- * Safe JSON stringify that handles circular references
- */
-function safeStringify(obj: any): string {
-  const seen = new WeakSet();
-  
-  return JSON.stringify(obj, (key, value) => {
-    if (typeof value === 'object' && value !== null) {
-      if (seen.has(value)) {
-        return '[Circular]';
-      }
-      seen.add(value);
-    }
-    return value;
-  });
-}
+// Stamp before transports write asynchronously, while the originating request
+// or worker context is still active.
+const correlation = winston.format(info => Object.assign(info, trace.getStore(), {
+  revision: process.env.GIT_SHA || 'unknown',
+}));
 
 // Create base logger instance
 const baseLogger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',
   format: winston.format.combine(
     winston.format.timestamp(),
-    winston.format.errors({ stack: true }),
-    winston.format.printf((info: any) => {
-      // Custom formatter to handle Error objects
-      const meta: Record<string, any> = {};
-      
-      // Copy all properties except standard ones
-      for (const key in info) {
-        if (!['message', 'level', 'timestamp', 'service'].includes(key)) {
-          meta[key] = info[key];
-        }
-      }
-      
-      // Serialize any Error objects in the metadata
-      for (const key in meta) {
-        if (meta[key] instanceof Error) {
-          meta[key] = serializeError(meta[key]);
-        }
-      }
-      
-      return safeStringify({
-        timestamp: info.timestamp,
-        level: info.level,
-        message: info.message,
-        service: info.service,
-        ...meta,
-      });
-    })
+    correlation(),
+    winston.format.printf(info => diagnosticJSON(info))
   ),
   defaultMeta: { service: 'node-drop-backend' },
   transports: [
     // Write all logs with importance level of `error` or less to `error.log`
-    new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
+    new winston.transports.File({ ...rotation, filename: 'logs/error.log', level: 'error' }),
     // Write all logs with importance level of `info` or less to `combined.log`
-    new winston.transports.File({ filename: 'logs/combined.log' }),
+    new winston.transports.File({ ...rotation, filename: 'logs/combined.log' }),
   ],
 })
 
-// If we're not in production then log to the `console` with the format:
-// `${info.level}: ${info.message} JSON.stringify({ ...rest }) `
+// Keep console diagnostics subject to the same filtering as log files.
 if (process.env.NODE_ENV !== 'production') {
   baseLogger.add(new winston.transports.Console({
-    format: winston.format.combine(
-      winston.format.colorize(),
-      winston.format.printf((info: any) => {
-        // Serialize Error objects for console output
-        const meta: Record<string, any> = {};
-        
-        for (const key in info) {
-          if (!['message', 'level', 'timestamp', 'service'].includes(key)) {
-            meta[key] = info[key];
-          }
-        }
-        
-        for (const key in meta) {
-          if (meta[key] instanceof Error) {
-            meta[key] = serializeError(meta[key]);
-          }
-        }
-        
-        const metaStr = Object.keys(meta).length > 0 ? ` ${safeStringify(meta)}` : '';
-        return `${info.level}: ${info.message}${metaStr}`;
-      })
-    )
+    format: winston.format.printf(info => diagnosticJSON(info))
   }))
 }
 
@@ -112,10 +60,17 @@ const timers = new Map<string, number>();
 /**
  * Enhanced logger with convenience methods and performance utilities
  */
+// Catch clauses supply unknown values. Normalize once at the logging boundary.
+function errorFields(value: unknown): Record<string, unknown> {
+  if (value == null) return {};
+  if (value instanceof Error) return { error: value };
+  return typeof value === "object" ? { ...value } : { error: String(value) };
+}
+
 export const logger = {
   // Standard logging methods
-  error: (message: string, meta?: Record<string, any>) => baseLogger.error(message, meta),
-  warn: (message: string, meta?: Record<string, any>) => baseLogger.warn(message, meta),
+  error: (message: string, cause?: unknown) => baseLogger.error(message, errorFields(cause)),
+  warn: (message: string, cause?: unknown) => baseLogger.warn(message, errorFields(cause)),
   info: (message: string, meta?: Record<string, any>) => baseLogger.info(message, meta),
   debug: (message: string, meta?: Record<string, any>) => baseLogger.debug(message, meta),
   
@@ -188,12 +143,12 @@ export const logger = {
     [key: string]: any;
   }) => {
     const { method, path, status, duration, ...rest } = data;
-    const message = `${method} ${path}${status ? ` - ${status}` : ''}${duration ? ` (${duration}ms)` : ''}`;
+    const message = 'HTTP request';
     
     if (status && status >= 400) {
       baseLogger.warn(message, { method, path, status, duration, ...rest });
     } else {
-      baseLogger.debug(message, { method, path, status, duration, ...rest });
+      baseLogger.info(message, { method, path, status, duration, ...rest });
     }
   },
   

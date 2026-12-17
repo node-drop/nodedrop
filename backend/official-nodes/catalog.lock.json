@@ -44,7 +44,7 @@
   "ai-agent/operations/WorkerAgentConnections.js": "b093fe113d0a960766de642a8f00507756922ca8696a5b9cdb95f382f2fdfd29",
   "ai-agent/operations/WorkerAgentLoop.js": "045581f8fa5b62af22b67f467bd1abf07f221346255e1e303e3ad3b5de7baa5c",
   "ai-agent/operations/WorkerAgentTasks.js": "ecafd36937841e9efd2e9f549e4c7c54d52f9273c3ba810ade3c786e6ac789ca",
-  "ai-agent/package.json": "d1b66feb800876fb17083d9bb05b99e56f568daaf1bdfb0a9d9149e330e6f4be",
+  "ai-agent/package.json": "61215f9160a69c8d532468e5004c266e0f538dc5f3101f143eb206b0d61c2902",
   "ai-agent/properties/AIAgent.js": "cdcb2ae69f63939c28412cc5822907b290ebd89ccd0e7d73e2470951b8976b56",
   "ai-agent/properties/SupervisorAgent.js": "830ab0fb5d3c8f53e24d0c599812e6b0ef3100a56825c5eb23d39d966a55d98b",
   "ai-agent/properties/WorkerAgent.js": "1f1fbbedb053e61ecbde94ebdcd93462cecd8d93f38c1eca04b51fe9fd318412",

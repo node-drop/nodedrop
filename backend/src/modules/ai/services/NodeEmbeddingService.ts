@@ -11,6 +11,8 @@
  * - Good quality for short keyword-rich texts
  */
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { db } from '@/db/client';
 import { nodeTypes } from '@/db/schema/nodes';
 import { NodeAIMetadata, NodeProperty } from '@/types/node.types';
@@ -66,13 +68,12 @@ export class NodeEmbeddingService {
       try {
         logger.info('Initializing gte-small embedding model...');
         
-        // Dynamic import of transformers.js
-        // @ts-ignore - transformers.js doesn't have official types
-        const { pipeline } = await import('@xenova/transformers');
+        const { pipeline } = await import('@huggingface/transformers');
         
         // Load the embedding pipeline
         embeddingPipeline = await pipeline('feature-extraction', this.MODEL_NAME, {
-          quantized: true, // Use quantized model for faster inference
+          cache_dir: process.env.NODEDROP_MODEL_CACHE || join(homedir(), '.cache', 'nodedrop', 'transformers'),
+          dtype: 'q8',
         });
         
         this.initialized = true;
@@ -83,7 +84,12 @@ export class NodeEmbeddingService {
       }
     })();
 
-    await this.initPromise;
+    try {
+      await this.initPromise;
+    } catch (error) {
+      this.initPromise = null;
+      throw error;
+    }
   }
 
   /**

@@ -1,37 +1,13 @@
+import { executionTransport } from '../support/execution'
+import { vi } from "vitest";
 import { NodeExecutionStatus } from "@/types";
 import { useWorkflowStore } from "../../stores/workflow";
 
 // Mock the execution service
-jest.mock("@/services/execution", () => ({
+vi.mock("@/services/execution", () => ({
   executionService: {
-    executeWorkflow: jest.fn().mockResolvedValue({
-      executionId: "test-execution-123",
-    }),
-    pollExecutionProgress: jest.fn().mockResolvedValue({
-      status: "success",
-      completedNodes: 2,
-      totalNodes: 2,
-      failedNodes: 0,
-    }),
-    getExecutionDetails: jest.fn().mockResolvedValue({
-      nodeExecutions: [
-        {
-          nodeId: "node-1",
-          status: "success",
-          startedAt: "2025-01-01T10:00:00Z",
-          finishedAt: "2025-01-01T10:00:05Z",
-          outputData: { result: "success" },
-        },
-        {
-          nodeId: "node-2",
-          status: "error",
-          startedAt: "2025-01-01T10:00:05Z",
-          finishedAt: "2025-01-01T10:00:07Z",
-          error: "Node failed",
-        },
-      ],
-    }),
-    executeSingleNode: jest.fn().mockResolvedValue({
+    prepareTriggerData: vi.fn(() => ({})),
+    executeSingleNode: vi.fn().mockResolvedValue({
       executionId: "exec-1",
       status: "completed",
       executedNodes: ["node-1"],
@@ -42,13 +18,7 @@ jest.mock("@/services/execution", () => ({
   },
 }));
 
-// Mock the execution websocket
-jest.mock("@/services/ExecutionWebSocket", () => ({
-  executionWebSocket: {
-    subscribe: jest.fn().mockResolvedValue(undefined),
-    unsubscribe: jest.fn().mockResolvedValue(undefined),
-  },
-}));
+afterEach(() => { vi.restoreAllMocks() })
 
 describe("Workflow Store - Visual State Persistence", () => {
   beforeEach(() => {
@@ -126,11 +96,15 @@ describe("Workflow Store - Visual State Persistence", () => {
     // Set up the workflow
     store.setWorkflow(workflow);
 
-    // Execute the workflow
-    await store.executeWorkflow();
-
-    // Give some time for async operations to complete
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const { send, subscribe } = executionTransport()
+    const pending = store.executeNode('node-1', undefined, 'workflow')
+    await vi.waitFor(() => expect(subscribe).toHaveBeenCalled())
+    send('node-started', { nodeId: 'node-1' })
+    send('node-completed', { nodeId: 'node-1' })
+    send('node-started', { nodeId: 'node-2' })
+    send('node-failed', { nodeId: 'node-2', error: { message: 'Node failed' } })
+    send('failed', { error: { message: 'Node failed' } })
+    await pending
 
     // Check that node visual states are preserved
     const node1VisualState = store.getNodeVisualState("node-1");

@@ -129,7 +129,7 @@ export const NodeConfigTab = memo(function NodeConfigTab({
       const allowedTypes = field.allowedTypes || []
       
       // Filter out old credentials of the same type
-      let newCredentials = [...nodeCredentials].filter(credId => {
+      const newCredentials = [...nodeCredentials].filter(credId => {
         const cred = credentials.find(c => c.id === credId)
         return !cred || !allowedTypes.includes(cred.type)
       })

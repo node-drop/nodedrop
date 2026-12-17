@@ -1,12 +1,27 @@
-import * as crypto from 'crypto';
-import { workspaceMembers } from "../db/schema/workspace";
-import { eq, and, or, desc, lt } from 'drizzle-orm';
+import { membershipsFor, canRunInWorkspace } from "./execution/ExecutionAccess";
+import { audit } from "./WorkspaceAudit";
+import { credentialKey, decryptCredential, encryptCredential } from '../utils/credentialCipher';
+import { eq, and, or, desc, lt, inArray } from 'drizzle-orm';
 import { db } from '../db/client';
 import { credentials, credentialShares } from '../db/schema/credentials';
 import { users } from '../db/schema/auth';
+import { workspaceMembers } from "../db/schema/workspace";
 import { teams } from '../db/schema/teams';
 import { AppError } from '../utils/errors';
 import { logger } from '../utils/logger';
+
+function credentialWrite(id: string, userId: string, workspaceId: string) {
+  return and(eq(credentials.id, id), eq(credentials.userId, userId),
+    eq(credentials.workspaceId, workspaceId),
+    inArray(credentials.workspaceId, membershipsFor(userId, true)));
+}
+
+function visibleShares(userId: string, workspaceId?: string) {
+  const ids = db.select({ id: credentials.id }).from(credentials).where(and(
+    inArray(credentials.workspaceId, membershipsFor(userId)),
+    workspaceId ? eq(credentials.workspaceId, workspaceId) : undefined));
+  return and(eq(credentialShares.sharedWithUserId, userId), inArray(credentialShares.credentialId, ids));
+}
 
 interface WorkspaceQueryOptions {
   workspaceId?: string;
@@ -56,19 +71,18 @@ export interface CredentialWithData {
 }
 
 export class CredentialServiceDrizzle {
-  private encryptionKey: string;
-  private algorithm = 'aes-256-cbc';
+  private readonly encryptionKey: Buffer;
   private credentialTypeRegistry = new Map<string, CredentialType>();
   private coreCredentialsRegistered = false;
 
   constructor() {
     const keyString = process.env.CREDENTIAL_ENCRYPTION_KEY;
-    if (!keyString || keyString.length !== 64) {
+    if (!keyString || !/^[a-f0-9]{64}$/i.test(keyString)) {
       throw new Error(
         'CREDENTIAL_ENCRYPTION_KEY must be a 64-character hex string (32 bytes)'
       );
     }
-    this.encryptionKey = keyString;
+    this.encryptionKey = credentialKey(keyString);
   }
 
   registerCoreCredentials(): void {
@@ -99,15 +113,7 @@ export class CredentialServiceDrizzle {
 
   private encryptData(data: CredentialData): string {
     try {
-      const iv = crypto.randomBytes(16);
-      const key = Buffer.from(this.encryptionKey, 'hex');
-      const cipher = crypto.createCipheriv(this.algorithm, key, iv);
-
-      let encrypted = cipher.update(JSON.stringify(data), 'utf8', 'hex');
-      encrypted += cipher.final('hex');
-
-      const combined = iv.toString('hex') + ':' + encrypted;
-      return combined;
+      return encryptCredential(data, this.encryptionKey);
     } catch (error) {
       logger.error('Failed to encrypt credential data:', error);
       throw new AppError('Failed to encrypt credential data', 500);
@@ -116,21 +122,7 @@ export class CredentialServiceDrizzle {
 
   private decryptData(encryptedData: string): CredentialData {
     try {
-      const parts = encryptedData.split(':');
-      if (parts.length !== 2) {
-        throw new Error('Invalid encrypted data format');
-      }
-
-      const iv = Buffer.from(parts[0], 'hex');
-      const encrypted = parts[1];
-      const key = Buffer.from(this.encryptionKey, 'hex');
-
-      const decipher = crypto.createDecipheriv(this.algorithm, key, iv);
-
-      let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-      decrypted += decipher.final('utf8');
-
-      return JSON.parse(decrypted);
+      return decryptCredential(encryptedData, this.encryptionKey);
     } catch (error) {
       logger.error('Failed to decrypt credential data:', error);
       throw new AppError('Failed to decrypt credential data', 500);
@@ -145,6 +137,7 @@ export class CredentialServiceDrizzle {
     expiresAt?: Date,
     options?: WorkspaceQueryOptions
   ): Promise<CredentialWithData> {
+    if (!options?.workspaceId || !await canRunInWorkspace(userId, options.workspaceId)) throw new AppError("Workspace access denied", 403);
     const credentialType = this.getCredentialType(type);
     if (!credentialType) {
       throw new AppError(`Unknown credential type: ${type}`, 400);
@@ -189,7 +182,9 @@ export class CredentialServiceDrizzle {
 
   async getCredential(id: string, userId: string, options?: WorkspaceQueryOptions): Promise<CredentialWithData | null> {
     let credential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: and(eq(credentials.id, id), eq(credentials.userId, userId),
+        inArray(credentials.workspaceId, membershipsFor(userId)),
+        options?.workspaceId ? eq(credentials.workspaceId, options.workspaceId) : undefined),
     });
 
     const isOwner = !!credential;
@@ -216,7 +211,8 @@ export class CredentialServiceDrizzle {
     if (credential.workspaceId) {
       const member = await db.query.workspaceMembers.findFirst({
         columns: { id: true },
-        where: and(eq(workspaceMembers.workspaceId, credential.workspaceId), eq(workspaceMembers.userId, userId)),
+        where: and(eq(workspaceMembers.workspaceId, credential.workspaceId), eq(workspaceMembers.userId, userId),
+          inArray(workspaceMembers.workspaceId, membershipsFor(userId))),
       });
       if (!member) return null;
     }
@@ -225,6 +221,8 @@ export class CredentialServiceDrizzle {
       throw new AppError('Credential has expired', 401);
     }
 
+    if (!credential.workspaceId) return null;
+    await audit(credential.workspaceId, userId, "credential.read", id);
     const decryptedData = this.decryptData(credential.data);
 
     return {
@@ -235,32 +233,11 @@ export class CredentialServiceDrizzle {
     } as any;
   }
 
-  async getCredentialById(id: string): Promise<CredentialWithData | null> {
-    const credential = await db.query.credentials.findFirst({
-      where: eq(credentials.id, id),
-    });
-
-    if (!credential) {
-      return null;
-    }
-
-    if (credential.expiresAt && credential.expiresAt < new Date()) {
-      throw new AppError('Credential has expired', 401);
-    }
-
-    const decryptedData = this.decryptData(credential.data);
-
-    return {
-      ...credential,
-      data: decryptedData,
-    };
-  }
-
   async getCredentials(userId: string, type?: string, options?: WorkspaceQueryOptions) {
     const typeFilter = type ? eq(credentials.type, type) : undefined;
     const workspaceFilter = options?.workspaceId ? eq(credentials.workspaceId, options.workspaceId) : undefined;
 
-    const whereConditions = [eq(credentials.userId, userId)];
+    const whereConditions = [eq(credentials.userId, userId), inArray(credentials.workspaceId, membershipsFor(userId))];
     if (typeFilter) whereConditions.push(typeFilter);
     if (workspaceFilter) whereConditions.push(workspaceFilter);
 
@@ -279,7 +256,7 @@ export class CredentialServiceDrizzle {
     });
 
     const userShares = await db.query.credentialShares.findMany({
-      where: eq(credentialShares.sharedWithUserId, userId),
+      where: visibleShares(userId, options?.workspaceId),
       with: {
         credential: {
           columns: {
@@ -341,10 +318,11 @@ export class CredentialServiceDrizzle {
       name?: string;
       data?: CredentialData;
       expiresAt?: Date;
-    }
+    },
+    workspaceId: string
   ): Promise<CredentialWithData> {
     const existingCredential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!existingCredential) {
@@ -385,8 +363,9 @@ export class CredentialServiceDrizzle {
     const [updatedCredential] = await db
       .update(credentials)
       .set(updateData)
-      .where(eq(credentials.id, id))
+      .where(credentialWrite(id, userId, workspaceId))
       .returning();
+    if (!updatedCredential) throw new AppError("Credential not found", 404);
 
     logger.info(
       `Credential updated: ${updatedCredential.name} (${updatedCredential.type}) for user ${userId}`
@@ -400,16 +379,17 @@ export class CredentialServiceDrizzle {
     };
   }
 
-  async deleteCredential(id: string, userId: string): Promise<void> {
+  async deleteCredential(id: string, userId: string, workspaceId: string): Promise<void> {
     const credential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!credential) {
       throw new AppError('Credential not found', 404);
     }
 
-    await db.delete(credentials).where(eq(credentials.id, id));
+    const removed = await db.delete(credentials).where(credentialWrite(id, userId, workspaceId));
+    if (!removed.rowCount) throw new AppError("Credential not found", 404);
 
     logger.info(
       `Credential deleted: ${credential.name} (${credential.type}) for user ${userId}`
@@ -418,9 +398,11 @@ export class CredentialServiceDrizzle {
 
   async getCredentialForExecution(
     credentialId: string,
-    userId: string
+    userId: string,
+    workspaceId?: string
   ): Promise<CredentialData> {
-    const credential = await this.getCredential(credentialId, userId);
+    if (!workspaceId || !await canRunInWorkspace(userId, workspaceId)) throw new AppError("Workspace access denied", 403);
+    const credential = await this.getCredential(credentialId, userId, { workspaceId });
 
     if (!credential) {
       throw new AppError('Credential not found', 404);
@@ -468,6 +450,7 @@ export class CredentialServiceDrizzle {
     return await db.query.credentials.findMany({
       where: and(
         eq(credentials.userId, userId),
+        inArray(credentials.workspaceId, membershipsFor(userId)),
         options?.workspaceId ? eq(credentials.workspaceId, options.workspaceId) : undefined,
         lt(credentials.expiresAt, warningDate)
       ),
@@ -483,10 +466,11 @@ export class CredentialServiceDrizzle {
   async rotateCredential(
     id: string,
     userId: string,
-    newData: CredentialData
+    newData: CredentialData,
+    workspaceId: string
   ): Promise<CredentialWithData> {
     const existingCredential = await db.query.credentials.findFirst({
-      where: and(eq(credentials.id, id), eq(credentials.userId, userId)),
+      where: credentialWrite(id, userId, workspaceId),
     });
 
     if (!existingCredential) {
@@ -504,7 +488,7 @@ export class CredentialServiceDrizzle {
     const updatedCredential = await this.updateCredential(id, userId, {
       data: newData,
       expiresAt: newExpiresAt,
-    });
+    }, workspaceId);
 
     logger.info(
       `Credential rotated: ${existingCredential.name} (${existingCredential.type}) for user ${userId}`
@@ -644,24 +628,33 @@ export class CredentialServiceDrizzle {
     }
   }
 
+  private async requireOwner(credentialId: string, ownerUserId: string, workspaceId: string, write = true) {
+    if (!workspaceId) throw new AppError("Workspace required", 403);
+    const record = await db.query.credentials.findFirst({
+      columns: { id: true },
+      where: and(eq(credentials.id, credentialId), eq(credentials.userId, ownerUserId),
+        eq(credentials.workspaceId, workspaceId), inArray(credentials.workspaceId, membershipsFor(ownerUserId, write))),
+    });
+    if (!record) throw new AppError("Credential not found", 404);
+  }
+
   async shareCredential(
     credentialId: string,
     ownerUserId: string,
+    workspaceId: string,
     shareWithUserId: string,
-    permission: 'USE' | 'VIEW' | 'EDIT' = 'USE',
-    sharedByUserId?: string
+    permission: 'USE' | 'VIEW' | 'EDIT' = 'USE'
   ): Promise<any> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
+    await this.requireOwner(credentialId, ownerUserId, workspaceId);
 
     if (ownerUserId === shareWithUserId) {
       throw new AppError('Cannot share credential with yourself', 400);
     }
 
     const targetUser = await db.query.users.findFirst({
-      where: eq(users.id, shareWithUserId),
+      where: and(eq(users.id, shareWithUserId), eq(users.active, true),
+        inArray(users.id, db.select({ id: workspaceMembers.userId }).from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, workspaceId)))),
     });
 
     if (!targetUser) {
@@ -687,7 +680,7 @@ export class CredentialServiceDrizzle {
         sharedWithUserId: shareWithUserId,
         sharedWithTeamId: null,
         permission,
-        sharedByUserId: sharedByUserId || ownerUserId,
+        sharedByUserId: ownerUserId,
       })
       .returning();
 
@@ -718,86 +711,13 @@ export class CredentialServiceDrizzle {
     return result;
   }
 
-  async shareCredentialWithTeam(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string,
-    permission: 'USE' | 'VIEW' | 'EDIT' = 'USE',
-    sharedByUserId?: string
-  ): Promise<any> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
-
-    const team = await db.query.teams.findFirst({
-      where: eq(teams.id, teamId),
-    });
-
-    if (!team) {
-      throw new AppError('Team not found', 404);
-    }
-
-    const existingShare = await db.query.credentialShares.findFirst({
-      where: and(
-        eq(credentialShares.credentialId, credentialId),
-        eq(credentialShares.sharedWithTeamId, teamId)
-      ),
-    });
-
-    if (existingShare) {
-      throw new AppError('Credential already shared with this team', 400);
-    }
-
-    const [share] = await db
-      .insert(credentialShares)
-      .values({
-        credentialId,
-        ownerUserId,
-        sharedWithUserId: null,
-        sharedWithTeamId: teamId,
-        permission,
-        sharedByUserId: sharedByUserId || ownerUserId,
-      })
-      .returning();
-
-    logger.info(
-      `Credential shared: ${credentialId} with team ${teamId} (permission: ${permission})`
-    );
-
-    const result = await db.query.credentialShares.findFirst({
-      where: eq(credentialShares.id, share.id),
-      with: {
-        sharedWithTeam: {
-          columns: {
-            id: true,
-            name: true,
-            slug: true,
-            color: true,
-          },
-        },
-        credential: {
-          columns: {
-            id: true,
-            name: true,
-            type: true,
-          },
-        },
-      },
-    });
-
-    return result;
-  }
-
   async unshareCredential(
     credentialId: string,
     ownerUserId: string,
+    workspaceId: string,
     shareWithUserId: string
   ): Promise<void> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
+    await this.requireOwner(credentialId, ownerUserId, workspaceId);
 
     const result = await db
       .delete(credentialShares)
@@ -817,45 +737,19 @@ export class CredentialServiceDrizzle {
     );
   }
 
-  async unshareCredentialFromTeam(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string
-  ): Promise<void> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
-
-    const result = await db
-      .delete(credentialShares)
-      .where(
-        and(
-          eq(credentialShares.credentialId, credentialId),
-          eq(credentialShares.sharedWithTeamId, teamId)
-        )
-      );
-
-    if (result.rowCount === 0) {
-      throw new AppError('Share not found', 404);
-    }
-
-    logger.info(
-      `Credential unshared: ${credentialId} from team ${teamId}`
-    );
-  }
-
   async getCredentialShares(
     credentialId: string,
-    ownerUserId: string
+    ownerUserId: string,
+    workspaceId: string
   ): Promise<any[]> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
+    await this.requireOwner(credentialId, ownerUserId, workspaceId, false);
 
     const shares = await db.query.credentialShares.findMany({
-      where: eq(credentialShares.credentialId, credentialId),
+      where: and(eq(credentialShares.credentialId, credentialId), or(
+        inArray(credentialShares.sharedWithUserId, db.select({ id: workspaceMembers.userId }).from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, workspaceId))),
+        inArray(credentialShares.sharedWithTeamId, db.select({ id: teams.id }).from(teams)
+          .where(eq(teams.workspaceId, workspaceId))))),
       with: {
         sharedWithUser: {
           columns: {
@@ -886,13 +780,11 @@ export class CredentialServiceDrizzle {
   async updateSharePermission(
     credentialId: string,
     ownerUserId: string,
+    workspaceId: string,
     shareWithUserId: string,
     newPermission: 'USE' | 'VIEW' | 'EDIT'
   ): Promise<any> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
+    await this.requireOwner(credentialId, ownerUserId, workspaceId);
 
     const result = await db
       .update(credentialShares)
@@ -930,60 +822,13 @@ export class CredentialServiceDrizzle {
     });
   }
 
-  async updateTeamSharePermission(
-    credentialId: string,
-    ownerUserId: string,
-    teamId: string,
-    newPermission: 'USE' | 'VIEW' | 'EDIT'
-  ): Promise<any> {
-    const credential = await this.getCredential(credentialId, ownerUserId);
-    if (!credential) {
-      throw new AppError('Credential not found or access denied', 404);
-    }
-
-    const result = await db
-      .update(credentialShares)
-      .set({ permission: newPermission })
-      .where(
-        and(
-          eq(credentialShares.credentialId, credentialId),
-          eq(credentialShares.sharedWithTeamId, teamId)
-        )
-      )
-      .returning();
-
-    if (result.length === 0) {
-      throw new AppError('Share not found', 404);
-    }
-
-    logger.info(
-      `Team share permission updated: ${credentialId} for team ${teamId} to ${newPermission}`
-    );
-
-    return await db.query.credentialShares.findFirst({
-      where: and(
-        eq(credentialShares.credentialId, credentialId),
-        eq(credentialShares.sharedWithTeamId, teamId)
-      ),
-      with: {
-        sharedWithTeam: {
-          columns: {
-            id: true,
-            name: true,
-            slug: true,
-            color: true,
-          },
-        },
-      },
-    });
-  }
-
-  async getSharedCredentials(userId: string): Promise<any[]> {
+  async getSharedCredentials(userId: string, options?: WorkspaceQueryOptions): Promise<any[]> {
     const shares = await db.query.credentialShares.findMany({
-      where: eq(credentialShares.sharedWithUserId, userId),
+      where: visibleShares(userId, options?.workspaceId),
       with: {
         credential: {
           columns: {
+            workspaceId: true,
             id: true,
             name: true,
             type: true,
@@ -1003,7 +848,7 @@ export class CredentialServiceDrizzle {
       orderBy: desc(credentialShares.sharedAt),
     });
 
-    return shares.map((share) => ({
+    return shares.filter(share => share.credential && (!options?.workspaceId || share.credential.workspaceId === options.workspaceId)).map((share) => ({
       ...share.credential,
       sharedBy: share.owner,
       permission: share.permission,

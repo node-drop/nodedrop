@@ -89,7 +89,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
       })
       
       // Set active environment in git store if not already set
-      if (selectedEnvironment && activeEnvironment !== selectedEnvironment) {
+      if (activeEnvironment !== selectedEnvironment) {
         setActiveEnvironment(selectedEnvironment)
       }
     }
@@ -240,13 +240,14 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
   const changesCount = status?.changes.length || 0
   const stagedCount = status?.changes.filter(c => c.staged).length || 0
   const hasChanges = changesCount > 0
+  const hasIncomingCommits = (status?.behind || 0) > 0
   const hasUnpushedCommits = (status?.unpushedCommits || 0) > 0
 
   // Determine if operations are disabled
   const isOperating = isPushing || isPulling || isCommitting
-  const canPush = hasUnpushedCommits && !isOperating && !readOnly
+  const canPush = hasUnpushedCommits && !hasConflicts && !isOperating && !readOnly
   const canPull = !isOperating && !readOnly
-  const canSync = !isOperating && !readOnly
+  const canSync = !hasConflicts && !isOperating && !readOnly
   const canRefresh = !isLoadingStatus && !isOperating
 
   return (
@@ -275,23 +276,23 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
             className="h-7 px-2"
             onClick={handleRefresh}
             disabled={!canRefresh}
+            aria-label="Refresh status"
             title="Refresh status"
           >
             <RefreshCw className={`h-3 w-3 ${isLoadingStatus ? 'animate-spin' : ''}`} />
           </Button>
           {!readOnly && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="ghost"
                   size="sm"
                   className="h-7 px-2"
                   disabled={isOperating}
+                  aria-label="More actions"
                   title="More actions"
                 >
                   <MoreHorizontal className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem
                   onClick={handlePush}
@@ -352,6 +353,11 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
         {/* Sync status */}
         {status && (
           <div className="space-y-2">
+            {hasIncomingCommits && (
+              <span className="text-xs text-muted-foreground">
+                {status.behind} incoming commit{status.behind !== 1 ? 's' : ''}
+              </span>
+            )}
             {hasUnpushedCommits && (
               <>
                 <div className="flex items-center gap-2 text-xs">
@@ -362,11 +368,6 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
                   {status.ahead > 0 && (
                     <span className="text-muted-foreground">
                       ↑{status.ahead}
-                    </span>
-                  )}
-                  {status.behind > 0 && (
-                    <span className="text-muted-foreground">
-                      ↓{status.behind}
                     </span>
                   )}
                 </div>
@@ -407,6 +408,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-xs"
+              disabled={readOnly || isOperating}
               onClick={() => setShowConflictDialog(true)}
             >
               Resolve
@@ -454,7 +456,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <GitCommit className="w-4 h-4 text-muted-foreground" />
-                <h4 className="text-xs font-semibold">Changes</h4>
+                <h4 className="text-xs font-semibold">{changesCount} change{changesCount === 1 ? '' : 's'}{stagedCount > 0 && ' (' + stagedCount + ' staged)'}</h4>
               </div>
               <GitChangesList
                 workflowId={workflowId}
@@ -464,7 +466,7 @@ export const GitSourceControlTab = memo(function GitSourceControlTab({
           )}
 
           {/* Up to date state */}
-          {status && !hasChanges && (
+          {status && !hasChanges && !hasUnpushedCommits && !hasIncomingCommits && !hasConflicts && (
             <div className="flex flex-col items-center justify-center py-8 text-center">
               <CheckCircle2 className="w-8 h-8 text-green-600 dark:text-green-400 mb-2" />
               <p className="text-sm font-medium text-green-600 dark:text-green-400">Up to date</p>

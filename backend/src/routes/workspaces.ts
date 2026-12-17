@@ -1,3 +1,5 @@
+import { audit, recentAudit } from "../services/WorkspaceAudit";
+import { requireWorkspaceRole } from "../middleware/workspace";
 /**
  * Workspace Routes
  * 
@@ -9,13 +11,9 @@
  */
 
 import { Router, Response } from "express";
-import { WorkspaceRole } from "../db/types";
+import { WorkspaceRoleSchema } from "../types/workspace.types";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
-import { 
-  requireWorkspace, 
-  requireWorkspaceRole, 
-  WorkspaceRequest 
-} from "../middleware/workspace";
+import { requireWorkspace, WorkspaceRequest } from "../middleware/workspace";
 import { requireEditionFeature } from "../middleware/edition";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { WorkspaceService } from "../services/WorkspaceService";
@@ -24,14 +22,27 @@ import { isFeatureEnabled } from "../config/edition";
 
 const router = Router();
 
+router.get("/:workspaceId/audit", requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER", "ADMIN"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data: await recentAudit(req.workspace!.workspaceId) });
+  })
+);
+
+// Legacy clients send lowercase values. Never turn a misspelled or read-only
+// role into a write-capable membership by falling back to MEMBER.
+function assignableRole(value: unknown) {
+  const role = WorkspaceRoleSchema.safeParse(typeof value === "string" ? value.toUpperCase() : value);
+  if (!role.success || role.data === "OWNER") {
+    throw new AppError("Invalid role", 400, "INVALID_ROLE");
+  }
+  return role.data;
+}
+
 // ============================================
 // WORKSPACE CRUD
 // ============================================
 
-/**
- * GET /api/workspaces
- * List all workspaces for the authenticated user
- */
 router.get(
   "/",
   requireAuth,
@@ -68,11 +79,6 @@ router.get(
   })
 );
 
-/**
- * POST /api/workspaces
- * Create a new workspace
- * Cloud only - Community edition has single workspace created at registration
- */
 router.post(
   "/",
   requireAuth,
@@ -125,6 +131,7 @@ router.patch(
       req.user!.id,
       { name, slug, description, settings }
     );
+    await audit(req.params.workspaceId, req.user!.id, "workspace.update");
 
     res.json({ success: true, data: workspace });
   })
@@ -139,6 +146,7 @@ router.delete(
   requireAuth,
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     await WorkspaceService.deleteWorkspace(req.params.workspaceId, req.user!.id);
+    await audit(req.params.workspaceId, req.user!.id, "workspace.delete");
     res.json({ success: true });
   })
 );
@@ -179,8 +187,7 @@ router.post(
       throw new AppError("Email is required", 400, "EMAIL_REQUIRED");
     }
 
-    const validRoles = [WorkspaceRole.ADMIN, WorkspaceRole.MEMBER, WorkspaceRole.VIEWER];
-    const memberRole = role && validRoles.includes(role) ? role : WorkspaceRole.MEMBER;
+    const memberRole = assignableRole(role === undefined ? "MEMBER" : role);
 
     const invitation = await WorkspaceService.inviteMember(
       req.params.workspaceId,
@@ -189,6 +196,7 @@ router.post(
       memberRole
     );
 
+    await audit(req.params.workspaceId, req.user!.id, "member.invite");
     res.status(201).json({ success: true, data: invitation });
   })
 );
@@ -225,17 +233,13 @@ router.patch(
       throw new AppError("Role is required", 400, "ROLE_REQUIRED");
     }
 
-    const validRoles = [WorkspaceRole.ADMIN, WorkspaceRole.MEMBER, WorkspaceRole.VIEWER];
-    if (!validRoles.includes(role)) {
-      throw new AppError("Invalid role", 400, "INVALID_ROLE");
-    }
-
     const member = await WorkspaceService.updateMemberRole(
       req.params.workspaceId,
       req.user!.id,
       req.params.userId,
-      role
+      assignableRole(role)
     );
+    await audit(req.params.workspaceId, req.user!.id, "member.role." + member.role, req.params.userId);
 
     res.json({ success: true, data: member });
   })
@@ -254,6 +258,7 @@ router.delete(
       req.user!.id,
       req.params.userId
     );
+    await audit(req.params.workspaceId, req.user!.id, "member.remove", req.params.userId);
     res.json({ success: true });
   })
 );

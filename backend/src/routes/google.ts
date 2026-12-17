@@ -1,6 +1,7 @@
 import { Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from "../middleware/workspace";
+import { requireAuth } from "../middleware/auth";
 import { getCredentialService } from "../services/CredentialService.factory";
 import { GoogleSheetsHelper } from "../services/GoogleSheetsHelper";
 
@@ -13,8 +14,8 @@ const credentialService = getCredentialService();
  */
 router.get(
   "/spreadsheets",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const userId = req.user!.id;
     const credentialId = req.query.credentialId as string;
 
@@ -28,7 +29,7 @@ router.get(
     // Get credentials
     const credential = await credentialService.getCredential(
       credentialId,
-      userId
+      userId, { workspaceId: req.workspace!.workspaceId }
     );
     if (!credential) {
       return res.status(404).json({
@@ -54,8 +55,8 @@ router.get(
  */
 router.get(
   "/spreadsheets/:spreadsheetId",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { spreadsheetId } = req.params;
     const userId = req.user!.id;
     const credentialId = req.query.credentialId as string;
@@ -69,7 +70,7 @@ router.get(
 
     const credential = await credentialService.getCredential(
       credentialId,
-      userId
+      userId, { workspaceId: req.workspace!.workspaceId }
     );
     if (!credential) {
       return res.status(404).json({
@@ -96,8 +97,8 @@ router.get(
  */
 router.get(
   "/spreadsheets/:spreadsheetId/sheets",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { spreadsheetId } = req.params;
     const userId = req.user!.id;
     const credentialId = req.query.credentialId as string;
@@ -111,7 +112,7 @@ router.get(
 
     const credential = await credentialService.getCredential(
       credentialId,
-      userId
+      userId, { workspaceId: req.workspace!.workspaceId }
     );
     if (!credential) {
       return res.status(404).json({
@@ -138,8 +139,8 @@ router.get(
  */
 router.get(
   "/spreadsheets/:spreadsheetId/sheets/:sheetName/columns",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { spreadsheetId, sheetName } = req.params;
     const userId = req.user!.id;
     const credentialId = req.query.credentialId as string;
@@ -154,7 +155,7 @@ router.get(
 
     const credential = await credentialService.getCredential(
       credentialId,
-      userId
+      userId, { workspaceId: req.workspace!.workspaceId }
     );
     if (!credential) {
       return res.status(404).json({
@@ -183,8 +184,8 @@ router.get(
  */
 router.get(
   "/spreadsheets/:spreadsheetId/data",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { spreadsheetId } = req.params;
     const userId = req.user!.id;
     const credentialId = req.query.credentialId as string;
@@ -206,7 +207,7 @@ router.get(
 
     const credential = await credentialService.getCredential(
       credentialId,
-      userId
+      userId, { workspaceId: req.workspace!.workspaceId }
     );
     if (!credential) {
       return res.status(404).json({

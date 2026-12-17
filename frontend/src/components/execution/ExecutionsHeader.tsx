@@ -61,13 +61,13 @@ export function ExecutionsHeader({
       {currentWorkflowId && currentWorkflowId !== 'new' && (
         <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "workflow" | "all")} className="w-full">
           <TabsList className="grid w-full grid-cols-2 h-9 bg-muted/50">
-            <TabsTrigger value="workflow" className="text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-sm">
+            <TabsTrigger value="workflow" className="text-xs font-medium data-active:bg-background data-active:shadow-sm">
               <span className="mr-1.5">Current Workflow</span>
               <Badge variant="secondary" className="text-xs h-5 px-1.5 bg-background/80 dark:bg-background/50">
                 {workflowExecutionCount}
               </Badge>
             </TabsTrigger>
-            <TabsTrigger value="all" className="text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-sm">
+            <TabsTrigger value="all" className="text-xs font-medium data-active:bg-background data-active:shadow-sm">
               <span className="mr-1.5">All Executions</span>
               <Badge variant="secondary" className="text-xs h-5 px-1.5 bg-background/80 dark:bg-background/50">
                 {allExecutionCount}
@@ -195,11 +195,9 @@ export function ExecutionsHeader({
           {/* Actions dropdown */}
           {executionCount > 0 && onDeleteAll && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+              <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="h-7 w-7 p-0">
                   <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
                   onClick={onDeleteAll}

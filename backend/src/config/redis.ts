@@ -1,3 +1,4 @@
+import { redisUrl as configuredRedisUrl } from "./execution";
 /**
  * Redis Client Configuration
  * 
@@ -25,7 +26,7 @@ let redisClient: RedisClient | null = null;
  * Get or create a Redis client connection
  * 
  * Creates a singleton Redis client with automatic reconnection strategy.
- * Uses exponential backoff for reconnection attempts (50ms, 100ms, 200ms, etc.)
+ * Uses bounded backoff for reconnection attempts (50ms, 100ms, 150ms, etc.)
  * up to a maximum of 3 seconds between attempts.
  * 
  * @returns {Promise<RedisClient>} Connected Redis client instance
@@ -43,17 +44,19 @@ export async function getRedisClient(): Promise<RedisClient> {
     return redisClient;
   }
 
-  const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+  const redisUrl = configuredRedisUrl();
 
+  let connectedOnce = false;
   redisClient = createClient({
+    disableOfflineQueue: true,
     url: redisUrl,
     socket: {
       reconnectStrategy: (retries) => {
-        if (retries > 10) {
+        if (!connectedOnce && retries > 10) {
           console.error("Redis: Max reconnection attempts reached");
           return new Error("Max reconnection attempts reached");
         }
-        // Exponential backoff: 50ms, 100ms, 200ms, etc.
+        // Keep reconnecting after startup: 50ms, 100ms, 150ms, etc.
         return Math.min(retries * 50, 3000);
       },
     },
@@ -63,7 +66,8 @@ export async function getRedisClient(): Promise<RedisClient> {
     console.error("Redis Client Error:", err);
   });
 
-  redisClient.on("connect", () => {
+  redisClient.on("ready", () => {
+    connectedOnce = true;
     console.log("Redis: Connected successfully");
   });
 

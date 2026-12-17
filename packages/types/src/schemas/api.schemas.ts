@@ -153,7 +153,7 @@ export const CreateWorkflowSchema = z.object({
     callerPolicy: z
       .enum(["workflowsFromSameOwner", "workflowsFromAList", "any"])
       .default("workflowsFromSameOwner"),
-  }).default({}),
+  }).prefault({}),
   active: z.boolean().default(false),
 });
 export type CreateWorkflowRequest = z.infer<typeof CreateWorkflowSchema>;
@@ -162,7 +162,17 @@ export type CreateWorkflowRequest = z.infer<typeof CreateWorkflowSchema>;
  * Schema for updating a workflow via PUT/PATCH /api/workflows/:id
  * All fields are optional to support partial updates.
  */
-export const UpdateWorkflowSchema = CreateWorkflowSchema.partial();
+// Zod 4 also applies defaults inside optional fields. Strip create-only
+// defaults before making a patch optional so a rename cannot clear a graph.
+const fields = CreateWorkflowSchema.shape;
+export const UpdateWorkflowSchema = CreateWorkflowSchema.extend({
+  tags: fields.tags.unwrap(),
+  nodes: fields.nodes.unwrap(),
+  connections: fields.connections.unwrap(),
+  triggers: fields.triggers.unwrap(),
+  settings: fields.settings.unwrap(),
+  active: fields.active.unwrap(),
+}).partial();
 export type UpdateWorkflowRequest = z.infer<typeof UpdateWorkflowSchema>;
 
 /**
@@ -182,7 +192,7 @@ export type WorkflowQuery = z.infer<typeof WorkflowQuerySchema>;
  * Schema for executing a workflow
  */
 export const ExecuteWorkflowSchema = z.object({
-  triggerData: z.record(z.any()).optional(),
+  triggerData: z.record(z.string(), z.any()).optional(),
   startNodes: z.array(z.string()).optional(),
   workflowData: z
     .object({
@@ -199,7 +209,7 @@ export type ExecuteWorkflowRequest = z.infer<typeof ExecuteWorkflowSchema>;
  */
 export const ExecutionQuerySchema = PaginationQuerySchema.extend({
   workflowId: z.string().cuid().optional(),
-  status: z.enum(["RUNNING", "SUCCESS", "ERROR", "CANCELLED"]).optional(),
+  status: z.enum(["QUEUED", "RUNNING", "SUCCESS", "ERROR", "CANCELLED", "PAUSED", "TIMEOUT"]).optional(),
   startedAfter: z.string().datetime().optional(),
   startedBefore: z.string().datetime().optional(),
 });

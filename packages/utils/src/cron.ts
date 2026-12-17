@@ -233,6 +233,7 @@ function matchesCronPart(
   min: number,
   max: number
 ): boolean {
+  if (!Number.isInteger(value) || value < min || value > max) return false;
   // Wildcard
   if (part === '*') return true;
 
@@ -242,7 +243,7 @@ function matchesCronPart(
     const stepNum = parseInt(step, 10);
     
     if (range === '*') {
-      return value % stepNum === 0;
+      return stepNum > 0 && (value - min) % stepNum === 0;
     }
     
     // Range with step (e.g., 0-30/5)

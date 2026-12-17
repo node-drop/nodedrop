@@ -6,9 +6,9 @@
  * Jobs are loaded from database on startup, and all operations persist to database.
  */
 
-import { Queue, Worker, Job, QueueEvents } from 'bullmq';
+import { Queue, Job } from 'bullmq';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { eq, and } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as schema from '../db/schema';
 import { logger } from '../utils/logger';
 import { ExecutionService } from '../services/execution/ExecutionService.drizzle';

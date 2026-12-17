@@ -62,12 +62,7 @@ export const ForgotPasswordPage: React.FC = () => {
       setError(null)
       setIsLoading(true)
 
-      // Call better-auth's forget-password endpoint via API client
-      // The endpoint is /api/auth/forget-password for better-auth
-      await apiClient.post('/auth/forget-password', {
-        email: data.email,
-        redirectTo: `${window.location.origin}/reset-password`,
-      })
+      await apiClient.post('/auth/request-password-reset', { email: data.email })
 
       setIsSuccess(true)
     } catch (err: any) {

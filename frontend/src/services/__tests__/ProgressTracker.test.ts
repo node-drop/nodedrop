@@ -9,6 +9,17 @@ describe('ProgressTracker', () => {
     progressTracker = new ProgressTracker()
   })
 
+  it('keeps state and resume links separate for runs sharing a node ID', () => {
+    const pauseInfo = { waitId: 'w', resumeUrl: '/resume/synthetic' }
+    progressTracker.updateNodeStatus('first', 'same', NodeExecutionStatus.PAUSED, { pauseInfo })
+    expect(progressTracker.getNodeVisualState('same', 'second').status).toBe(NodeExecutionStatus.IDLE)
+    progressTracker.updateNodeStatus('second', 'same', NodeExecutionStatus.RUNNING)
+    expect(progressTracker.getNodeVisualState('same', 'second').pauseInfo).toBeUndefined()
+    expect(progressTracker.getNodeVisualState('same', 'first').pauseInfo).toEqual(pauseInfo)
+    progressTracker.clearExecution('first')
+    expect(progressTracker.getNodeVisualState('same', 'first').pauseInfo).toBeUndefined()
+  })
+
   it('should initialize with empty state', () => {
     const status = progressTracker.getExecutionFlowStatus('test-execution')
     expect(status.nodeStates.size).toBe(0)

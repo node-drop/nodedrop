@@ -1,5 +1,4 @@
 import { Response } from "express";
-import { AuthenticatedRequest } from "../middleware/auth";
 import { WorkspaceRequest } from "../middleware/workspace";
 import { asyncHandler } from "../middleware/errorHandler";
 import { TeamService } from "../services/TeamService";
@@ -78,7 +77,7 @@ export const createTeam = asyncHandler(
  * Get team by ID
  */
 export const getTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -99,7 +98,7 @@ export const getTeam = asyncHandler(
  * Update team
  */
 export const updateTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -128,7 +127,7 @@ export const updateTeam = asyncHandler(
  * Delete team
  */
 export const deleteTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -149,7 +148,7 @@ export const deleteTeam = asyncHandler(
  * Get team members
  */
 export const getTeamMembers = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -173,7 +172,7 @@ export const getTeamMembers = asyncHandler(
  * Add member to team
  */
 export const addTeamMember = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -203,7 +202,7 @@ export const addTeamMember = asyncHandler(
  * Remove member from team
  */
 export const removeTeamMember = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -228,7 +227,7 @@ export const removeTeamMember = asyncHandler(
  * Update member role
  */
 export const updateMemberRole = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -264,7 +263,7 @@ export const updateMemberRole = asyncHandler(
  * Share credential with team
  */
 export const shareCredentialWithTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -279,6 +278,7 @@ export const shareCredentialWithTeam = asyncHandler(
       req.params.credentialId,
       req.params.id,
       req.user.id,
+      req.workspace!.workspaceId,
       permission
     );
 
@@ -296,7 +296,7 @@ export const shareCredentialWithTeam = asyncHandler(
  * Unshare credential from team
  */
 export const unshareCredentialFromTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -304,7 +304,8 @@ export const unshareCredentialFromTeam = asyncHandler(
     await TeamService.unshareCredentialFromTeam(
       req.params.credentialId,
       req.params.id,
-      req.user.id
+      req.user.id,
+      req.workspace!.workspaceId
     );
 
     const response: ApiResponse = {
@@ -321,14 +322,15 @@ export const unshareCredentialFromTeam = asyncHandler(
  * Get team credential shares
  */
 export const getTeamCredentials = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
 
     const shares = await TeamService.getTeamCredentialShares(
       req.params.id,
-      req.user.id
+      req.user.id,
+      req.workspace!.workspaceId
     );
 
     const response: ApiResponse = {
@@ -345,7 +347,7 @@ export const getTeamCredentials = asyncHandler(
  * Update team credential permission
  */
 export const updateTeamCredentialPermission = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -360,6 +362,7 @@ export const updateTeamCredentialPermission = asyncHandler(
       req.params.credentialId,
       req.params.id,
       req.user.id,
+      req.workspace!.workspaceId,
       permission
     );
 
@@ -381,7 +384,7 @@ export const updateTeamCredentialPermission = asyncHandler(
  * Assign workflow to team
  */
 export const assignWorkflowToTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -389,7 +392,8 @@ export const assignWorkflowToTeam = asyncHandler(
     const workflow = await TeamService.assignWorkflowToTeam(
       req.params.workflowId,
       req.params.id,
-      req.user.id
+      req.user.id,
+      req.workspace!.workspaceId
     );
 
     const response: ApiResponse = {
@@ -406,14 +410,16 @@ export const assignWorkflowToTeam = asyncHandler(
  * Remove workflow from team
  */
 export const removeWorkflowFromTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
 
     const workflow = await TeamService.removeWorkflowFromTeam(
       req.params.workflowId,
-      req.user.id
+      req.params.id,
+      req.user.id,
+      req.workspace!.workspaceId
     );
 
     const response: ApiResponse = {
@@ -430,14 +436,15 @@ export const removeWorkflowFromTeam = asyncHandler(
  * Get team workflows
  */
 export const getTeamWorkflows = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
 
     const workflows = await TeamService.getTeamWorkflows(
       req.params.id,
-      req.user.id
+      req.user.id,
+      req.workspace!.workspaceId
     );
 
     const response: ApiResponse = {
@@ -460,7 +467,7 @@ export const getTeamWorkflows = asyncHandler(
  * in subsequent requests via the X-Active-Team-Id header.
  */
 export const switchTeam = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }
@@ -511,7 +518,7 @@ export const switchTeam = asyncHandler(
  * the X-Active-Team-Id header after calling this endpoint.
  */
 export const clearTeamContext = asyncHandler(
-  async (req: AuthenticatedRequest, res: Response) => {
+  async (req: WorkspaceRequest, res: Response) => {
     if (!req.user) {
       throw new AppError("User not authenticated", 401);
     }

@@ -1,4 +1,4 @@
-// @ts-nocheck
+import { auditRequest } from "../services/WorkspaceAudit";
 /**
  * Workspace Middleware
  * 
@@ -15,7 +15,7 @@ import { eq, and } from "drizzle-orm";
 import { WorkspaceContext } from "../types/workspace.types";
 
 // Workspace role type
-type WorkspaceRole = "owner" | "admin" | "member" | "viewer";
+type WorkspaceRole = WorkspaceContext["userRole"];
 
 /**
  * Extended Request interface with workspace context
@@ -54,6 +54,9 @@ export const requireWorkspace = async (
     }
 
     // 2. Check route parameter
+    if (workspaceId && req.params.workspaceId && req.params.workspaceId !== workspaceId) {
+      return next(new AppError("Workspace mismatch", 403, "WORKSPACE_ACCESS_DENIED"));
+    }
     if (!workspaceId && req.params.workspaceId) {
       workspaceId = req.params.workspaceId;
     }
@@ -90,7 +93,8 @@ export const requireWorkspace = async (
       }
     });
 
-    if (!membership) {
+    const role = membership?.role?.toUpperCase() as WorkspaceRole | undefined;
+    if (!membership || !role || !["OWNER", "ADMIN", "MEMBER", "VIEWER"].includes(role)) {
       return next(new AppError(
         "User does not have access to this workspace",
         403,
@@ -113,7 +117,7 @@ export const requireWorkspace = async (
       workspaceId: workspace.id,
       workspaceSlug: workspace.slug,
       workspaceName: workspace.name,
-      userRole: (membership.role?.toUpperCase() || "MEMBER") as any,
+      userRole: role,
       plan: workspace.plan as any,
       limits: {
         maxMembers: workspace.maxMembers ?? 10,
@@ -126,7 +130,7 @@ export const requireWorkspace = async (
       },
     };
 
-    next();
+    auditRequest(req, res, next);
   } catch (error) {
     if (error instanceof AppError) {
       return next(error);
@@ -325,7 +329,7 @@ export const optionalWorkspace = async (
     }
 
     next();
-  } catch (error) {
+  } catch {
     // Silently continue without workspace context
     next();
   }

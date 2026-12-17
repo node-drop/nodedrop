@@ -45,8 +45,7 @@ export function ExecutionToolbar({
 
           {/* Back Button */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 variant="ghost"
                 size="sm"
                 onClick={onBack}
@@ -54,8 +53,7 @@ export function ExecutionToolbar({
               >
                 <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
                 Back to Workflow
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>Return to workflow editor</p>
             </TooltipContent>
@@ -94,14 +92,12 @@ export function ExecutionToolbar({
             {/* Number of nodes executed */}
             {execution.nodeExecutions && execution.nodeExecutions.length > 0 && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1.5">
+                <TooltipTrigger render={<div className="flex items-center gap-1.5">
                     <Activity className="w-3.5 h-3.5" />
                     <span className="text-xs">
                       {execution.nodeExecutions.length} node{execution.nodeExecutions.length !== 1 ? 's' : ''}
                     </span>
-                  </div>
-                </TooltipTrigger>
+                  </div>} />
                 <TooltipContent>
                   <p>Number of nodes executed</p>
                 </TooltipContent>
@@ -110,14 +106,12 @@ export function ExecutionToolbar({
 
             {/* Execution start time */}
             <Tooltip>
-              <TooltipTrigger asChild>
-                <div className="flex items-center gap-1.5">
+              <TooltipTrigger render={<div className="flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" />
                   <span className="text-xs">
                     {new Date(execution.startedAt).toLocaleString()}
                   </span>
-                </div>
-              </TooltipTrigger>
+                </div>} />
               <TooltipContent>
                 <p>Execution started at</p>
               </TooltipContent>
@@ -126,13 +120,11 @@ export function ExecutionToolbar({
             {/* Execution duration */}
             {execution.finishedAt && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1.5">
+                <TooltipTrigger render={<div className="flex items-center gap-1.5">
                     <span className="text-xs font-medium">
                       {Math.round((new Date(execution.finishedAt).getTime() - new Date(execution.startedAt).getTime()) / 1000)}s
                     </span>
-                  </div>
-                </TooltipTrigger>
+                  </div>} />
                 <TooltipContent>
                   <p>Total execution duration</p>
                 </TooltipContent>

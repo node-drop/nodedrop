@@ -12,7 +12,7 @@ import { DependencyResolver } from "../DependencyResolver";
 import ExecutionHistoryService from "./ExecutionHistoryService";
 import { NodeService } from "../nodes/NodeService";
 import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
-import { getWaitJobManager } from "./WaitJobManager";
+
 import { StoredExecutionState } from "../../db/schema/scheduled-waits";
 import { WaitStateManager } from "./WaitStateManager";
 
@@ -1058,7 +1058,7 @@ export class FlowExecutionEngine extends EventEmitter {
   private async saveExecutionStateForResume(
     context: FlowExecutionContext,
     waitId: string,
-    workflow: Workflow
+    _workflow: Workflow
   ): Promise<void> {
     await WaitStateManager.saveExecutionState({
       waitId,

@@ -8,17 +8,16 @@
  */
 
 import { Response, Router } from 'express';
-import { requireAuth, AuthenticatedRequest } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth';
 import { asyncHandler } from '../middleware/errorHandler';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation';
 import { requireWorkspace, WorkspaceRequest } from '../middleware/workspace';
-import { GitService } from '../services/git/GitService';
+import { GitService, isGitCredential } from '../services/git/GitService';
 import { ApiResponse } from '../types/api';
-import { AppError } from '../utils/errors';
 import { z } from 'zod';
 
 const router = Router();
-const gitService = new GitService();
+
 
 // Import CredentialService for listing Git credentials
 import { getCredentialService } from '../services/CredentialService.factory';
@@ -131,21 +130,13 @@ router.get(
     const userId = req.user!.id;
     const credentialService = getCredentialService();
 
-    // Get all credentials for the user
-    const allCredentials = await credentialService.getCredentials(userId);
-
-    // Filter for Git-related credentials (OAuth2 and PAT types)
-    const gitCredentialTypes = [
-      'githubOAuth2', 
-      'gitlabOAuth2', 
-      'bitbucketOAuth2',
-      'githubPAT',
-      'gitlabPAT',
-      'bitbucketPAT'
-    ];
-    const gitCredentials = allCredentials.filter((cred: any) => 
-      gitCredentialTypes.includes(cred.type)
-    );
+    const allCredentials: Array<{ id: string; name: string; type: string; userId: string; workspaceId?: string;
+      expiresAt?: Date; createdAt: Date; updatedAt: Date; isOwner?: boolean; permission?: string }> = await credentialService.getCredentials(userId, undefined, {
+      workspaceId: req.workspace!.workspaceId,
+    });
+    const gitCredentials = allCredentials.filter((cred: { type: string }) => isGitCredential(cred.type))
+      .map(({ id, name, type, userId, workspaceId, expiresAt, createdAt, updatedAt, isOwner, permission }) =>
+        ({ id, name, type, userId, workspaceId, expiresAt, createdAt, updatedAt, isOwner, permission }));
 
     const response: ApiResponse = {
       success: true,
@@ -170,6 +161,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const repositoryInfo = await gitService.initRepository(workflowId, userId);
 
@@ -196,29 +188,8 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, repositoryUrl, branch, credentialId } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
-    // Validate that the credential exists and is a Git credential type
-    const credentialService = getCredentialService();
-    const credential = await credentialService.getCredential(credentialId, userId);
-
-    if (!credential) {
-      throw new AppError('Credential not found', 404);
-    }
-
-    // Validate that it's a Git credential type
-    const gitCredentialTypes = [
-      'githubOAuth2', 
-      'gitlabOAuth2', 
-      'bitbucketOAuth2',
-      'githubPAT',
-      'gitlabPAT',
-      'bitbucketPAT'
-    ];
-    if (!gitCredentialTypes.includes(credential.type)) {
-      throw new AppError('Invalid credential type. Must be a Git OAuth2 or PAT credential.', 400);
-    }
-
-    // Pass credentialId to GitService - it will fetch credentials internally
     const config = {
       repositoryUrl,
       branch,
@@ -254,6 +225,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     await gitService.disconnectRepository(workflowId, userId);
 
@@ -280,6 +252,7 @@ router.get(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.params;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const repositoryInfo = await gitService.getRepositoryInfo(workflowId, userId);
 
@@ -311,6 +284,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, workflow, environment } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const status = await gitService.getStatus(workflowId, userId, workflow, environment);
 
@@ -337,6 +311,7 @@ router.get(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.params;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const status = await gitService.getStatus(workflowId, userId);
 
@@ -368,6 +343,7 @@ router.get(
     const { workflowId } = req.params;
     const { environment } = req.query as any;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const workflow = await gitService.getWorkflowFromGit(workflowId, userId, environment);
 
@@ -394,13 +370,15 @@ router.post(
   validateBody(z.object({
     workflowId: z.string().min(1, 'Workflow ID is required'),
     filePath: z.string().min(1, 'File path is required'),
+    environment: z.enum(['development', 'staging', 'production']).optional(),
     workflow: z.any().optional(), // Current workflow data for comparison
   })),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const { workflowId, filePath, workflow } = req.body;
+    const { workflowId, filePath, workflow, environment } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
-    const diff = await gitService.getDiff(workflowId, userId, filePath, workflow);
+    const diff = await gitService.getDiff(workflowId, userId, filePath, workflow, environment);
 
     const response: ApiResponse = {
       success: true,
@@ -425,6 +403,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, message, workflow, environment } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const commit = await gitService.commit(workflowId, userId, message, workflow, environment);
 
@@ -451,6 +430,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, force, remote, branch } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const options = { force, remote, branch };
     const result = await gitService.push(workflowId, userId, options);
@@ -479,6 +459,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, remote, branch, strategy, environment } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const options = { remote, branch, strategy };
     const result = await gitService.pull(workflowId, userId, options, environment);
@@ -507,6 +488,7 @@ router.get(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.params;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const branches = await gitService.listBranches(workflowId, userId);
 
@@ -533,6 +515,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, branchName } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const branch = await gitService.createBranch(workflowId, userId, branchName);
 
@@ -559,6 +542,7 @@ router.put(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, branchName } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     await gitService.switchBranch(workflowId, userId, branchName);
 
@@ -586,6 +570,7 @@ router.get(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId } = req.params;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
     const { limit, offset } = req.query as unknown as { limit?: number; offset?: number };
 
     const options = { limit, offset };
@@ -614,6 +599,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, commitHash } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     await gitService.revertToCommit(workflowId, userId, commitHash);
 
@@ -640,6 +626,7 @@ router.post(
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, commitHash, branchName } = req.body;
     const userId = req.user!.id;
+    const gitService = new GitService(req.workspace!);
 
     const branch = await gitService.createBranchFromCommit(
       workflowId,

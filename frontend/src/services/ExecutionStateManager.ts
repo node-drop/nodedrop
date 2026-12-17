@@ -197,7 +197,7 @@ export class ExecutionStateManager {
         }
         break
 
-      case 'completed':
+      case 'completed': {
         const completedStatus = this.activeExecutions.get(executionId)
         if (completedStatus) {
           this.activeExecutions.set(executionId, {
@@ -206,8 +206,9 @@ export class ExecutionStateManager {
           })
         }
         break
+      }
 
-      case 'failed':
+      case 'failed': {
         const failedStatus = this.activeExecutions.get(executionId)
         if (failedStatus) {
           this.activeExecutions.set(executionId, {
@@ -216,8 +217,9 @@ export class ExecutionStateManager {
           })
         }
         break
+      }
 
-      case 'cancelled':
+      case 'cancelled': {
         const cancelledStatus = this.activeExecutions.get(executionId)
         if (cancelledStatus) {
           this.activeExecutions.set(executionId, {
@@ -226,6 +228,7 @@ export class ExecutionStateManager {
           })
         }
         break
+      }
     }
 
     // Notify listeners of state change

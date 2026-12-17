@@ -5,6 +5,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # Environment variables
+deploy/*.env
+deploy/*.env.*
 .env
 .env.local
 .env.development.local
@@ -124,3 +126,5 @@ backend/custom-nodes.zip
 git-repos/
 
 .kiro
+*.ndpg
+*.ndpg.*.partial

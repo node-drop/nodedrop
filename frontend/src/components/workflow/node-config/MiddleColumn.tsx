@@ -58,11 +58,9 @@ export function MiddleColumn({ node, nodeType, onDelete, onExecute, readOnly = f
   // Actions dropdown for the header - includes tab navigation and node actions
   const headerActions = (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+      <DropdownMenuTrigger render={<Button aria-label="Node actions" variant="ghost" size="sm" className="h-8 w-8 p-0">
           <MoreVertical className="w-4 h-4" />
-        </Button>
-      </DropdownMenuTrigger>
+        </Button>} />
       <DropdownMenuContent align="end" className="w-48">
         {/* Tab navigation items */}
         <DropdownMenuItem

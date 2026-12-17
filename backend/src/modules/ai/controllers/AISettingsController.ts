@@ -4,7 +4,8 @@ import { userAiSettings } from '@/db/schema/ai_settings';
 import { getCredentialService } from '@/services/CredentialService.factory';
 import { logger } from '@/utils/logger';
 import { eq } from 'drizzle-orm';
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import type { WorkspaceRequest } from '@/middleware/workspace';
 
 export class AISettingsController {
 
@@ -12,15 +13,14 @@ export class AISettingsController {
    * GET /api/ai/settings
    * Retrieve current user's AI settings
    */
-  static async getSettings(req: Request, res: Response) {
+  static async getSettings(req: WorkspaceRequest, res: Response) {
     try {
-      const userId = (req as any).user?.id || 'anonymous';
+      const userId = req.user!.id;
+      const workspaceId = req.workspace!.workspaceId;
       
       const settings = await db.query.userAiSettings.findFirst({
         where: eq(userAiSettings.userId, userId),
-        with: {
-          credential: true
-        }
+        with: { credential: { columns: { workspaceId: true, userId: true } } }
       });
 
       if (!settings) {
@@ -31,11 +31,12 @@ export class AISettingsController {
         });
       }
 
+      const linked = settings.credential?.workspaceId === workspaceId && settings.credential.userId === userId;
       return res.json({
         provider: settings.provider,
         model: settings.model,
-        credentialId: settings.credentialId,
-        hasKey: !!settings.credentialId
+        credentialId: linked ? settings.credentialId : null,
+        hasKey: linked
       });
     } catch (error) {
       logger.error('Failed to get AI settings', error as any);
@@ -47,10 +48,24 @@ export class AISettingsController {
    * PUT /api/ai/settings
    * Update settings and optional API key
    */
-  static async updateSettings(req: Request, res: Response) {
+  static async updateSettings(req: WorkspaceRequest, res: Response) {
     try {
-      const userId = (req as any).user?.id || 'anonymous';
+      const userId = req.user!.id;
+      const workspaceId = req.workspace!.workspaceId;
       const { provider, model, apiKey } = req.body;
+
+      const { credentialId } = req.body;
+      const credentialService = getCredentialService();
+      if (provider && !['openai', 'anthropic'].includes(provider)) {
+        return res.status(400).json({ error: 'Invalid AI provider' });
+      }
+      if (credentialId) {
+        const linked = await credentialService.getCredential(credentialId, userId, { workspaceId });
+        if (!linked || linked.userId !== userId) return res.status(404).json({ error: 'Credential not found' });
+        if (!['apiKey', 'anthropicApi'].includes(linked.type)) {
+          return res.status(400).json({ error: 'Select an AI credential' });
+        }
+      }
 
       // 1. Get or Create Settings Record
       let settings = await db.query.userAiSettings.findFirst({
@@ -80,31 +95,27 @@ export class AISettingsController {
         }
       }
 
-      // 2. Handle API Key (if provided)
-      // 2. Handle Credential Linking (if credentialId provided)
-      const { credentialId } = req.body;
       if (credentialId) {
-         // Verify credential exists and user has access (basic check via update for now, or trust ID from trusted selector)
-         // In a stricter system, we'd verify ownership here.
          await db.update(userAiSettings)
             .set({ credentialId: credentialId })
             .where(eq(userAiSettings.id, settings.id));
       } else if (apiKey) {
         // Legacy/Direct mode: Create or Update specific API Key credential
-        const credentialService = getCredentialService();
-        
-        if (settings.credentialId) {
+        const current = settings.credentialId
+          ? await credentialService.getCredential(settings.credentialId, userId, { workspaceId })
+          : null;
+        if (settings.credentialId && current?.userId === userId && current.type === 'apiKey') {
           // Update existing credential
           await credentialService.updateCredential(settings.credentialId, userId, {
              data: { apiKey }
-          });
+          }, workspaceId);
         } else {
           // Create new credential
           const newCred = await credentialService.createCredential(
             userId, 
             `AI Key (${userId.substring(0, 5)})`, // Name
             'apiKey',                              // Type (must match registered type)
-            { apiKey }                             // Data
+            { apiKey }, undefined, { workspaceId }
           );
           
           // Link to settings

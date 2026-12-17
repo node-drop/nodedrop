@@ -12,7 +12,7 @@
   /* Base styling matching ReactFlow toolbar */
   background: transparent;
   border: none;
-  color: hsl(var(--foreground));
+  color: var(--foreground);
 
   /* No shadow */
   box-shadow: none;
@@ -28,19 +28,19 @@
 .dark .toolbar-button {
   background: transparent;
   border: none;
-  color: hsl(var(--foreground));
+  color: var(--foreground);
 }
 
 /* Enhanced hover effects for better visual feedback */
 .toolbar-button:hover:not(:disabled) {
   transform: none;
   box-shadow: none;
-  background: hsl(var(--accent));
+  background: var(--accent);
   border: none;
 }
 
 .dark .toolbar-button:hover:not(:disabled) {
-  background: hsl(var(--accent));
+  background: var(--accent);
   border: none;
   box-shadow: none;
 }
@@ -49,19 +49,19 @@
 .toolbar-button:active:not(:disabled) {
   transform: none;
   box-shadow: none;
-  background: hsl(var(--accent));
+  background: var(--accent);
 }
 
 /* Focus styles for accessibility */
 .toolbar-button:focus {
-  outline: 2px solid hsl(var(--ring));
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
-  background: hsl(var(--accent));
+  background: var(--accent);
 }
 
 .dark .toolbar-button:focus {
-  outline-color: hsl(var(--ring));
-  background: hsl(var(--accent));
+  outline-color: var(--ring);
+  background: var(--accent);
 }
 
 /* Disabled state with proper contrast */
@@ -69,14 +69,14 @@
   cursor: not-allowed;
   opacity: 0.5;
   background: transparent;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   border: none;
   transform: none;
 }
 
 .dark .toolbar-button:disabled {
   background: transparent;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   border: none;
 }
 

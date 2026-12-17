@@ -2,7 +2,6 @@ import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
-  BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import {
@@ -82,7 +81,8 @@ export function WorkflowBreadcrumb({
   }
 
   const handleTitleSubmit = () => {
-    onTitleChange(tempTitle.trim() || 'Untitled Workflow')
+    const nextTitle = tempTitle.trim() || 'Untitled Workflow'
+    if (nextTitle !== title) onTitleChange(nextTitle)
     setIsEditingTitle(false)
     // Don't auto-save title, let the main save handle it
   }
@@ -194,11 +194,10 @@ export function WorkflowBreadcrumb({
                       <DropdownMenuItem
                         key={cat}
                         className={`group ${category === cat ? 'bg-accent' : ''}`}
-                        onSelect={(e) => e.preventDefault()}
+                        closeOnClick={false} onClick={() => handleCategorySelect(cat)}
                       >
                         <div 
                           className="flex items-center flex-1 cursor-pointer"
-                          onClick={() => handleCategorySelect(cat)}
                         >
                           <FolderOpen className="w-4 h-4 mr-2" />
                           {cat}
@@ -228,6 +227,7 @@ export function WorkflowBreadcrumb({
           <BreadcrumbItem className="min-w-0 flex-shrink">
             {isEditingTitle ? (
               <Input
+                aria-label="Workflow title"
                 value={tempTitle}
                 onChange={(e) => setTempTitle(e.target.value)}
                 onBlur={handleTitleSubmit}
@@ -238,13 +238,14 @@ export function WorkflowBreadcrumb({
                 onFocus={(e) => e.target.select()}
               />
             ) : (
-              <BreadcrumbPage
+              <button
+                type="button"
                 onClick={handleTitleClick}
                 className="cursor-pointer hover:text-foreground transition-colors truncate max-w-[150px] sm:max-w-[200px] md:max-w-none block"
                 title={`Click to edit: ${title || 'Untitled Workflow'}`}
               >
                 {title || 'Untitled Workflow'}
-              </BreadcrumbPage>
+              </button>
             )}
           </BreadcrumbItem>
 
@@ -320,11 +321,10 @@ export function WorkflowBreadcrumb({
                             <DropdownMenuItem
                               key={cat}
                               className={`group ${category === cat ? 'bg-accent' : ''}`}
-                              onSelect={(e) => e.preventDefault()}
+                              closeOnClick={false} onClick={() => handleCategorySelect(cat)}
                             >
                               <div 
                                 className="flex items-center flex-1 cursor-pointer"
-                                onClick={() => handleCategorySelect(cat)}
                               >
                                 <FolderOpen className="w-4 h-4 mr-2" />
                                 {cat}

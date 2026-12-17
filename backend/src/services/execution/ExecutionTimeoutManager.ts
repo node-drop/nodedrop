@@ -1,5 +1,5 @@
 import { db } from "../../config/database";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { EventEmitter } from "events";
 import { SocketService } from "../SocketService";
@@ -496,13 +496,20 @@ export class ExecutionTimeoutManager extends EventEmitter {
   /**
    * Get pending interventions for a user
    */
+  interventionExecutionId(id: string) {
+    return this.pendingInterventions.get(id)?.executionId;
+  }
+
   async getPendingInterventions(
-    userId: string
+    userId: string, workspaceId: string
   ): Promise<ManualInterventionRequest[]> {
     const userExecutions = await db.query.executions.findMany({
-      where: eq(schema.workflows.userId, userId),
+      where: and(
+        eq(schema.executions.workspaceId, workspaceId),
+        inArray(schema.executions.workflowId, db.select({ id: schema.workflows.id }).from(schema.workflows)
+          .where(and(eq(schema.workflows.userId, userId), eq(schema.workflows.workspaceId, workspaceId))))
+      ),
       columns: { id: true },
-      with: { workflow: { columns: { userId: true } } },
     });
 
     const executionIds = userExecutions.map((e: any) => e.id);

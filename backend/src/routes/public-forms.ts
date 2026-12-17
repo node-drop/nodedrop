@@ -1,21 +1,17 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
-import { createServer } from "http";
+
 import { asyncHandler } from "../middleware/asyncHandler";
 import {
     rateLimitConfig,
     shouldSkipRateLimit,
 } from "../rate-limit/rate-limit.config";
-import { CredentialService } from "../services/CredentialService";
-import ExecutionHistoryService from "../services/execution/ExecutionHistoryService";
+
+
 import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
-import { SocketService } from "../services/SocketService";
+
 import { workflowService } from "../services/WorkflowService";
-import {
-    getTriggerService,
-    initializeTriggerService,
-} from "../services/triggerServiceSingleton";
+
 import { webhookRequestLogService } from "../services/WebhookRequestLogService.factory";
 import {
     getWebhookOptions,
@@ -96,44 +92,8 @@ async function logFormRequestIfEnabled(
   }
 }
 
-// Use lazy initialization to get services when needed
-const getNodeService = () => {
-  if (!global.nodeService) {
-    throw new Error(
-      "NodeService not initialized. Make sure the server is properly started."
-    );
-  }
-  return global.nodeService;
-};
-
-// Initialize non-dependent services
-const executionHistoryService = new ExecutionHistoryService();
-const { getCredentialService } = require("../services/CredentialService.factory");
-const credentialService = getCredentialService();
-const httpServer = createServer();
-const socketService = new SocketService(httpServer);
-
-// Use Drizzle-based execution service
 const getExecutionService = () => {
   return getExecutionServiceInstance();
-};
-
-// Initialize TriggerService singleton on first access
-let triggerServiceInitialized = false;
-const ensureTriggerServiceInitialized = async () => {
-  if (!triggerServiceInitialized) {
-    await initializeTriggerService(
-      null,
-      workflowService,
-      getExecutionService(),
-      socketService,
-      getNodeService(),
-      executionHistoryService,
-      credentialService
-    );
-    triggerServiceInitialized = true;
-  }
-  return getTriggerService();
 };
 
 /**
@@ -156,7 +116,6 @@ router.get(
 
       let formConfig = null;
       let workflowId = null;
-      let workflowName = null;
       let foundFormNode = null;
 
       // Search through workflows for matching formId
@@ -222,7 +181,7 @@ router.get(
               const fieldData = field.values || field;
 
               // Generate unique name
-              let fieldName =
+              const fieldName =
                 fieldData.name ||
                 fieldData.displayName?.toLowerCase().replace(/\s+/g, "_") ||
                 `field_${index}`;
@@ -264,7 +223,6 @@ router.get(
           };
 
           workflowId = workflow.id;
-          workflowName = workflow.name;
           foundFormNode = formNode;
           break;
         }
@@ -632,54 +590,23 @@ router.post(
         formId,
         submittedAt: timestamp,
         submissionId,
+        submittedFormData: formData,
       };
 
-      // Build workflowData structure like manual execution does
-      const workflowData = {
-        nodes: workflowNodes,
-        connections:
-          typeof targetWorkflow.connections === "string"
-            ? JSON.parse(targetWorkflow.connections as string)
-            : (targetWorkflow.connections as any[]) || [],
-        settings:
-          typeof targetWorkflow.settings === "string"
-            ? JSON.parse(targetWorkflow.settings as string)
-            : (targetWorkflow.settings as any) || {},
-      };
-
-      // Update the form node parameters with submitted data (like manual execution does)
-      const updatedNodes = workflowData.nodes.map((node: any) => {
-        if (node.id === formNode.id) {
-          return {
-            ...node,
-            parameters: {
-              ...node.parameters,
-              submittedFormData: formData,
-              lastSubmission: formData,
-              submittedAt: timestamp,
-            },
-          };
-        }
-        return node;
-      });
-
-      workflowData.nodes = updatedNodes;
-
-      // Use ExecutionService directly like manual execution does
       const executionResult = await getExecutionService().executeWorkflow(
         targetWorkflow.id,
         targetWorkflow.userId, // Use actual workflow owner's user ID
         triggerData,
         {
+          workspaceId: targetWorkflow.workspaceId ?? undefined,
           timeout: 300000, // 5 minutes like manual execution
           manual: true, // Mark as manual-like execution
         },
-        formNode.id, // triggerNodeId
-        workflowData // Pass the workflow data with updated node parameters
+        formNode.id
       );
 
       // Check execution result
-      if (!executionResult.success) {
+      if (!executionResult.data?.executionId) {
         // Log failed execution if logging is enabled
         await logFormRequestIfEnabled({
           type: 'form',
@@ -703,7 +630,7 @@ router.post(
         return res.status(500).json({
           success: false,
           error: "Failed to process form submission",
-          message: executionResult.error?.message || "Unknown error",
+          message: 'Execution could not be started',
         });
       }
 

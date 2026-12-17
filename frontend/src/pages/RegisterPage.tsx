@@ -1,3 +1,4 @@
+import { cloudRouting } from '@/config/edition'
 /**
  * RegisterPage Component
  * 
@@ -12,6 +13,7 @@ import { Link, useNavigate } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { Eye, EyeOff, Loader2, Workflow } from 'lucide-react'
 
+import { CloudRegistration } from '@/components/auth/CloudRegistration'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiClient } from '@/services'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -45,7 +47,7 @@ const mapAuthError = (error: any): string => {
   if (errorCode.includes('WEAK_PASSWORD') || errorCode.includes('Password')) {
     return 'Password does not meet security requirements'
   }
-  if (errorCode.includes('RATE_LIMIT') || errorCode.includes('Too many')) {
+  if (errorCode.includes('RATE_LIMIT') || errorCode.includes('Too many') || error?.message?.includes('Too many')) {
     return 'Too many registration attempts. Please try again later.'
   }
   if (errorCode.includes('VALIDATION') || errorCode.includes('validation')) {
@@ -57,25 +59,37 @@ const mapAuthError = (error: any): string => {
 }
 
 export const RegisterPage: React.FC = () => {
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const cloud = cloudRouting()
+  const isCloud = !!cloud
   const [isFirstUser, setIsFirstUser] = useState(false)
-  const { handleSignUp, isLoading } = useAuth()
   const navigate = useNavigate()
 
   // Check if this is the first user
   React.useEffect(() => {
     apiClient.get('/auth/setup-status')
       .then((response: any) => {
-        setIsFirstUser(response.data?.needsSetup || false)
+        if (response.data?.registrationEnabled === false) {
+          navigate("/login", { replace: true })
+          return
+        }
+        setIsFirstUser(!isCloud && !!response.data?.needsSetup)
       })
       .catch(() => {
         // Ignore errors, assume not first user
       })
-  }, [])
+  }, [navigate, isCloud])
 
+  if (cloud) return <CloudRegistration login={cloud.login} />
+  return <SelfHostedRegistration isFirstUser={isFirstUser} />
+}
+
+function SelfHostedRegistration({ isFirstUser }: { isFirstUser: boolean }) {
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const { handleSignUp, isLoading } = useAuth()
+  const navigate = useNavigate()
   const form = useForm<RegisterFormData>({
     defaultValues: {
       firstName: '',
@@ -87,11 +101,11 @@ export const RegisterPage: React.FC = () => {
   })
 
   const password = form.watch('password')
-
   // Combined loading state
   const showLoading = isLoading || isSubmitting
 
   const onSubmit = async (data: RegisterFormData) => {
+    if (showLoading) return
     try {
       setError(null)
       setIsSubmitting(true)
@@ -244,27 +258,28 @@ export const RegisterPage: React.FC = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Password</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Input
+                    <div className="relative">
+                      <FormControl>
+                        <Input className="pr-10"
                           type={showPassword ? 'text' : 'password'}
                           placeholder="Create a password"
                           autoComplete="new-password"
                           {...field}
                         />
-                        <button
-                          type="button"
-                          className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground"
-                          onClick={() => setShowPassword(!showPassword)}
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </FormControl>
+                      </FormControl>
+                      <button
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        type="button"
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowPassword(!showPassword)}
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -281,27 +296,28 @@ export const RegisterPage: React.FC = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Confirm password</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Input
+                    <div className="relative">
+                      <FormControl>
+                        <Input className="pr-10"
                           type={showConfirmPassword ? 'text' : 'password'}
                           placeholder="Confirm your password"
                           autoComplete="new-password"
                           {...field}
                         />
-                        <button
-                          type="button"
-                          className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground"
-                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                        >
-                          {showConfirmPassword ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
-                        </button>
-                      </div>
-                    </FormControl>
+                      </FormControl>
+                      <button
+                        aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                        type="button"
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                     <FormMessage />
                   </FormItem>
                 )}

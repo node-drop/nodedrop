@@ -7,6 +7,7 @@
 
 // Execution status enum values
 export enum ExecutionStatus {
+  QUEUED = 'QUEUED',
   RUNNING = 'RUNNING',
   SUCCESS = 'SUCCESS',
   ERROR = 'ERROR',

@@ -74,7 +74,7 @@ export async function buildCredentialsMapping(
   const {
     nodeParameters,
     nodeTypeProperties,
-    userId,
+    userId: _userId,
     legacyCredentials,
     logPrefix = "[CredentialHelper]",
   } = options;
@@ -118,9 +118,7 @@ export async function buildCredentialsMapping(
             mapping[allowedType] = credentialId;
           }
           
-          logger.info(
-            `${logPrefix} Mapped credential ID '${credentialId}' from parameter '${property.name}' with types: ${property.allowedTypes.join(", ")}`
-          );
+          logger.debug('Mapped configured credential');
         }
       }
     }
@@ -135,7 +133,7 @@ export async function buildCredentialsMapping(
     for (const credId of legacyCredentials) {
       // If we already have a mapping from properties, skip
       if (Object.values(mapping).includes(credId)) {
-        logger.debug(`${logPrefix} Credential ${credId} already mapped from properties`);
+        logger.debug('Credential already mapped');
         continue;
       }
 
@@ -155,9 +153,7 @@ export async function buildCredentialsMapping(
         }
       }
       
-      logger.info(
-        `${logPrefix} Mapped legacy credential ID '${credId}'`
-      );
+      logger.debug('Mapped legacy credential');
     }
   }
 

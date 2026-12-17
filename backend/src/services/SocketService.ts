@@ -1,3 +1,4 @@
+import { redisChannel, redisUrl as configuredRedisUrl } from "../config/execution";
 import { Server as HTTPServer } from "http";
 import { Socket, Server as SocketIOServer } from "socket.io";
 import {
@@ -7,14 +8,21 @@ import {
 } from "../types/execution.types";
 import { logger } from "../utils/logger";
 import { db } from "../db/client";
+import { cloud } from "../cloud/domains";
+import { membership } from "../cloud/personal-workspace";
 import { sessions } from "../db/schema/auth";
-import { workflows } from "../db/schema/workflows";
-import { eq } from "drizzle-orm";
+import { executions } from "../db/schema/executions";
+import { audit } from "./WorkspaceAudit";
+import { authorizedWorkflow, executionScope } from "./execution/ExecutionAccess";
+import { getExecutionStateStore } from "./execution/ExecutionStateStore";
+import { and, eq } from "drizzle-orm";
 import { EventBufferService } from "./EventBufferService";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { createClient } from "redis";
 
 export interface AuthenticatedSocket extends Socket {
+  workspaceId?: string;
+  workspaceSlug?: string;
   userId: string;
   user: {
     id: string;
@@ -51,6 +59,12 @@ export interface AdapterStatus {
 }
 
 export class SocketService {
+  private draining = false;
+
+  beginDrain(): void {
+    this.draining = true;
+  }
+
   private io: SocketIOServer;
 
   // Event buffering for late subscribers (deprecated - will be removed)
@@ -72,7 +86,7 @@ export class SocketService {
 
   constructor(httpServer: HTTPServer, config?: SocketServiceConfig) {
     // Read configuration from environment variables or config parameter
-    const redisUrl = config?.redisUrl || process.env.REDIS_URL || "redis://localhost:6379";
+    const redisUrl = config?.redisUrl || configuredRedisUrl();
     const enableAdapter = config?.enableRedisAdapter ?? 
       (process.env.ENABLE_SOCKET_REDIS_ADAPTER === "true");
     const bufferRetentionMs = config?.bufferRetentionMs ?? 
@@ -88,7 +102,7 @@ export class SocketService {
 
     this.io = new SocketIOServer(httpServer, {
       cors: {
-        origin: process.env.FRONTEND_URL || "http://localhost:3000",
+        origin: cloud ? false : process.env.FRONTEND_URL || "http://localhost:3000",
         credentials: true,
       },
       transports: ["websocket", "polling"],
@@ -136,7 +150,7 @@ export class SocketService {
     redisPassword?: string
   ): Promise<void> {
     try {
-      logger.info("Initializing Socket.IO Redis adapter...", { redisUrl });
+      logger.info("Initializing Socket.IO Redis adapter...");
 
       // Create separate Redis clients for pub and sub
       // Socket.IO adapter requires separate clients for publishing and subscribing
@@ -165,7 +179,9 @@ export class SocketService {
       ]);
 
       // Create and attach the adapter
-      this.redisAdapter = createAdapter(this.redisPubClient, this.redisSubClient);
+      this.redisAdapter = createAdapter(this.redisPubClient, this.redisSubClient, {
+        key: redisChannel("socket.io", { REDIS_URL: redisUrl }),
+      });
       this.io.adapter(this.redisAdapter);
 
       this.adapterEnabled = true;
@@ -181,7 +197,7 @@ export class SocketService {
       if (this.redisPubClient) {
         try {
           await this.redisPubClient.quit();
-        } catch (e) {
+        } catch {
           // Ignore cleanup errors
         }
         this.redisPubClient = undefined;
@@ -190,7 +206,7 @@ export class SocketService {
       if (this.redisSubClient) {
         try {
           await this.redisSubClient.quit();
-        } catch (e) {
+        } catch {
           // Ignore cleanup errors
         }
         this.redisSubClient = undefined;
@@ -207,7 +223,11 @@ export class SocketService {
    */
   private setupAuthentication(): void {
     this.io.use(async (socket: any, next) => {
+      if (this.draining) return next(new Error("Server shutting down"));
       try {
+        const origin = socket.handshake.headers.origin;
+        if (!cloud && origin && !(process.env.CORS_ORIGIN || process.env.FRONTEND_URL || "http://localhost:3000")
+            .split(",").map(value => value.trim()).includes(origin)) return next(new Error("Origin denied"));
         const token =
           socket.handshake.auth.token ||
           socket.handshake.headers.authorization?.replace("Bearer ", "");
@@ -242,6 +262,19 @@ export class SocketService {
           return next(new Error("User account is deactivated"));
         }
 
+        if (cloud) {
+          const headers = socket.handshake.headers;
+          const host = cloud.host(headers.host);
+          if (host?.kind !== "workspace" || headers.origin !== cloud.origin(host.slug)) {
+            return next(new Error("Workspace origin required"));
+          }
+          const { sessionFor } = await import("../cloud/handoff");
+          const signed = await sessionFor(socket.request);
+          const workspace = await membership(session.user.id, host.slug);
+          if (!workspace || signed?.session.id !== session.id) return next(new Error("Workspace access denied"));
+          socket.workspaceId = workspace.id;
+          socket.workspaceSlug = host.slug;
+        }
         socket.userId = session.user.id;
         socket.user = {
           id: session.user.id,
@@ -263,10 +296,20 @@ export class SocketService {
   private setupConnectionHandlers(): void {
     this.io.on("connection", (socket: Socket) => {
       const authSocket = socket as AuthenticatedSocket;
-      // User connected silently
+      // Existing clients keep receiving final updates while producers stop.
+      socket.use((_packet, next) => {
+        if (this.draining) {
+          socket.disconnect(true);
+          return;
+        }
+        next();
+      });
 
       // Join user-specific room for targeted broadcasts
-      socket.join(`user:${authSocket.userId}`);
+      // Legacy user-wide events can include data from another workspace.
+      // Revocations must reach every replica, including Cloud, without enabling user-wide data broadcasts.
+      socket.join(`revoke:${authSocket.userId}`);
+      if (!cloud) socket.join(`user:${authSocket.userId}`);
 
       // Handle execution subscription
       socket.on(
@@ -286,7 +329,7 @@ export class SocketService {
 
       // Handle workflow subscription (for all executions of a workflow)
       socket.on("subscribe-workflow", (workflowId: string) => {
-        this.handleWorkflowSubscription(authSocket, workflowId);
+        this.handleWorkflowSubscription(authSocket, workflowId).catch(() => socket.disconnect());
       });
 
       // Handle workflow unsubscription
@@ -330,8 +373,22 @@ export class SocketService {
     );
 
     try {
-      // Join execution-specific room
-      socket.join(`execution:${executionId}`);
+      if (typeof executionId !== "string" || !executionId || executionId.length > 200) {
+        throw new Error("Invalid execution ID");
+      }
+      if (cloud && !await this.canAccess(socket, socket.workspaceId ?? null)) throw new Error("Execution unavailable");
+      const [record] = await db.select({ id: executions.id }).from(executions)
+        .where(and(eq(executions.id, executionId), executionScope(socket.userId, socket.workspaceId))).limit(1);
+      if (!record) {
+        // Transient single-node tests and runs with history disabled have no row.
+        const context = global.realtimeExecutionEngine?.getExecutionStatus(executionId) ??
+          await getExecutionStateStore().getState(executionId);
+        if (!context || context.userId !== socket.userId || context.saveToDatabase !== false ||
+            !await authorizedWorkflow(context.workflowId, socket.userId, false, socket.workspaceId ?? ("workspaceId" in context ? context.workspaceId || undefined : undefined))) {
+          throw new Error("Execution unavailable");
+        }
+      }
+      await socket.join(`execution:${executionId}`);
 
       // Send any buffered events for this execution to the new subscriber
       if (this.eventBufferService) {
@@ -414,15 +471,30 @@ export class SocketService {
     }
   }
 
+  private async canAccess(socket: AuthenticatedSocket, id: string | null, write = false) {
+    if (!socket.workspaceSlug || !id || socket.workspaceId !== id) return false;
+    const member = await membership(socket.userId, socket.workspaceSlug);
+    return member?.id === id && (!write || ["OWNER", "ADMIN", "MEMBER"].includes(member.role.toUpperCase()));
+  }
+
   /**
    * Handle workflow subscription
    */
-  private handleWorkflowSubscription(
+  private async handleWorkflowSubscription(
     socket: AuthenticatedSocket,
     workflowId: string
-  ): void {
-    // Join workflow-specific room
-    socket.join(`workflow:${workflowId}`);
+  ): Promise<void> {
+    try {
+      if (typeof workflowId !== "string" || (cloud && !await this.canAccess(socket, socket.workspaceId ?? null)) ||
+          !await authorizedWorkflow(workflowId, socket.userId, false, socket.workspaceId)) {
+        socket.emit("subscription-error", { error: "Workflow unavailable" });
+        return;
+      }
+      await socket.join(`workflow:${workflowId}`);
+    } catch {
+      socket.emit("subscription-error", { error: "Workflow unavailable" });
+      return;
+    }
 
     // Confirm subscription
     socket.emit("workflow-subscribed", {
@@ -459,7 +531,8 @@ export class SocketService {
   public broadcastExecutionEvent(
     executionId: string,
     eventData: ExecutionEventData,
-    workflowId?: string // Optional workflow ID to also broadcast to workflow room
+    workflowId?: string,
+    localOnly = false
   ): void {
     logger.info(
       `Broadcasting execution event for ${executionId}:`,
@@ -480,26 +553,12 @@ export class SocketService {
     // Buffer the event for late subscribers
     this.bufferExecutionEvent(executionId, eventWithTimestamp);
 
-    // Emit to execution-specific room
-    this.io
-      .to(`execution:${executionId}`)
-      .emit("execution-event", eventWithTimestamp);
-    
-    logger.info(`Emitted execution-event to room execution:${executionId}`, {
-      type: eventData.type,
-      nodeId: eventData.nodeId,
-    });
-
-    // ALSO emit to workflow room if workflowId provided
-    // This allows users viewing the workflow to see webhook executions in real-time
-    if (workflowId) {
-      logger.debug(
-        `Also broadcasting execution event to workflow room: workflow:${workflowId}`
-      );
-      this.io
-        .to(`workflow:${workflowId}`)
-        .emit("execution-event", eventWithTimestamp);
-    }
+    // Each API consumes the worker pub/sub channel. Re-broadcasting through
+    // the Redis adapter would multiply those packets by the replica count.
+    const audience = localOnly ? this.io.local : this.io;
+    const rooms = [`execution:${executionId}`];
+    if (workflowId) rooms.push(`workflow:${workflowId}`);
+    audience.to(rooms).emit("execution-event", eventWithTimestamp);
   }
 
   /**
@@ -547,7 +606,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting node execution event for ${executionId}:${nodeId}:`,
-      eventType
+      { event: eventType }
     );
 
     this.io.to(`execution:${executionId}`).emit("node-execution-event", {
@@ -578,7 +637,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting node state update for ${executionId}:${nodeId}:`,
-      status
+      { status }
     );
 
     const eventData: ExecutionEventData = {
@@ -621,7 +680,7 @@ export class SocketService {
   ): void {
     logger.debug(
       `Broadcasting execution flow status for ${executionId}:`,
-      flowStatus.overallStatus
+      { event: flowStatus.overallStatus }
     );
 
     const eventData: ExecutionEventData = {
@@ -707,7 +766,7 @@ export class SocketService {
    * Disconnect all sockets for a user (useful for logout)
    */
   public disconnectUser(userId: string): void {
-    this.io.to(`user:${userId}`).disconnectSockets();
+    this.io.to(`revoke:${userId}`).disconnectSockets(true);
   }
 
   /**
@@ -865,16 +924,16 @@ export class SocketService {
         throw new Error("Trigger node ID is required");
       }
 
-      // Get workspaceId from workflow if it exists (for saved workflows)
-      let workspaceId: string | null = null;
-      if (data.workflowId && data.workflowId !== "new") {
-        const workflow = await db.query.workflows.findFirst({
-          where: eq(workflows.id, data.workflowId),
-          columns: { workspaceId: true },
-        });
-        workspaceId = workflow?.workspaceId || null;
+      const workflow = typeof data.workflowId === "string"
+        ? await authorizedWorkflow(data.workflowId, socket.userId, true, socket.workspaceId)
+        : undefined;
+      if (!workflow?.workspaceId) {
+        callback?.({ success: false, error: "Save a workflow you own before starting it" });
+        return;
       }
+      const workspaceId = workflow.workspaceId;
 
+      if (cloud && !await this.canAccess(socket, workspaceId, true)) throw new Error("Workspace access denied");
       // Start execution (returns immediately with execution ID)
       const executionId = await globalAny.realtimeExecutionEngine.startExecution(
         data.workflowId,
@@ -883,8 +942,12 @@ export class SocketService {
         data.triggerData,
         data.workflowData.nodes,
         data.workflowData.connections,
-        { ...data.options, workspaceId } // Pass options including saveToDatabase and workspaceId
+        { saveToDatabase: data.options?.saveToDatabase !== false, captureSnapshot: true, workspaceId }
       );
+
+      if (!executionId) throw new Error("Missing execution ID");
+      void audit(workspaceId, socket.userId, "execution.start", executionId)
+        .catch(() => logger.error("Workspace audit write failed"));
 
       // Return execution ID immediately
       if (callback) {
@@ -903,7 +966,7 @@ export class SocketService {
       if (callback) {
         callback({
           success: false,
-          error: error.message || "Failed to start execution",
+          error: "Failed to start execution",
         });
       }
     }

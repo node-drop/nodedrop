@@ -7,78 +7,17 @@
  * Requirements: 3.1, 7.1, 7.2, 14.1
  */
 
+import "./production";
+import { createResetMailer, resetPasswordTokenExpiresIn } from "../services/reset-mailer";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
+import { consumeSignupProof, registrationEnabled, signupCookie } from "../cloud/registration";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
 import { db } from "../db/client";
 import * as schema from "../db/schema/auth";
-import { workspaces, workspaceMembers } from "../db/schema/workspace";
-import { eq } from "drizzle-orm";
-import { isCommunity } from "./edition";
-import { COMMUNITY_EDITION_LIMITS, WORKSPACE_PLANS } from "@nodedrop/types";
-
-/**
- * Generate a URL-friendly slug from a string
- */
-function generateSlug(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .substring(0, 50);
-}
-
-/**
- * Create a default workspace for a new user
- */
-async function createDefaultWorkspace(userId: string, userName: string | null, userEmail: string): Promise<void> {
-  try {
-    const workspaceName = userName ? `${userName}'s Workspace` : "My Workspace";
-    let slug = generateSlug(workspaceName);
-    
-    // Ensure slug is unique by appending random suffix if needed
-    const existingWorkspace = await db.query.workspaces.findFirst({
-      where: eq(workspaces.slug, slug)
-    });
-    if (existingWorkspace) {
-      slug = `${slug}-${Math.random().toString(36).substring(2, 8)}`;
-    }
-
-    // Use community edition limits (unlimited) or cloud free plan limits
-    const planLimits = isCommunity() ? COMMUNITY_EDITION_LIMITS : WORKSPACE_PLANS.free;
-
-    // Create workspace
-    const workspaceResult = await db.insert(workspaces).values({
-      name: workspaceName,
-      slug,
-      ownerId: userId,
-      plan: "free",
-      maxMembers: planLimits.maxMembers,
-      maxWorkflows: planLimits.maxWorkflows,
-      maxExecutionsPerMonth: planLimits.maxExecutionsPerMonth,
-      maxCredentials: planLimits.maxCredentials,
-    }).returning();
-
-    const workspace = workspaceResult[0];
-
-    // Add user as workspace member with OWNER role
-    await db.insert(workspaceMembers).values({
-      workspaceId: workspace.id,
-      userId: userId,
-      role: "owner",
-    });
-
-    // Set as user's default workspace
-    await db.update(schema.users)
-      .set({ defaultWorkspaceId: workspace.id })
-      .where(eq(schema.users.id, userId));
-
-    console.log(`[Auth] Created default workspace "${workspaceName}" for user ${userEmail}`);
-  } catch (error) {
-    console.error(`[Auth] Failed to create default workspace for user ${userEmail}:`, error);
-    // Don't throw - user creation should still succeed even if workspace creation fails
-  }
-}
+import { cloud } from "../cloud/domains";
+import { ensurePersonalWorkspace, provisionPersonalWorkspace, type WorkspaceTransaction } from "../cloud/personal-workspace";
 
 /**
  * Session expiration time in seconds (7 days)
@@ -115,10 +54,10 @@ const RATE_LIMIT_MAX_REQUESTS = 100; // 100 requests per minute (handles multipl
  * - Rate limiting
  * - Custom role plugin for ADMIN/USER assignment
  */
-export const auth = betterAuth({
-  secret: process.env.BETTER_AUTH_SECRET || "default-secret-change-in-production",
+const createAuth = (signup?: { tx: WorkspaceTransaction; email: string; slug: string }) => betterAuth({
+  secret: process.env.BETTER_AUTH_SECRET,
   
-  database: drizzleAdapter(db, {
+  database: drizzleAdapter(signup?.tx ?? db, {
     provider: "pg",
     schema: {
       user: schema.users,
@@ -133,10 +72,12 @@ export const auth = betterAuth({
     additionalFields: {
       role: {
         type: "string",
-        defaultValue: "USER"
+        input: false,
+        defaultValue: "user"
       },
       active: {
         type: "boolean",
+        input: false,
         defaultValue: true
       }
     }
@@ -144,10 +85,15 @@ export const auth = betterAuth({
   
   // Email and password authentication configuration
   emailAndPassword: {
+    disableSignUp: !registrationEnabled() || (!!cloud && !signup),
     enabled: true,
-    requireEmailVerification: false, // Can enable later
+    // Cloud verifies before the account exists. Keep existing users able to sign in.
+    requireEmailVerification: false,
     minPasswordLength: 8,
-    maxPasswordLength: 128
+    maxPasswordLength: 128,
+    sendResetPassword: createResetMailer(process.env),
+    resetPasswordTokenExpiresIn,
+    revokeSessionsOnPasswordReset: true,
   },
   
   // Session configuration - 7 day expiration per Requirements 7.1, 7.2
@@ -164,8 +110,13 @@ export const auth = betterAuth({
   
   // Advanced cookie and security settings
   advanced: {
-    cookiePrefix: "nd_auth",
-    useSecureCookies: process.env.NODE_ENV === "production"
+    // Supply the __Host- prefix ourselves. Better Auth otherwise prepends
+    // __Secure- and prevents the browser enforcing the host-only prefix.
+    ...(cloud ? {
+      cookiePrefix: "__Host-nd_cloud",
+      useSecureCookies: false,
+      defaultCookieAttributes: { secure: true, httpOnly: true, path: "/", sameSite: "lax" as const }
+    } : { cookiePrefix: "nd_auth", useSecureCookies: process.env.NODE_ENV === "production" })
   },
   
   // Rate limiting configuration per Requirements 14.1
@@ -196,26 +147,66 @@ export const auth = betterAuth({
   },
   
   // Admin plugin for role management
-  // First user automatically becomes admin, subsequent users get "user" role
+  // Public users own their workspace without receiving a platform admin role.
   plugins: [
-    admin()
+    admin({ defaultRole: "user" })
   ],
   
   // Trust host header for proxy setups
-  trustedOrigins: process.env.CORS_ORIGIN ? [process.env.CORS_ORIGIN] : ["http://localhost:3000"],
+  trustedOrigins: cloud ? async (request?: Request) => {
+    if (!cloud) return [];
+    const host = cloud.host(request?.headers.get("host") ?? undefined);
+    return host?.kind === "workspace" ? [cloud.login, cloud.origin(host.slug)] : [cloud.login];
+  } : (process.env.CORS_ORIGIN || "http://localhost:3000").split(",").map(value => value.trim()),
   
   // Database hooks for user lifecycle events
   databaseHooks: {
     user: {
       create: {
+        before: async (user) => {
+          if (!cloud) return;
+          if (!signup || signup.email !== user.email.toLowerCase()) {
+            throw new APIError("FORBIDDEN", { code: "VERIFY_EMAIL_FIRST", message: "Verify your email first." });
+          }
+          return { data: { ...user, emailVerified: true, role: "user" } };
+        },
         after: async (user) => {
           // Create a default workspace for new users
-          await createDefaultWorkspace(user.id, user.name, user.email);
+          if (signup) await provisionPersonalWorkspace(signup.tx, user.id, signup.slug);
+          else await ensurePersonalWorkspace(user.id);
         },
       },
     },
   },
 });
+
+export const auth = createAuth();
+
+// Return the session cookie only after both the account and its chosen address commit.
+// Better Auth converts API errors into responses, so roll those back explicitly.
+export async function cloudSignup(request: Request, email: string, slug: string, proof: unknown) {
+  try {
+    return await db.transaction(async tx => {
+      if (!await consumeSignupProof(tx, email, proof)) {
+        return Response.json({ code: "VERIFY_EMAIL_FIRST", message: "Verify your email again to finish signup." }, { status: 403 });
+      }
+      const response = await createAuth({ tx, email, slug }).handler(request);
+      if (!response.ok) throw response;
+      response.headers.append("Set-Cookie", signupCookie + "=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict");
+      response.headers.append("Set-Cookie", "__Host-nd_next=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax");
+      return response;
+    });
+  } catch (error) {
+    if (error instanceof Response) {
+      // A late workspace conflict can occur after Better Auth prepares the
+      // session cookie. The transaction rolled back, so no cookie may escape.
+      const headers = new Headers(error.headers);
+      headers.delete("set-cookie");
+      return new Response(error.body, { status: error.status, headers });
+    }
+    throw error;
+  }
+}
 
 /**
  * Type inference for better-auth session

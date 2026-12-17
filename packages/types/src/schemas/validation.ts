@@ -35,7 +35,7 @@ export interface ValidationResult<T> {
  * Converts a Zod issue path to a string array
  * Handles both string and number path segments
  */
-function pathToStringArray(path: (string | number)[]): string[] {
+function pathToStringArray(path: PropertyKey[]): string[] {
   return path.map((segment) => String(segment));
 }
 
@@ -46,7 +46,7 @@ function pathToStringArray(path: (string | number)[]): string[] {
  * @param path - Array of path segments
  * @returns Formatted path string
  */
-export function formatPath(path: (string | number)[]): string {
+export function formatPath(path: PropertyKey[]): string {
   if (path.length === 0) return "";
 
   return path.reduce<string>((acc, segment, index) => {
@@ -54,9 +54,9 @@ export function formatPath(path: (string | number)[]): string {
       return `${acc}[${segment}]`;
     }
     if (index === 0) {
-      return segment;
+      return String(segment);
     }
-    return `${acc}.${segment}`;
+    return `${acc}.${String(segment)}`;
   }, "");
 }
 
@@ -168,25 +168,13 @@ export function validate<T>(
 export function safeParse<T>(
   schema: z.ZodSchema<T>,
   data: unknown
-): z.SafeParseReturnType<unknown, T> {
+): z.ZodSafeParseResult<T> {
   try {
     return schema.safeParse(data);
   } catch (error) {
-    // This should never happen with safeParse, but we handle it just in case
-    // to guarantee the non-throwing contract
-    return {
-      success: false,
-      error: new ZodError([
-        {
-          code: "custom",
-          path: [],
-          message:
-            error instanceof Error
-              ? error.message
-              : "Unknown validation error",
-        },
-      ]),
-    };
+    // A user-supplied refinement may throw instead of returning a validation issue.
+    const message = error instanceof Error ? error.message : "Unknown validation error";
+    return z.custom<T>(() => false, { message }).safeParse(data);
   }
 }
 

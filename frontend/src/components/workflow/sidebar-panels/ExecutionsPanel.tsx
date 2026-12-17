@@ -342,16 +342,14 @@ export function ExecutionsPanel({ workflowId }: ExecutionsPanelProps) {
             </div>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="ghost"
                   size="sm"
                   className="h-7 w-7 p-0 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <MoreHorizontal className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem
                   onClick={(e) => handleExecutionAction('view', execution.id, e)}
@@ -532,15 +530,13 @@ export function ExecutionsPanel({ workflowId }: ExecutionsPanelProps) {
             {workflow && (
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div>
+                  <TooltipTrigger render={<div>
                       <Switch
                         checked={saveExecutionEnabled}
                         onCheckedChange={handleToggleExecutionHistory}
-                        className="scale-75 data-[state=checked]:bg-green-600"
+                        className="scale-75 data-checked:bg-green-600"
                       />
-                    </div>
-                  </TooltipTrigger>
+                    </div>} />
                   <TooltipContent>
                     {saveExecutionEnabled ? 'Execution History Enabled' : 'Execution History Disabled'}
                   </TooltipContent>
@@ -550,11 +546,9 @@ export function ExecutionsPanel({ workflowId }: ExecutionsPanelProps) {
 
             {executions.length > 0 && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+                <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="h-7 w-7 p-0">
                     <MoreVertical className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
+                  </Button>} />
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem
                     onClick={handleDeleteAll}

@@ -1,7 +1,6 @@
 "use client"
 
-import { type DialogProps } from "@radix-ui/react-dialog"
-import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
+import { SearchIcon as MagnifyingGlassIcon } from "lucide-react"
 import { Command as CommandPrimitive } from "cmdk"
 import * as React from "react"
 
@@ -23,7 +22,8 @@ const Command = React.forwardRef<
 ))
 Command.displayName = CommandPrimitive.displayName
 
-interface CommandDialogProps extends DialogProps {
+type CommandDialogProps = Omit<React.ComponentProps<typeof Dialog>, "children"> & {
+  children?: React.ReactNode
   shouldFilter?: boolean
 }
 

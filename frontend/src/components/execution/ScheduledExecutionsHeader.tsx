@@ -29,19 +29,19 @@ export function ScheduledExecutionsHeader({
           <TabsList className="grid grid-cols-3 h-6 p-0 bg-muted">
             <TabsTrigger 
               value="active" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Active ({activeCount})
             </TabsTrigger>
             <TabsTrigger 
               value="paused" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Paused ({pausedCount})
             </TabsTrigger>
             <TabsTrigger 
               value="failed" 
-              className="text-xs px-2 h-6 data-[state=active]:bg-background"
+              className="text-xs px-2 h-6 data-active:bg-background"
             >
               Failed ({failedCount})
             </TabsTrigger>

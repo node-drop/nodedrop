@@ -1,5 +1,7 @@
+import { logger } from "../../utils/logger";
 import { db } from "../../config/database";
-import { eq, and } from "drizzle-orm";
+import { executionScope } from "../../services/execution/ExecutionAccess";
+import { and, eq } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { WorkflowService } from "../../services/WorkflowService";
 import { NodePropertyOption } from "../../types/node.types";
@@ -14,16 +16,17 @@ export class WorkflowTriggerHelper {
     workflowId: string,
     triggerId: string,
     userId: string,
+    workspaceId: string,
     triggerData: any,
     waitForCompletion: boolean = true,
     timeout: number = 30000
   ): Promise<any> {
-    try {
+    {
       // Validate the workflow and trigger combination
       const validation = await this.validateWorkflowTrigger(
         workflowId,
         triggerId,
-        userId
+        userId, workspaceId
       );
       if (!validation.valid) {
         throw new Error(validation.error);
@@ -37,7 +40,7 @@ export class WorkflowTriggerHelper {
         workflowId,
         triggerData,
         trigger.nodeId, // Use the actual node ID, not the trigger ID
-        userId
+        userId, workspaceId
       );
 
       if (!executionResult.success) {
@@ -70,7 +73,7 @@ export class WorkflowTriggerHelper {
       // Wait for execution to complete by polling the execution status
       const completionResult = await this.waitForExecutionCompletion(
         executionResult.data.executionId,
-        userId,
+        userId, workspaceId,
         timeout
       );
 
@@ -102,8 +105,6 @@ export class WorkflowTriggerHelper {
         executionTime: completionResult.executionTime,
         error: completionResult.error,
       };
-    } catch (error) {
-      throw error;
     }
   }
 
@@ -114,42 +115,22 @@ export class WorkflowTriggerHelper {
     workflowId: string,
     triggerData: any,
     triggerNodeId: string, // This is the actual node ID from the trigger.nodeId
-    userId: string
+    userId: string, workspaceId: string
   ): Promise<{ success: boolean; data?: any; error?: string }> {
     try {
-      // Since we're in the backend, we can directly call the execution service
-      // instead of making an HTTP request
-      const { ExecutionService } = require("../../services/ExecutionService");
-      const { NodeService } = require("../../services/NodeService");
-      const ExecutionHistoryService =
-        require("../../services/ExecutionHistoryService").default;
-
-      // Create service instances
-      const nodeService = new NodeService();
-      const executionHistoryService = new ExecutionHistoryService();
-      const executionService = new ExecutionService(
-        nodeService,
-        executionHistoryService
-      );
-
-      // Execute the workflow
-      const result = await executionService.executeWorkflow(
-        workflowId,
-        userId,
-        triggerData,
-        {}, // options
-        triggerNodeId
-      );
-
-      // The ExecutionService already returns { success, data: { executionId, ... }, error }
-      // So we can return it directly
+      const { getExecutionServiceInstance } = await import("../../services/execution/ExecutionService.factory");
+      const service = getExecutionServiceInstance(global.nodeService);
+      const worker = process.env.WORKER_MODE === "worker-only";
+      if (worker) await service.initializeQueue();
+      const result = await service.executeWorkflow(workflowId, userId, triggerData,
+        { workspaceId, useQueue: worker }, triggerNodeId);
       return {
-        success: result.success,
+        success: Boolean(result.data?.executionId),
         data: result.data,
         error: result.error?.message || undefined,
       };
     } catch (error) {
-      console.error("Error calling execution API:", error);
+      logger.error("Error calling execution API:", error);
       return {
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
@@ -162,7 +143,7 @@ export class WorkflowTriggerHelper {
    */
   private static async waitForExecutionCompletion(
     executionId: string,
-    _userId: string,
+    userId: string, workspaceId: string,
     timeout: number
   ): Promise<{
     status: string;
@@ -177,7 +158,7 @@ export class WorkflowTriggerHelper {
       try {
         // Query execution directly from database
         const execution = await db.query.executions.findFirst({
-          where: eq(schema.executions.id, executionId),
+          where: and(eq(schema.executions.id, executionId), executionScope(userId, workspaceId)),
           with: {
             workflow: {
               columns: { id: true, name: true },
@@ -254,7 +235,7 @@ export class WorkflowTriggerHelper {
         // Still running, wait before next poll
         await new Promise((resolve) => setTimeout(resolve, pollInterval));
       } catch (error) {
-        console.error("Error polling execution status:", error);
+        logger.error("Error polling execution status:", error);
         // Continue polling on error
         await new Promise((resolve) => setTimeout(resolve, pollInterval));
       }
@@ -290,7 +271,7 @@ export class WorkflowTriggerHelper {
 
       return options;
     } catch (error) {
-      console.error("Error loading workflows:", error);
+      logger.error("Error loading workflows:", error);
       return [];
     }
   }
@@ -325,7 +306,7 @@ export class WorkflowTriggerHelper {
 
       return options;
     } catch (error) {
-      console.error("Error loading triggers:", error);
+      logger.error("Error loading triggers:", error);
       return [];
     }
   }
@@ -333,12 +314,11 @@ export class WorkflowTriggerHelper {
   /**
    * Get workflow details
    */
-  static async getWorkflowDetails(workflowId: string, userId?: string) {
+  static async getWorkflowDetails(workflowId: string, userId: string, workspaceId: string) {
     try {
-      // Don't pass userId to allow cross-user workflow triggers if policy allows
-      return await this.workflowService.getWorkflow(workflowId);
+      return await this.workflowService.getWorkflow(workflowId, userId, { workspaceId });
     } catch (error) {
-      console.error("Error getting workflow details:", error);
+      logger.error("Error getting workflow details:", error);
       return null;
     }
   }
@@ -349,7 +329,7 @@ export class WorkflowTriggerHelper {
   static async validateWorkflowTrigger(
     workflowId: string,
     triggerId: string,
-    userId: string = "system"
+    userId: string, workspaceId: string
   ): Promise<{
     valid: boolean;
     workflow?: any;
@@ -357,7 +337,7 @@ export class WorkflowTriggerHelper {
     error?: string;
   }> {
     try {
-      const workflow = await this.getWorkflowDetails(workflowId, userId);
+      const workflow = await this.getWorkflowDetails(workflowId, userId, workspaceId);
 
       if (!workflow) {
         return { valid: false, error: "Workflow not found" };

@@ -14,6 +14,7 @@ import { useGlobalToast } from '@/hooks/useToast'
 import { GitCommit } from '@/services/git.service'
 
 // Mock dependencies
+vi.mock('@/services/git.service', () => ({ gitService: { getWorkflowFromGit: vi.fn().mockResolvedValue({ nodes: [], connections: [] }) } }))
 vi.mock('@/stores/git')
 vi.mock('@/hooks/useToast')
 
@@ -264,11 +265,8 @@ describe('GitHistoryTab', () => {
       await user.click(revertButton)
 
       // Confirm revert
-      await waitFor(() => {
-        const dialog = screen.getByTestId('dialog')
-        const confirmButton = within(dialog).getByRole('button', { name: /Revert/i })
-        return user.click(confirmButton)
-      })
+      const dialog = await screen.findByTestId('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /Revert/i }))
 
       await waitFor(() => {
         expect(mockGitStore.revertToCommit).toHaveBeenCalledWith(mockWorkflowId, 'abc123def456')
@@ -292,11 +290,8 @@ describe('GitHistoryTab', () => {
       await user.click(revertButton)
 
       // Confirm revert
-      await waitFor(() => {
-        const dialog = screen.getByTestId('dialog')
-        const confirmButton = within(dialog).getByRole('button', { name: /Revert/i })
-        return user.click(confirmButton)
-      })
+      const dialog = await screen.findByTestId('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /Revert/i }))
 
       await waitFor(() => {
         expect(mockToast.showError).toHaveBeenCalledWith('Revert Failed', expect.any(Object))
@@ -336,17 +331,12 @@ describe('GitHistoryTab', () => {
       await user.click(createBranchButton)
 
       // Enter branch name
-      await waitFor(async () => {
-        const input = screen.getByPlaceholderText('feature/my-branch')
-        await user.type(input, 'feature/new-feature')
-      })
+      const input = await screen.findByPlaceholderText('feature/my-branch')
+      await user.type(input, 'feature/new-feature')
 
       // Confirm creation
-      await waitFor(() => {
-        const dialog = screen.getByTestId('dialog')
-        const confirmButton = within(dialog).getByRole('button', { name: /Create Branch/i })
-        return user.click(confirmButton)
-      })
+      const dialog = await screen.findByTestId('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /Create Branch/i }))
 
       await waitFor(() => {
         expect(mockGitStore.createBranchFromCommit).toHaveBeenCalledWith(

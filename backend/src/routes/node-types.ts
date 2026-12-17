@@ -12,7 +12,7 @@ const router = Router();
 router.use(requireAuth, requireWorkspace);
 router.use((req, res, next) => {
   const write = !["GET", "HEAD"].includes(req.method);
-  if (process.env.NODE_ENV === "production" && (req.path.startsWith("/debug") ||
+  if (process.env.NODE_ENV === "production" && (req.path.toLowerCase().startsWith("/debug") ||
       (write && req.method !== "PATCH" && req.method !== "DELETE" && !/^\/templates(?:\/|$)/.test(req.path)))) {
     res.sendStatus(404);
     return;

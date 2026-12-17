@@ -1,26 +1,16 @@
-import { eq, and, desc, gte, lte, count, or } from 'drizzle-orm';
+import { getExecutionStateStore } from "./ExecutionStateStore";
+import { workflowScope, executionScope, authorizedWorkflow } from "./ExecutionAccess";
+import { DuplicateRetryError, RUN_SNAPSHOT_VERSION, isRunSnapshot } from "./RunSnapshot";
+import { queueRequired } from "../../config/execution";
+import { eq, and, inArray, desc, gte, lte, count } from 'drizzle-orm';
+import { cloud } from "../../cloud/domains";
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../../db/client';
-import {
-  executions,
-  executionHistory,
-  nodeExecutions,
-  flowExecutionStates,
-} from '../../db/schema/executions';
+import { executions, executionHistory, nodeExecutions } from '../../db/schema/executions';
 import { workflows } from '../../db/schema/workflows';
 import { AppError } from '../../middleware/errorHandler';
-import {
-  Execution,
-  ExecutionFilters,
-  ExecutionResult,
-  ExecutionStatus,
-  NodeExecution,
-} from '../../types/database';
-import {
-  ExecutionOptions,
-  ExecutionProgress,
-  ExecutionStats,
-} from '../../types/execution.types';
+import { Execution, ExecutionFilters, ExecutionStatus, NodeExecution } from '../../types/database';
+import { ExecutionOptions, ExecutionStats } from '../../types/execution.types';
 import { logger } from '../../utils/logger';
 import { RealtimeExecutionEngine } from './RealtimeExecutionEngine';
 import { NodeService } from '../nodes/NodeService';
@@ -42,7 +32,7 @@ interface WorkspaceQueryOptions {
  * - Queue execution: Redis-backed BullMQ queue for horizontal scaling
  */
 export class ExecutionServiceDrizzle {
-  private realtimeEngine: RealtimeExecutionEngine;
+  readonly realtimeEngine: RealtimeExecutionEngine;
   private nodeService: NodeService;
   private queueService: ExecutionQueueService | null = null;
   private queueInitialized: boolean = false;
@@ -77,7 +67,7 @@ export class ExecutionServiceDrizzle {
    * Check if queue service is available
    */
   isQueueAvailable(): boolean {
-    return this.queueInitialized && this.queueService !== null;
+    return this.queueInitialized && this.queueService?.isConnected() === true;
   }
   /**
    * Get execution by ID
@@ -88,11 +78,7 @@ export class ExecutionServiceDrizzle {
     options?: WorkspaceQueryOptions
   ): Promise<Execution | null> {
     try {
-      const whereConditions = [eq(executions.id, executionId)];
-
-      if (options?.workspaceId) {
-        whereConditions.push(eq(executions.workspaceId, options.workspaceId));
-      }
+      const whereConditions = [eq(executions.id, executionId), executionScope(userId, options?.workspaceId)];
 
       const execution = await db.query.executions.findFirst({
         where: whereConditions.length > 1 ? and(...whereConditions) : whereConditions[0],
@@ -148,9 +134,7 @@ export class ExecutionServiceDrizzle {
 
       const whereConditions = [];
 
-      if (options?.workspaceId) {
-        whereConditions.push(eq(executions.workspaceId, options.workspaceId));
-      }
+      whereConditions.push(executionScope(userId, options?.workspaceId));
 
       if (status) {
         whereConditions.push(eq(executions.status, status));
@@ -184,6 +168,9 @@ export class ExecutionServiceDrizzle {
                 name: true,
                 description: true,
               },
+            },
+            nodeExecutions: {
+              orderBy: (ne) => [desc(ne.startedAt)],
             },
           },
         }),
@@ -252,6 +239,7 @@ export class ExecutionServiceDrizzle {
   async updateExecutionStatus(
     executionId: string,
     status: ExecutionStatus,
+    actor: { userId: string; workspaceId: string },
     finishedAt?: Date,
     error?: any
   ): Promise<Execution> {
@@ -269,7 +257,7 @@ export class ExecutionServiceDrizzle {
       const result = await db
         .update(executions)
         .set(updateData)
-        .where(eq(executions.id, executionId))
+        .where(and(eq(executions.id, executionId), executionScope(actor.userId, actor.workspaceId, true)))
         .returning();
 
       if (!result[0]) {
@@ -290,10 +278,21 @@ export class ExecutionServiceDrizzle {
   /**
    * Delete execution
    */
-  async deleteExecution(executionId: string): Promise<void> {
+  async deleteExecution(executionId: string, workspaceId: string, userId: string): Promise<boolean> {
     try {
-      await db.delete(executions).where(eq(executions.id, executionId));
+      const scope = and(eq(executions.id, executionId), executionScope(userId, workspaceId, true));
+      const rows = await db.delete(executions)
+        .where(and(scope, inArray(executions.status,
+          [ExecutionStatus.SUCCESS, ExecutionStatus.CANCELLED, ExecutionStatus.ERROR, ExecutionStatus.TIMEOUT])))
+        .returning({ id: executions.id });
+      if (rows.length === 1) return true;
+      const existing = await db.query.executions.findFirst({
+        columns: { id: true }, where: scope,
+      });
+      if (existing) throw new AppError("Cancel the active execution before deleting it", 409, "EXECUTION_ACTIVE");
+      return false;
     } catch (error) {
+      if (error instanceof AppError) throw error;
       logger.error(`Failed to delete execution ${executionId}:`, error);
       throw new AppError(
         'Failed to delete execution',
@@ -395,12 +394,14 @@ export class ExecutionServiceDrizzle {
   async getNodeExecution(
     executionId: string,
     nodeId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<NodeExecution | null> {
     try {
       const nodeExecution = await db.query.nodeExecutions.findFirst({
         where: and(
           eq(nodeExecutions.executionId, executionId),
+          inArray(nodeExecutions.executionId, db.select({ id: executions.id }).from(executions).where(executionScope(userId, workspaceId))),
           eq(nodeExecutions.nodeId, nodeId)
         ),
       });
@@ -423,15 +424,13 @@ export class ExecutionServiceDrizzle {
    * Get execution statistics
    */
   async getExecutionStats(
-    userId?: string,
+    userId: string,
     options?: WorkspaceQueryOptions
   ): Promise<ExecutionStats> {
     try {
       const whereConditions = [];
 
-      if (options?.workspaceId) {
-        whereConditions.push(eq(executions.workspaceId, options.workspaceId));
-      }
+      whereConditions.push(executionScope(userId, options?.workspaceId));
 
       const whereClause = whereConditions.length > 0 ? and(...whereConditions) : undefined;
 
@@ -534,6 +533,7 @@ export class ExecutionServiceDrizzle {
       finishedAt: record.finishedAt,
       triggerData: record.triggerData,
       error: record.error,
+      retryOf: record.retryOf,
       workflowSnapshot: record.workflowSnapshot,
       nodeExecutions: record.nodeExecutions?.map((ne: any) =>
         this.mapNodeExecutionToData(ne)
@@ -579,9 +579,9 @@ export class ExecutionServiceDrizzle {
     parameters?: any,
     mode: string = 'single',
     workflowData?: any,
-    options?: { useQueue?: boolean }
+    options?: { useQueue?: boolean; workspaceId?: string }
   ): Promise<{ data: any; error?: any }> {
-    const useQueue = options?.useQueue ?? false;
+    const useQueue = queueRequired(options?.useQueue);
     const startTime = Date.now();
     
     try {
@@ -594,24 +594,12 @@ export class ExecutionServiceDrizzle {
       });
 
       // Get workflow to find the node
-      let workflowNodes: any[];
-      let workspaceId: string | null = null;
-      
-      if (workflowData && workflowData.nodes) {
-        workflowNodes = workflowData.nodes;
-        workspaceId = workflowData.workspaceId || null;
-      } else {
-        const workflow = await db.query.workflows.findFirst({
-          where: eq(workflows.id, workflowId),
-        });
-
-        if (!workflow) {
-          throw new Error(`Workflow ${workflowId} not found`);
-        }
-
-        workflowNodes = (workflow.nodes as any) || [];
-        workspaceId = (workflow as any).workspaceId || null;
-      }
+      const workflow = await db.query.workflows.findFirst({
+        where: and(eq(workflows.id, workflowId), workflowScope(userId, options?.workspaceId, true)),
+      });
+      if (!workflow) throw new Error("Workflow not found");
+      const workflowNodes = workflowData?.nodes ?? workflow.nodes ?? [];
+      const workspaceId = workflow.workspaceId;
 
       // Find the specific node
       const node = workflowNodes.find((n: any) => n.id === nodeId);
@@ -620,7 +608,8 @@ export class ExecutionServiceDrizzle {
       }
 
       // If queue mode is requested and queue is available, use queue-based execution
-      if (useQueue && this.isQueueAvailable() && this.queueService) {
+      if (useQueue) {
+        if (!this.isQueueAvailable() || !this.queueService) throw new Error("Execution queue unavailable");
         logger.info("[ExecutionService] Using queue-based single node execution", {
           workflowId,
           nodeId,
@@ -631,7 +620,7 @@ export class ExecutionServiceDrizzle {
           userId,
           triggerNodeId: nodeId,
           triggerData: inputData || {},
-          nodes: workflowNodes,
+          nodes: [{ ...node, parameters: parameters ?? node.parameters }],
           connections: [], // No connections for single node execution
           options: {
             saveToDatabase: false, // Don't save single node executions to database
@@ -645,12 +634,13 @@ export class ExecutionServiceDrizzle {
         return {
           data: {
             executionId,
-            status: 'started',
+            status: 'queued',
             mode: 'queue',
           },
         };
       }
 
+      if (cloud) await (await import("../../cloud/quota")).reserveCloudRun(workspaceId, userId);
       // Direct execution (legacy mode)
       // Get node type info
       const nodeTypeInfo = await this.nodeService.getNodeSchema(node.type);
@@ -696,35 +686,26 @@ export class ExecutionServiceDrizzle {
         });
       }
 
-      // Execute the node directly
+      // Use the same ID in the runtime and the caller's result, including node failures.
+      const executionId = uuidv4();
       const result = await this.nodeService.executeNode(
         node.type,
         nodeParameters,
         nodeInputData,
         credentialsMapping,
-        undefined, // executionId - not needed for single node
+        executionId,
         userId,
-        { timeout: 30000, nodeId },
+        { timeout: 30000, nodeId, workspaceId: workspaceId ?? undefined },
         workflowId,
         node.settings,
         nodeOutputs, // Use nodeOutputs from inputData
         nodeIdToName  // Use nodeIdToName mapping
       );
 
-      if (!result.success) {
-        logger.error(`Node execution failed for ${nodeId}:`, {
-          nodeId,
-          nodeType: node.type,
-          error: result.error?.message,
-          errorStack: result.error?.stack,
-        });
-        throw new Error(result.error?.message || 'Node execution failed');
-      }
-
       const endTime = Date.now();
       const duration = endTime - startTime;
 
-      logger.info(`Single node execution completed successfully for ${nodeId}`, {
+      logger.info(`Single node execution finished for ${nodeId}`, {
         nodeId,
         nodeType: node.type,
         hasData: !!result.data,
@@ -732,15 +713,13 @@ export class ExecutionServiceDrizzle {
         duration,
       });
 
-      // Generate execution ID for consistency with workflow execution
-      const executionId = uuidv4();
-
       // Format the response to match the old service structure
       // This ensures consistency between single node and workflow execution
       const nodeExecutionResult = {
         nodeId: nodeId,
         status: result.success ? "completed" : "failed",
         data: result.data ? JSON.parse(JSON.stringify(result.data)) : undefined,
+        error: result.success ? undefined : "Node execution failed",
         duration,
       };
 
@@ -789,11 +768,11 @@ export class ExecutionServiceDrizzle {
     workflowId: string,
     userId: string,
     triggerData?: any,
-    options?: ExecutionOptions & { useQueue?: boolean },
+    options?: ExecutionOptions & { useQueue?: boolean; workspaceId?: string },
     triggerNodeId?: string,
-    workflowData?: any
+    _workflowData?: any
   ): Promise<{ data: any; error?: any }> {
-    const useQueue = options?.useQueue ?? false;
+    const useQueue = queueRequired(options?.useQueue);
 
     try {
       logger.info(`Executing workflow ${workflowId}`, {
@@ -805,7 +784,7 @@ export class ExecutionServiceDrizzle {
 
       // Get workflow to extract nodes and connections
       const workflow = await db.query.workflows.findFirst({
-        where: eq(workflows.id, workflowId),
+        where: and(eq(workflows.id, workflowId), workflowScope(userId, options?.workspaceId, true)),
       });
 
       if (!workflow) {
@@ -822,12 +801,13 @@ export class ExecutionServiceDrizzle {
         startNodeId = triggerNode?.id || nodes[0]?.id;
       }
 
-      if (!startNodeId) {
+      if (!startNodeId || !nodes.some((node: { id: string }) => node.id === startNodeId)) {
         throw new Error('No trigger node found in workflow');
       }
 
       // If queue mode is requested and queue is available, use queue-based execution
-      if (useQueue && this.isQueueAvailable() && this.queueService) {
+      if (useQueue) {
+        if (!this.isQueueAvailable() || !this.queueService) throw new Error("Execution queue unavailable");
         logger.info("[ExecutionService] Using queue-based execution", {
           workflowId,
           startNodeId,
@@ -844,11 +824,12 @@ export class ExecutionServiceDrizzle {
             saveToDatabase: true,
             workspaceId: (workflow as any).workspaceId || null,
             singleNodeMode: false,
+            captureSnapshot: true,
           },
         });
 
         return {
-          data: { executionId, status: 'started' },
+          data: { executionId, status: 'queued' },
         };
       }
 
@@ -860,7 +841,7 @@ export class ExecutionServiceDrizzle {
         triggerData || {},
         nodes,
         connections,
-        { saveToDatabase: true }
+        { saveToDatabase: options?.saveToDatabase ?? true, workspaceId: workflow.workspaceId, captureSnapshot: true }
       );
 
       return {
@@ -879,15 +860,25 @@ export class ExecutionServiceDrizzle {
   }
 
   /**
-   * Get execution progress
+   * Reauthorize the transient preview before reading its result or cancelling it.
    */
+  private async transientPreview(executionId: string, userId: string, workspaceId: string) {
+    if (!workspaceId || !this.isQueueAvailable()) return null;
+    const context = await getExecutionStateStore().getState(executionId);
+    if (!context?.singleNodeMode || context.saveToDatabase !== false || !context.triggerNodeId ||
+        context.executionId !== executionId || context.userId !== userId || context.workspaceId !== workspaceId ||
+        !await authorizedWorkflow(context.workflowId, userId, true, workspaceId)) return null;
+    return context;
+  }
+
   async getExecutionProgress(
     executionId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<any> {
     try {
       const execution = await db.query.executions.findFirst({
-        where: eq(executions.id, executionId),
+        where: and(eq(executions.id, executionId), executionScope(userId, workspaceId)),
         with: {
           nodeExecutions: {
             orderBy: (ne: any) => [desc(ne.startedAt)],
@@ -896,16 +887,36 @@ export class ExecutionServiceDrizzle {
       });
 
       if (!execution) {
-        return null;
+        // Single-node previews are deliberately absent from persistent history.
+        const preview = await this.transientPreview(executionId, userId, workspaceId);
+        if (!preview?.triggerNodeId) return null;
+        const nodeId = preview.triggerNodeId;
+        const completed = preview.status === "completed";
+        const failed = preview.status === "failed";
+        const terminal = completed || failed || preview.status === "cancelled";
+        return {
+          executionId, totalNodes: 1, completedNodes: Number(completed), failedNodes: Number(failed),
+          status: completed ? "success" : failed ? "error" : preview.status === "pending" ? "queued" : preview.status,
+          currentNode: nodeId, startedAt: new Date(preview.startTime),
+          singleNodeResult: terminal ? {
+            executionId, status: preview.status, hasFailures: failed,
+            executedNodes: preview.status === "cancelled" ? [] : [nodeId], failedNodes: failed ? [nodeId] : [],
+            nodeExecutions: [{
+              nodeId,
+              outputData: completed ? await getExecutionStateStore().getNodeOutput(executionId, nodeId) : undefined,
+              error: failed ? "Node execution failed" : undefined,
+            }],
+          } : undefined,
+        };
       }
 
       const nodeExecutionsList = (execution as any).nodeExecutions || [];
       const totalNodes = nodeExecutionsList.length;
       const completedNodes = nodeExecutionsList.filter(
-        (ne: any) => ne.status === 'completed' || ne.status === 'success'
+        (ne: any) => ['COMPLETED', 'SUCCESS'].includes(ne.status.toUpperCase())
       ).length;
       const failedNodes = nodeExecutionsList.filter(
-        (ne: any) => ne.status === 'error' || ne.status === 'failed'
+        (ne: any) => ['ERROR', 'FAILED'].includes(ne.status.toUpperCase())
       ).length;
 
       return {
@@ -930,23 +941,24 @@ export class ExecutionServiceDrizzle {
    */
   async cancelExecution(
     executionId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<{ success: boolean; data?: any; error?: any }> {
     try {
-      const execution = await this.getExecution(executionId, userId);
+      const execution = await db.query.executions.findFirst({
+        columns: { status: true },
+        where: and(eq(executions.id, executionId), executionScope(userId, workspaceId, true)),
+      });
       if (!execution) {
-        return {
-          success: false,
-          error: { message: 'Execution not found' },
-        };
+        const preview = await this.transientPreview(executionId, userId, workspaceId);
+        if (!preview) return { success: false, error: { message: "Execution not found" } };
+        if (preview.status !== "pending" && preview.status !== "running") {
+          return { success: false, error: { message: "Execution already finished", code: "EXECUTION_FINISHED" } };
+        }
+      } else if (execution.status !== ExecutionStatus.QUEUED && execution.status !== ExecutionStatus.RUNNING && execution.status !== ExecutionStatus.PAUSED) {
+        return { success: false, error: { message: "Execution already finished", code: "EXECUTION_FINISHED" } };
       }
-
-      // Update execution status to cancelled
-      await this.updateExecutionStatus(
-        executionId,
-        ExecutionStatus.CANCELLED,
-        new Date()
-      );
+      await this.realtimeEngine.cancelExecution(executionId);
 
       logger.info(`Execution ${executionId} cancelled by user ${userId}`);
 
@@ -970,41 +982,52 @@ export class ExecutionServiceDrizzle {
    */
   async retryExecution(
     executionId: string,
-    userId: string
+    userId: string,
+    workspaceId: string
   ): Promise<{ success: boolean; data?: any; error?: any }> {
+    const source = await db.query.executions.findFirst({
+      where: and(eq(executions.id, executionId), executionScope(userId, workspaceId, true)),
+      columns: {
+        workflowId: true, status: true, error: true, triggerData: true,
+        workflowSnapshot: true, snapshotVersion: true,
+      },
+    });
+    if (!source) return { success: false, error: { message: "Execution not found" } };
+    if ((source.error as { code?: string } | null)?.code === "OUTCOME_UNKNOWN") {
+      return { success: false, error: { code: "OUTCOME_UNKNOWN",
+        message: "Verify external changes before starting a new run. Automatic replay is disabled." } };
+    }
+    if (source.status !== ExecutionStatus.ERROR && source.status !== ExecutionStatus.CANCELLED) {
+      return { success: false, error: { message: "Only failed or cancelled runs can be retried" } };
+    }
+    const workflow = await db.query.workflows.findFirst({
+      where: and(eq(workflows.id, source.workflowId), workflowScope(userId, workspaceId, true)),
+      columns: { id: true },
+    });
+    if (!workflow) return { success: false, error: { message: "Workflow not found" } };
+
+    // Never replay the current editor draft or accept a graph from the retry request.
+    const snapshot = source.workflowSnapshot;
+    if (source.snapshotVersion !== RUN_SNAPSHOT_VERSION || !isRunSnapshot(snapshot)) {
+      return { success: false, error: { message: "No replayable workflow version was saved for this execution" } };
+    }
+    const useQueue = queueRequired(snapshot.queued);
     try {
-      const execution = await this.getExecution(executionId, userId);
-      if (!execution) {
-        return {
-          success: false,
-          error: { message: 'Execution not found' },
-        };
-      }
-
-      // Create a new execution with the same trigger data
-      const newExecution = await this.createExecution(
-        execution.workflowId,
-        userId,
-        ExecutionStatus.RUNNING,
-        execution.triggerData
+      const nextId = await this.realtimeEngine.startExecution(
+        source.workflowId, userId, snapshot.triggerNodeId, source.triggerData,
+        snapshot.nodes, snapshot.connections,
+        { workspaceId, useQueue, saveToDatabase: true, captureSnapshot: true, retryOf: executionId }
       );
-
-      logger.info(
-        `Execution ${executionId} retried as ${newExecution.id} by user ${userId}`
-      );
-
       return {
         success: true,
-        data: newExecution,
+        data: { executionId: nextId, retryOf: executionId, status: useQueue ? "queued" : "started" },
       };
     } catch (error) {
-      logger.error(`Failed to retry execution ${executionId}:`, error);
-      return {
-        success: false,
-        error: {
-          message: error instanceof Error ? error.message : 'Unknown error',
-        },
-      };
+      if (error instanceof DuplicateRetryError) {
+        return { success: false, error: { code: "DUPLICATE_RETRY", message: "This execution already has a retry" } };
+      }
+      logger.error("Could not start execution retry", { executionId });
+      return { success: false, error: { message: "Could not start execution retry" } };
     }
   }
 
@@ -1032,7 +1055,7 @@ export class ExecutionServiceDrizzle {
    * @param end - End index for pagination
    * @returns Array of failed job information
    */
-  async getFailedJobs(start: number = 0, end: number = 10): Promise<{
+  async getFailedJobs(start: number, end: number, workspaceId: string, userId: string): Promise<{
     jobs: Array<{
       id: string;
       executionId: string;
@@ -1040,7 +1063,8 @@ export class ExecutionServiceDrizzle {
       failedReason: string;
       attemptsMade: number;
       timestamp: Date;
-      data: any;
+      finishedAt: Date | null;
+      data: { triggerNodeId: string; singleNodeMode: boolean; lastCompletedNodeId?: string };
     }>;
     total: number;
   } | null> {
@@ -1049,15 +1073,22 @@ export class ExecutionServiceDrizzle {
     }
 
     try {
-      const failedJobs = await this.queueService.getFailedJobs(start, end);
+      const allowed = await db.select({ id: workflows.id }).from(workflows)
+        .where(workflowScope(userId, workspaceId));
+      const ids = new Set(allowed.map(row => row.id));
+      const failedJobs = (await this.queueService.getFailedJobs(0, -1))
+        .filter(({ data }) => data.options?.workspaceId === workspaceId &&
+          data.userId === userId && ids.has(data.workflowId));
       
-      const jobs = failedJobs.map((job) => ({
+      const jobs = failedJobs.slice(start, end + 1).map((job) => ({
         id: job.id?.toString() || '',
         executionId: job.data.executionId,
         workflowId: job.data.workflowId,
-        failedReason: job.failedReason || 'Unknown error',
+        failedReason: job.failedReason === 'Workflow execution access revoked'
+          ? 'Workflow execution access revoked' : 'Execution failed',
         attemptsMade: job.attemptsMade,
         timestamp: new Date(job.timestamp),
+        finishedAt: job.finishedOn ? new Date(job.finishedOn) : null,
         data: {
           triggerNodeId: job.data.triggerNodeId,
           singleNodeMode: job.data.options?.singleNodeMode || false,
@@ -1065,60 +1096,39 @@ export class ExecutionServiceDrizzle {
         },
       }));
 
-      // Get total count of failed jobs
-      const stats = await this.queueService.getQueueStats();
-      const total = stats?.failed || jobs.length;
-
-      return { jobs, total };
+      return { jobs, total: failedJobs.length };
     } catch (error) {
       logger.error("[ExecutionService] Failed to get failed jobs", { error });
       return null;
     }
   }
 
-  /**
-   * Retry a failed job from the queue
-   * Creates a new execution that resumes from the last completed node
-   * 
-   * @param executionId - The execution ID of the failed job to retry
-   * @param userId - The user ID requesting the retry
-   * @returns The new execution ID
-   */
-  async retryFailedJob(
-    executionId: string,
-    userId: string
-  ): Promise<{ success: boolean; data?: { newExecutionId: string }; error?: any }> {
+  // Job IDs alone confer no access. Recheck membership for each operation.
+  private async ownedFailedJob(executionId: string, userId: string, workspaceId: string) {
     if (!this.isQueueAvailable() || !this.queueService) {
-      return {
-        success: false,
-        error: { message: 'Queue service not available' },
-      };
+      throw new AppError("Execution queue unavailable", 503, "QUEUE_UNAVAILABLE");
     }
+    const job = await this.queueService.getJob(executionId);
+    if (!job || job.data.userId !== userId || job.data.options.workspaceId !== workspaceId ||
+        job.data.executionId !== executionId || !await job.isFailed() ||
+        !await authorizedWorkflow(job.data.workflowId, userId, true, workspaceId)) return null;
+    return job;
+  }
 
-    try {
-      const newExecutionId = await this.queueService.retryExecution(executionId);
-      
-      logger.info("[ExecutionService] Retried failed job", {
-        originalExecutionId: executionId,
-        newExecutionId,
-        userId,
-      });
+  async dismissFailedJob(executionId: string, userId: string, workspaceId: string) {
+    const job = await this.ownedFailedJob(executionId, userId, workspaceId);
+    if (!job) return false;
+    await job.remove();
+    return true;
+  }
 
-      return {
-        success: true,
-        data: { newExecutionId },
-      };
-    } catch (error) {
-      logger.error("[ExecutionService] Failed to retry failed job", {
-        executionId,
-        error,
-      });
-      return {
-        success: false,
-        error: {
-          message: error instanceof Error ? error.message : 'Unknown error',
-        },
-      };
-    }
+  async retryFailedJob(executionId: string, userId: string, workspaceId: string) {
+    const job = await this.ownedFailedJob(executionId, userId, workspaceId);
+    if (!job) return { success: false, error: { message: "Failed job not found" } };
+    // Use the same saved graph and unique retry parent as history retries. Never
+    // restart a transient node test or replay an arbitrary failed Redis payload.
+    const result = await this.retryExecution(executionId, userId, workspaceId);
+    if (!result.success) return result;
+    return { success: true, data: { ...result.data, newExecutionId: result.data.executionId } };
   }
 }

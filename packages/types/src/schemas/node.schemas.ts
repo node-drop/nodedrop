@@ -93,8 +93,8 @@ export interface NodePropertyOption {
  * Display options for conditional property visibility
  */
 export const NodeDisplayOptionsSchema = z.object({
-  show: z.record(z.array(z.any())).optional(),
-  hide: z.record(z.array(z.any())).optional(),
+  show: z.record(z.string(), z.array(z.any())).optional(),
+  hide: z.record(z.string(), z.array(z.any())).optional(),
 });
 export type NodeDisplayOptions = z.infer<typeof NodeDisplayOptionsSchema>;
 
@@ -133,7 +133,7 @@ export const NodePropertySchema = z.object({
   /** Custom component identifier/name */
   component: z.string().optional(),
   /** Additional props for custom component */
-  componentProps: z.record(z.any()).optional(),
+  componentProps: z.record(z.string(), z.any()).optional(),
   /** For credential type - array of credential type names that can be selected */
   allowedTypes: z.array(z.string()).optional(),
   /** Keywords for AI semantic understanding of this property */
@@ -189,7 +189,7 @@ export type CredentialSelectorConfig = z.infer<typeof CredentialSelectorConfigSc
  */
 export const CredentialAuthenticationSchema = z.object({
   type: z.enum(["generic", "oauth2", "oauth1"]),
-  properties: z.record(z.any()),
+  properties: z.record(z.string(), z.any()),
 });
 export type CredentialAuthentication = z.infer<typeof CredentialAuthenticationSchema>;
 
@@ -261,8 +261,8 @@ export const NodeSettingSchema = z.object({
     .optional(),
   displayOptions: z
     .object({
-      show: z.record(z.array(z.any())).optional(),
-      hide: z.record(z.array(z.any())).optional(),
+      show: z.record(z.string(), z.array(z.any())).optional(),
+      hide: z.record(z.string(), z.array(z.any())).optional(),
     })
     .optional(),
 });
@@ -271,13 +271,13 @@ export type NodeSetting = z.infer<typeof NodeSettingSchema>;
 /**
  * Node settings definition (flat object of settings)
  */
-export const NodeSettingsSchema = z.record(NodeSettingSchema);
+export const NodeSettingsSchema = z.record(z.string(), NodeSettingSchema);
 export type NodeSettings = z.infer<typeof NodeSettingsSchema>;
 
 /**
  * Settings are stored as a flat object with key-value pairs
  */
-export const NodeSettingsConfigSchema = z.record(z.any());
+export const NodeSettingsConfigSchema = z.record(z.string(), z.any());
 export type NodeSettingsConfig = z.infer<typeof NodeSettingsConfigSchema>;
 
 // =============================================================================
@@ -293,7 +293,7 @@ export const NodeTypeInfoSchema = z.object({
   description: z.string(),
   group: z.array(z.string()),
   version: z.number(),
-  defaults: z.record(z.any()),
+  defaults: z.record(z.string(), z.any()),
   inputs: z.array(z.string()),
   outputs: z.array(z.string()),
   /** Optional labeled input names */
@@ -303,7 +303,7 @@ export const NodeTypeInfoSchema = z.object({
   /** Optional service inputs for AI Agent nodes */
   serviceInputs: z.array(ServiceInputSchema).optional(),
   /** Optional input configuration */
-  inputsConfig: z.record(NodeInputConfigSchema).optional(),
+  inputsConfig: z.record(z.string(), NodeInputConfigSchema).optional(),
   properties: z.array(NodePropertySchema),
   credentials: z.array(CredentialDefinitionSchema).optional(),
   credentialSelector: CredentialSelectorConfigSchema.optional(),
@@ -322,7 +322,7 @@ export const NodeTypeInfoSchema = z.object({
   /** Keywords for AI semantic search and understanding */
   keywords: z.array(z.string()).optional(),
   /** Optional custom node styles (width, height, etc.) */
-  style: z.record(z.any()).optional(),
+  style: z.record(z.string(), z.any()).optional(),
 });
 export type NodeTypeInfo = z.infer<typeof NodeTypeInfoSchema>;
 
@@ -340,11 +340,11 @@ export const NodeSchemaSchema = z.object({
   description: z.string(),
   /** Keywords for AI semantic search and understanding */
   keywords: z.array(z.string()).optional(),
-  defaults: z.record(z.any()),
+  defaults: z.record(z.string(), z.any()),
   inputs: z.array(z.string()),
   outputs: z.array(z.string()),
   /** Optional input configuration */
-  inputsConfig: z.record(NodeInputConfigSchema).optional(),
+  inputsConfig: z.record(z.string(), NodeInputConfigSchema).optional(),
   properties: z.array(NodePropertySchema),
   credentials: z.array(CredentialDefinitionSchema).optional(),
   credentialSelector: CredentialSelectorConfigSchema.optional(),

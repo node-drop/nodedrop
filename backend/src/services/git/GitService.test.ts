@@ -1,72 +1,39 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import { getCredential, scope, fakeDb as db } from './testFixture';
 import * as fs from 'fs-extra';
-import * as path from 'path';
-import { GitService, GitConnectionConfig, GitRepositoryInfo, GitStatus } from './GitService';
-import { db } from '../../db/client';
+
+import type { GitConnectionConfig } from './GitService';
+
 import { workflowGitConfigs } from '../../db/schema/git';
 import { eq, and } from 'drizzle-orm';
-import { gitConfig, getWorkflowRepoPath } from '../../config/git';
-import * as git from 'isomorphic-git';
-
-// Mock dependencies
-vi.mock('isomorphic-git', () => ({
-  default: {
-    init: vi.fn().mockResolvedValue(undefined),
-    addRemote: vi.fn().mockResolvedValue(undefined),
-    deleteRemote: vi.fn().mockResolvedValue(undefined),
-    listRemotes: vi.fn().mockResolvedValue([]),
-    getRemoteInfo: vi.fn().mockResolvedValue({ refs: {} }),
-    statusMatrix: vi.fn().mockResolvedValue([]),
-    log: vi.fn().mockResolvedValue([]),
-    add: vi.fn().mockResolvedValue(undefined),
-    commit: vi.fn().mockResolvedValue('abc123'),
-    push: vi.fn().mockResolvedValue({ ok: true }),
-  },
-  init: vi.fn().mockResolvedValue(undefined),
-  addRemote: vi.fn().mockResolvedValue(undefined),
-  deleteRemote: vi.fn().mockResolvedValue(undefined),
-  listRemotes: vi.fn().mockResolvedValue([]),
-  getRemoteInfo: vi.fn().mockResolvedValue({ refs: {} }),
-  statusMatrix: vi.fn().mockResolvedValue([]),
-  log: vi.fn().mockResolvedValue([]),
-  add: vi.fn().mockResolvedValue(undefined),
-  commit: vi.fn().mockResolvedValue('abc123'),
-  push: vi.fn().mockResolvedValue({ ok: true }),
-}));
-
-vi.mock('../WorkflowSerializer', () => ({
-  WorkflowSerializer: vi.fn().mockImplementation(() => ({
-    serializeWorkflow: vi.fn().mockResolvedValue({}),
-    deserializeWorkflow: vi.fn().mockResolvedValue({}),
-    workflowToFiles: vi.fn().mockResolvedValue({
-      'workflow.json': JSON.stringify({
-        version: '1.0.0',
-        exportedAt: new Date().toISOString(),
-        exportedBy: 'git-service',
-        workflow: {
-          title: 'Test',
-          name: 'Test',
-          nodes: [],
-          connections: [],
-          triggers: [],
-          settings: {},
-        },
-        checksum: 'abc123',
-      }),
-      'README.md': '# Test Workflow',
-    }),
-    filesToWorkflow: vi.fn().mockResolvedValue({}),
-  })),
-}));
+const { gitConfig, getWorkflowRepoPath } = await import('../../config/git');
+const git = {
+  init: mock(async () => undefined),
+  addRemote: mock(async () => undefined),
+  deleteRemote: mock(async () => undefined),
+  listServerRefs: mock(async () => [{ ref: 'refs/heads/main' }]),
+  fetch: mock(async () => undefined),
+  resolveRef: mock(async () => { throw new Error('Empty remote') }),
+  statusMatrix: mock(async () => []),
+  log: mock(async () => []),
+  add: mock(async () => undefined),
+  commit: mock(async () => 'abc123'),
+  push: mock(async () => ({ ok: true })),
+}
+mock.module('isomorphic-git', () => git)
+const { GitService } = await import('./GitService')
 
 describe('GitService', () => {
-  let gitService: GitService;
+  let gitService: InstanceType<typeof GitService>;
   const testWorkflowId = 'test-workflow-123';
   const testUserId = 'test-user-456';
   const testRepoUrl = 'https://github.com/test/repo.git';
 
   beforeEach(async () => {
-    gitService = new GitService();
+    gitService = new GitService(scope);
+    for (const fn of Object.values(git)) fn.mockClear();
+    git.log.mockResolvedValue([]);
+    git.statusMatrix.mockResolvedValue([]);
     
     // Ensure test directories exist
     await fs.ensureDir(gitConfig.storage.baseDir);
@@ -79,7 +46,7 @@ describe('GitService', () => {
       await db
         .delete(workflowGitConfigs)
         .where(eq(workflowGitConfigs.workflowId, testWorkflowId));
-    } catch (error) {
+    } catch {
       // Ignore cleanup errors
     }
 
@@ -87,7 +54,7 @@ describe('GitService', () => {
     const repoPath = getWorkflowRepoPath(testWorkflowId);
     try {
       await fs.remove(repoPath);
-    } catch (error) {
+    } catch {
       // Ignore cleanup errors
     }
   });
@@ -144,11 +111,7 @@ describe('GitService', () => {
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
         branch: 'main',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       const result = await gitService.connectRepository(
@@ -179,11 +142,7 @@ describe('GitService', () => {
     it('should initialize repository if not already initialized', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       const result = await gitService.connectRepository(
@@ -209,11 +168,7 @@ describe('GitService', () => {
     it('should reject invalid repository URLs', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: 'invalid-url',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await expect(
@@ -224,11 +179,7 @@ describe('GitService', () => {
     it('should use default branch if not specified', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       const result = await gitService.connectRepository(
@@ -246,11 +197,7 @@ describe('GitService', () => {
       // First connect
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -281,11 +228,7 @@ describe('GitService', () => {
       // First connect
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -293,9 +236,10 @@ describe('GitService', () => {
       // Disconnect
       await gitService.disconnectRepository(testWorkflowId, testUserId);
 
-      // Verify credentials were deleted (this would be tested in integration)
-      // For unit test, we just verify the method completes successfully
-      expect(true).toBe(true);
+      const configAfter = await db.query.workflowGitConfigs.findFirst({
+        where: eq(workflowGitConfigs.workflowId, testWorkflowId),
+      });
+      expect(configAfter?.credentialId).toBeNull();
     });
   });
 
@@ -304,11 +248,7 @@ describe('GitService', () => {
       // First connect
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -335,11 +275,7 @@ describe('GitService', () => {
       // Initialize and connect
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -355,11 +291,7 @@ describe('GitService', () => {
     it('should accept valid HTTPS URLs with .git extension', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: 'https://github.com/user/repo.git',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       const result = await gitService.connectRepository(
@@ -374,11 +306,7 @@ describe('GitService', () => {
     it('should accept valid HTTPS URLs without .git extension', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: 'https://github.com/user/repo',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       const result = await gitService.connectRepository(
@@ -393,11 +321,7 @@ describe('GitService', () => {
     it('should reject URLs without protocol', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: 'github.com/user/repo',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await expect(
@@ -408,11 +332,7 @@ describe('GitService', () => {
     it('should reject empty URLs', async () => {
       const config: GitConnectionConfig = {
         repositoryUrl: '',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await expect(
@@ -426,11 +346,7 @@ describe('GitService', () => {
       // Connect repository for status tests
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -517,7 +433,7 @@ describe('GitService', () => {
       // Mock statusMatrix with multiple changes
       (git.statusMatrix as any).mockResolvedValue([
         ['workflow.json', 1, 2, 2], // Modified and staged
-        ['README.md', 0, 1, 2], // Added and staged
+        ['workflow-staging.json', 0, 1, 2], // Added and staged
         ['old-file.json', 1, 0, 0], // Deleted and staged
       ]);
       (git.log as any).mockResolvedValue([]);
@@ -536,9 +452,9 @@ describe('GitService', () => {
         staged: true,
       });
 
-      const addedChange = status.changes.find(c => c.path === 'README.md');
+      const addedChange = status.changes.find(c => c.path === 'workflow-staging.json');
       expect(addedChange).toEqual({
-        path: 'README.md',
+        path: 'workflow-staging.json',
         type: 'added',
         staged: true,
       });
@@ -703,11 +619,7 @@ describe('GitService', () => {
       // Connect repository for commit tests
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
@@ -1025,26 +937,22 @@ describe('GitService', () => {
     };
 
     beforeEach(async () => {
+      // Only local commits are ahead of the remote, which starts empty.
+      git.log.mockImplementation(async ({ ref }) => {
+        if (ref.includes('/') || git.commit.mock.calls.length === 0) return [];
+        const { message, author } = git.commit.mock.calls.at(-1)[0];
+        return [{ oid: 'abc123', commit: { message, author: { ...author, timestamp: 1700000000 }, parent: [] } }];
+      });
       // Connect repository for push tests
       const config: GitConnectionConfig = {
         repositoryUrl: testRepoUrl,
         branch: 'main',
-        credentials: {
-          type: 'personal_access_token',
-          token: 'test-token-123',
-          provider: 'github',
-        },
+        credentialId: 'credential-123',
       };
 
       await gitService.connectRepository(testWorkflowId, testUserId, config);
 
-      // Mock credentials retrieval
-      const credentialManager = (gitService as any).credentialManager;
-      credentialManager.getCredentials = vi.fn().mockResolvedValue({
-        type: 'personal_access_token',
-        token: 'test-token-123',
-        provider: 'github',
-      });
+
     });
 
     it('should push commits successfully when there are unpushed commits', async () => {
@@ -1057,7 +965,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to succeed
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
 
       const result = await gitService.push(testWorkflowId, testUserId);
 
@@ -1086,7 +994,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to succeed
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
 
       await gitService.push(testWorkflowId, testUserId);
 
@@ -1113,7 +1021,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to fail with network error
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('network error: ENOTFOUND')
       );
 
@@ -1145,7 +1053,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to fail with rejection error
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('push rejected: non-fast-forward')
       );
 
@@ -1167,7 +1075,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to fail with authentication error
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('authentication failed: 401')
       );
 
@@ -1188,7 +1096,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to succeed
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
 
       await gitService.push(testWorkflowId, testUserId, {
         remote: 'upstream',
@@ -1213,7 +1121,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to succeed
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
 
       await gitService.push(testWorkflowId, testUserId, {
         force: true,
@@ -1251,12 +1159,11 @@ describe('GitService', () => {
       );
 
       // Mock credentials retrieval to return null
-      const credentialManager = (gitService as any).credentialManager;
-      credentialManager.getCredentials = vi.fn().mockResolvedValue(null);
+      getCredential.mockResolvedValueOnce(null);
 
       await expect(
         gitService.push(testWorkflowId, testUserId)
-      ).rejects.toThrow('Git credentials not found');
+      ).rejects.toThrow('Git credential not found');
     });
 
     it('should use authentication callback with credentials', async () => {
@@ -1269,7 +1176,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to succeed
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
 
       await gitService.push(testWorkflowId, testUserId);
 
@@ -1280,11 +1187,11 @@ describe('GitService', () => {
       );
 
       // Test the auth callback
-      const pushCall = vi.mocked(git.push).mock.calls[0][0];
+      const pushCall = git.push.mock.calls[0][0];
       const authResult = pushCall.onAuth();
       expect(authResult).toEqual({
-        username: 'test-token-123',
-        password: 'x-oauth-basic',
+        username: 'x-access-token',
+        password: 'test-token-123',
       });
     });
 
@@ -1298,7 +1205,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to fail with generic error
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('Something went wrong')
       );
 
@@ -1319,7 +1226,7 @@ describe('GitService', () => {
       );
 
       // Mock git.push to fail
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('network error')
       );
 
@@ -1347,13 +1254,13 @@ describe('GitService', () => {
       );
 
       // First, simulate a failed push
-      vi.mocked(git.push).mockRejectedValueOnce(
+      git.push.mockRejectedValueOnce(
         new Error('network error')
       );
       await gitService.push(testWorkflowId, testUserId);
 
       // Now simulate a successful push
-      vi.mocked(git.push).mockResolvedValueOnce({ ok: true });
+      git.push.mockResolvedValueOnce({ ok: true });
       await gitService.push(testWorkflowId, testUserId);
 
       // Verify error was cleared

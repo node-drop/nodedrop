@@ -1,15 +1,16 @@
 # Production Deployment Checklist for Drizzle ORM
 
-This checklist ensures your NodeDrop backend is properly configured for production deployment with Drizzle ORM.
+Use the [Docker guide](../../DOCKER.md) for tested source commands and the [release workflow](../../.github/workflows/checks.yml) for automated checks. Record the image digest, revision, owner and test environment for each rehearsal. The current source image targets Linux amd64.
 
 ## Pre-Deployment Configuration
 
 ### 1. Environment Variables
 
 - [ ] Set `NODE_ENV=production`
+- [ ] Configure the API with the HTTPS `PUBLIC_URL`, `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM`. Supply `SMTP_USER` and `SMTP_PASSWORD` together if required. Test delivery and reset against a controlled mailbox before launch.
 - [ ] Configure `DATABASE_URL` with production PostgreSQL connection string
-- [ ] Enable SSL/TLS for database connections:
-  - [ ] Set `DB_SSL=true` (automatic in production)
+- [ ] Use verified TLS for remote database connections. The bundled Compose database runs on a private network without TLS.
+  - [ ] Check the effective database connection. The Docker host detection in [client.ts](../src/db/client.ts) can bypass production TLS when CONTAINER_NAME is node-drop. Verify TLS before using a remote database.
   - [ ] Set `DB_SSL_REJECT_UNAUTHORIZED=true` (default in production)
   - [ ] Provide custom CA certificate if needed: `DB_SSL_CA`
   - [ ] Provide client certificate if using mutual TLS: `DB_SSL_CERT`
@@ -17,10 +18,7 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 
 ### 2. Connection Pool Configuration
 
-- [ ] Review default pool settings for your deployment size:
-  - Small (< 100 concurrent users): `DB_POOL_MAX=10, DB_POOL_MIN=2`
-  - Medium (100-1000 concurrent users): `DB_POOL_MAX=20, DB_POOL_MIN=5` (default)
-  - Large (> 1000 concurrent users): `DB_POOL_MAX=50, DB_POOL_MIN=10`
+- [ ] Budget connections across all API, auth and worker pools. The main production pool defaults to `DB_POOL_MAX=20` and `DB_POOL_MIN=5`. Measure waits and leave capacity for maintenance before increasing limits.
 - [ ] Set `DB_IDLE_TIMEOUT_MS=30000` (30 seconds)
 - [ ] Set `DB_CONNECTION_TIMEOUT_MS=5000` (5 seconds)
 - [ ] Enable connection recycling: `DB_MAX_USES=7500`
@@ -33,28 +31,39 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 
 ### 4. Database Preparation
 
-- [ ] Verify PostgreSQL version is 12 or higher
+- [ ] Verify PostgreSQL 15 with pgvector and permissions for the vector extension and ID function
 - [ ] Create production database
-- [ ] Run Drizzle migrations: `npm run db:migrate`
+- [ ] Rehearse `bun run db:migrate` from backend on a restored copy and verify replay. The API container runs it on boot. Start workers after the API becomes ready.
 - [ ] Verify all tables are created correctly
 - [ ] Set up database backups
 - [ ] Configure database monitoring and alerts
 
 ### 5. Application Configuration
 
-- [ ] Set `PORT` to desired port (default: 4000)
+- [ ] Use internal port 5678 for the unified Docker image. Set `PUBLIC_URL` to the exact HTTPS origin in Compose.
 - [ ] Configure `CORS_ORIGIN` for frontend domain
 - [ ] Set `JWT_SECRET` to a strong random value
-- [ ] Set `ENCRYPTION_KEY` to a strong random value
+- [ ] Store a distinct 64-hex-character `CREDENTIAL_ENCRYPTION_KEY` securely and verify recovery with the original key
 - [ ] Configure `WEBHOOK_BASE_URL` for production domain
-- [ ] Set `BETTER_AUTH_SECRET` to a strong random value
+- [ ] Set `BETTER_AUTH_SECRET` to a unique random value of at least 32 characters
+- [ ] Check `DISABLE_REGISTRATION`, private owner access and login before exposing the domain
+- [ ] Verify Redis 7 using `REDIS_URL` and restrict database and Redis ports to a private network
+
+- [ ] Follow the [image and installer checks](../../DOCKER.md#verify-the-image-and-generated-installer) on Linux amd64. Confirm hybrid worker health and queue status independently. For dedicated mode use `WORKER_MODE=api-only` on the API and `WORKER_MODE=worker-only` on the headless worker.
+- [ ] Rehearse migration through `0008_workspace_audit` with `node tests/production-smoke.mjs nodedrop-candidate:local --schema`. Start the API first. Confirm readiness before starting workers from the same image.
+- [ ] Verify UID/GID 1001 has access to shared custom nodes, temporary files and logs. Preserve PostgreSQL and Redis data and the encryption key across upgrades. Expose only the TLS reverse proxy to users. Forward WebSocket upgrades to 5678.
+- [ ] For replicated APIs set `ENABLE_SOCKET_REDIS_ADAPTER=true` and verify cross-replica session revocation and OAuth redemption with the isolation drill.
 
 ### 6. Security
+
+- [ ] Keep `CODE_RUNNER_SOCKET` unset unless the [runner isolation checks](../../ops/README.md#isolated-code-execution) pass on the target host. Never mount a Docker daemon socket into an API or worker.
+- [ ] Confirm owners and admins can read the last 100 events at `GET /api/workspaces/:workspaceId/audit`. Other members must be denied. Verify expiry after 90 days and monitor audit write and retention errors.
+- [ ] Check the exact OAuth redirect at the editor origin plus `/oauth/callback` with a test provider account. Disable registration until onboarding is approved.
 
 - [ ] Enable HTTPS/TLS for all external connections
 - [ ] Configure firewall to restrict database access
 - [ ] Use strong passwords for database user
-- [ ] Rotate secrets regularly
+- [ ] Rehearse secret rotation on an isolated copy with credential re-encryption and rollback
 - [ ] Enable database audit logging
 - [ ] Set up intrusion detection
 
@@ -75,6 +84,8 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 
 ### 8. Backup and Recovery
 
+Follow the [pilot operations guide](../../ops/README.md) for private local storage, encryption, key recovery, retention, alert thresholds and rollback. Record recovery time through a successful workflow. Local rehearsal does not configure a live schedule.
+
 - [ ] Set up automated database backups
 - [ ] Test backup restoration process
 - [ ] Document recovery procedures
@@ -92,7 +103,7 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 ### 10. Deployment
 
 - [ ] Build Docker image with production dependencies
-- [ ] Test Docker image locally
+- [ ] Run `node tests/production-smoke.mjs nodedrop-candidate:local` from the repository root with the exact image under test. Verify UID 1001 and the named volumes documented in the Docker guide.
 - [ ] Push image to container registry
 - [ ] Deploy to production environment
 - [ ] Verify application starts successfully
@@ -104,7 +115,8 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 
 ### 1. Health Checks
 
-- [ ] Verify `/health` endpoint returns `status: ok`
+- [ ] Verify HTTP 200 on `/livez`, `/readyz` and `/health`. Rehearse database and Redis loss in isolation. Expect readiness 503 and liveness 200.
+- [ ] In hybrid mode check the embedded worker status. In dedicated mode check each headless worker heartbeat separately and verify a queued run finishes after a worker restart.
 - [ ] Verify database connection is active
 - [ ] Verify all services are initialized
 - [ ] Verify nodes are loaded
@@ -144,7 +156,7 @@ This checklist ensures your NodeDrop backend is properly configured for producti
 If experiencing connection pool exhaustion:
 
 1. Check `waitingRequests` in pool statistics
-2. Increase `DB_POOL_MAX` if consistently high
+2. Confirm database capacity and identify pool wait causes before changing `DB_POOL_MAX`
 3. Check for connection leaks in application code
 4. Monitor query execution time
 5. Consider query optimization

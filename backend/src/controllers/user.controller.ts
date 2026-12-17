@@ -1,7 +1,7 @@
 import { Response } from "express";
-import { db } from "../db/client";
-import { users } from "../db/schema/auth";
-import { eq } from "drizzle-orm";
+
+
+
 import { AuthenticatedRequest } from "../middleware/auth";
 import { AppError, asyncHandler } from "../middleware/errorHandler";
 import { ApiResponse } from "../types/api";

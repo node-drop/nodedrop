@@ -14,7 +14,7 @@ export class FieldVisibilityManager {
   static shouldShowField(
     field: FormFieldConfig,
     values: Record<string, any>,
-    allFields: FormFieldConfig[]
+    _allFields: FormFieldConfig[]
   ): boolean {
     // If no display options, field is always visible
     if (!field.displayOptions) {

@@ -1,17 +1,22 @@
-// @ts-nocheck
+import { missedOccurrence } from "./occurrence";
+import { measure } from "../utils/timings";
+import { positiveSetting } from "../services/execution/Limits";
+import { claimDispatch } from "../services/execution/DispatchReceipt";
+import { drainWorker } from "../utils/drainWorker";
+import { redisConnection } from "../config/execution";
 /**
  * ScheduleJobManager - Manages scheduled workflow executions using BullMQ
  * 
- * Database-backed approach: Uses scheduled_jobs table as single source of truth.
+ * Database-backed approach: Uses trigger_jobs table as single source of truth.
  * Jobs are loaded from database on startup, and all operations persist to database.
  */
 
 import { Queue, Worker, Job, QueueEvents } from 'bullmq';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { eq } from 'drizzle-orm';
+import { and, eq, getTableColumns } from 'drizzle-orm';
 import * as schema from '../db/schema';
 import { logger } from '../utils/logger';
-import { ExecutionService } from '../services/execution/ExecutionService.drizzle';
+import type { IExecutionService as ExecutionService } from '../services/execution/ExecutionService.factory';
 import { triggerJobs } from '../db/schema/triggers';
 
 export interface ScheduleJobData {
@@ -38,6 +43,12 @@ export interface ScheduleJobInfo {
     failCount: number;
 }
 
+// Older rows used a node ID. Current rows reference a trigger definition.
+function startNode(job: { triggerId: string; definitions: unknown }) {
+    const trigger = Array.isArray(job.definitions) && job.definitions.find(item => item?.id === job.triggerId);
+    return trigger ? trigger.nodeId : job.triggerId;
+}
+
 export class ScheduleJobManager {
     private scheduleQueue: Queue<ScheduleJobData>;
     private worker: Worker<ScheduleJobData>;
@@ -54,9 +65,8 @@ export class ScheduleJobManager {
         this.executionService = executionService;
 
         const connection = {
-            host: redisConfig?.redis?.host || process.env.REDIS_HOST || 'localhost',
-            port: redisConfig?.redis?.port || parseInt(process.env.REDIS_PORT || '6379'),
-            password: redisConfig?.redis?.password || process.env.REDIS_PASSWORD,
+            ...redisConnection(),
+            ...redisConfig?.redis,
         };
 
         // Initialize BullMQ queue for scheduled jobs
@@ -84,12 +94,33 @@ export class ScheduleJobManager {
                 try {
                     logger.info(`Processing scheduled job: ${job.data.workflowId}`);
                     
+                    // A queued occurrence may outlive deactivation or an ownership change.
+                    const [current] = await this.activeSchedules(job.data.workflowId, job.data.triggerId);
+                    if (!current || current.userId !== job.data.userId ||
+                        startNode(current) !== job.data.triggerNodeId ||
+                        current.cronExpression !== job.data.cronExpression ||
+                        current.timezone !== job.data.timezone) {
+                        return { skipped: true };
+                    }
+
+                    if (missedOccurrence(job.opts, Date.now(), positiveSetting("SCHEDULE_GRACE_MS", 300000))) {
+                        measure("missedSchedule");
+                        return { skipped: true };
+                    }
+                    const receipt = await claimDispatch(["schedule", current.id], job.id, job.data);
+                    if (receipt?.previous) return { skipped: true };
                     // Execute the workflow
-                    await this.executionService.executeWorkflow(
+                    const result = await this.executionService.executeWorkflow(
                         job.data.workflowId,
                         job.data.userId,
-                        { triggerType: 'schedule', triggerId: job.data.triggerId }
+                        { triggerType: 'schedule', triggerId: job.data.triggerId },
+                        { workspaceId: current.workspaceId || undefined }, job.data.triggerNodeId
                     );
+                    if (!result.data?.executionId) {
+                        await receipt?.reject?.();
+                        throw new Error("Schedule dispatch failed");
+                    }
+                    await receipt?.accept?.(result.data.executionId, "started");
 
                     // Update last run time
                     await this.db
@@ -123,7 +154,7 @@ export class ScheduleJobManager {
                     throw error;
                 }
             },
-            { connection }
+            { connection, drainDelay: 1 }
         );
 
         // Initialize queue events
@@ -144,57 +175,27 @@ export class ScheduleJobManager {
         });
     }
 
+    private activeSchedules(workflowId?: string, triggerId?: string) {
+        return this.db
+            .select({ ...getTableColumns(triggerJobs), definitions: schema.workflows.triggers, userId: schema.workflows.userId,
+                workspaceId: schema.workflows.workspaceId })
+            .from(triggerJobs)
+            .innerJoin(schema.workflows, eq(triggerJobs.workflowId, schema.workflows.id))
+            .where(and(
+                eq(triggerJobs.active, true), eq(triggerJobs.type, 'schedule'),
+                eq(schema.workflows.active, true),
+                workflowId === undefined ? undefined : eq(triggerJobs.workflowId, workflowId),
+                triggerId === undefined ? undefined : eq(triggerJobs.id, triggerId),
+            ));
+    }
+
     async initialize(): Promise<void> {
-        try {
-            logger.info('Initializing ScheduleJobManager');
-            
-            // Clear all existing jobs from Redis
-            await this.scheduleQueue.obliterate({ force: true });
-
-            // Load active jobs from database
-            const activeJobs = await this.db
-                .select()
-                .from(triggerJobs)
-                .where(eq(triggerJobs.active, true));
-
-            // Create BullMQ jobs for each active job
-            for (const job of activeJobs) {
-                try {
-                    await this.scheduleQueue.add(
-                        'scheduled-execution',
-                        {
-                            workflowId: job.workflowId,
-                            triggerId: job.id,
-                            triggerNodeId: job.nodeId,
-                            cronExpression: job.cronExpression,
-                            timezone: job.timezone || 'UTC',
-                            description: job.description || '',
-                            userId: job.userId,
-                        },
-                        {
-                            repeat: {
-                                pattern: job.cronExpression,
-                                tz: job.timezone || 'UTC',
-                            },
-                            jobId: job.id,
-                        }
-                    );
-                    logger.info(`Loaded scheduled job: ${job.id}`);
-                } catch (error) {
-                    logger.error(`Failed to load scheduled job: ${job.id}`, error);
-                }
-            }
-
-            logger.info(`ScheduleJobManager initialized with ${activeJobs.length} jobs`);
-        } catch (error) {
-            logger.error('Failed to initialize ScheduleJobManager', error);
-            // Don't throw - allow app to start even if scheduled jobs fail
-        }
+        await this.reconcile();
     }
 
     async shutdown(): Promise<void> {
         try {
-            await this.worker.close();
+            await drainWorker(this.worker);
             await this.scheduleQueue.close();
             await this.queueEvents.close();
             logger.info('ScheduleJobManager shut down');
@@ -204,93 +205,39 @@ export class ScheduleJobManager {
         }
     }
 
-    /**
-     * Sync schedule jobs for a specific workflow
-     * Loads jobs from database and updates BullMQ queue
-     */
     async syncWorkflowJobs(workflowId: string): Promise<void> {
-        try {
-            logger.info(`Syncing schedule jobs for workflow: ${workflowId}`);
-            
-            // Get all active jobs for this workflow from database
-            const workflowJobs = await this.db
-                .select()
-                .from(triggerJobs)
-                .where(eq(triggerJobs.workflowId, workflowId));
+        if (!workflowId) throw new Error('Workflow ID is required');
+        await this.reconcile(workflowId);
+    }
 
-            // Get existing repeatable jobs from BullMQ
-            const repeatableJobs = await this.scheduleQueue.getRepeatableJobs();
-            const existingJobIds = new Set(repeatableJobs.map(job => job.id));
+    private async reconcile(workflowId?: string): Promise<void> {
+        // Never obliterate the queue. Other replicas may own an active occurrence.
+        // Snapshot Redis before reading the authoritative set to avoid pruning new entries.
+        const existing = await this.scheduleQueue.getJobSchedulers();
+        const desired = await this.activeSchedules(workflowId);
+        const prefix = (id: string) => 'nd.' + Buffer.from(id).toString('base64url') + '.';
+        const keep = new Set<string>();
+        for (const job of desired) {
+            if (!job.cronExpression) continue;
+            const key = prefix(job.workflowId) + job.id;
+            keep.add(key);
+            const timezone = job.timezone || 'UTC';
+            await this.scheduleQueue.upsertJobScheduler(key,
+                { pattern: job.cronExpression, tz: timezone },
+                { name: 'scheduled-execution', data: {
+                    workflowId: job.workflowId, triggerId: job.id, triggerNodeId: startNode(job),
+                    userId: job.userId, cronExpression: job.cronExpression, timezone,
+                    description: job.description || '',
+                } });
+        }
 
-            // Process each job from database
-            for (const job of workflowJobs) {
-                if (job.active) {
-                    // Add or update active job
-                    try {
-                        // Remove existing job if it exists
-                        if (existingJobIds.has(job.id)) {
-                            await this.scheduleQueue.removeRepeatableByKey(
-                                repeatableJobs.find(rj => rj.id === job.id)?.key || ''
-                            );
-                        }
-
-                        // Add the job with current settings
-                        await this.scheduleQueue.add(
-                            'scheduled-execution',
-                            {
-                                workflowId: job.workflowId,
-                                triggerId: job.id,
-                                triggerNodeId: job.nodeId,
-                                cronExpression: job.cronExpression,
-                                timezone: job.timezone || 'UTC',
-                                description: job.description || '',
-                                userId: job.userId,
-                            },
-                            {
-                                repeat: {
-                                    pattern: job.cronExpression,
-                                    tz: job.timezone || 'UTC',
-                                },
-                                jobId: job.id,
-                            }
-                        );
-                        logger.info(`Synced active schedule job: ${job.id}`);
-                    } catch (error) {
-                        logger.error(`Failed to sync schedule job: ${job.id}`, error);
-                    }
-                } else {
-                    // Remove inactive job if it exists
-                    if (existingJobIds.has(job.id)) {
-                        try {
-                            const jobToRemove = repeatableJobs.find(rj => rj.id === job.id);
-                            if (jobToRemove) {
-                                await this.scheduleQueue.removeRepeatableByKey(jobToRemove.key);
-                                logger.info(`Removed inactive schedule job: ${job.id}`);
-                            }
-                        } catch (error) {
-                            logger.error(`Failed to remove schedule job: ${job.id}`, error);
-                        }
-                    }
-                }
-            }
-
-            // Remove jobs that no longer exist in database
-            const dbJobIds = new Set(workflowJobs.map(j => j.id));
-            for (const repeatableJob of repeatableJobs) {
-                if (repeatableJob.id && !dbJobIds.has(repeatableJob.id)) {
-                    try {
-                        await this.scheduleQueue.removeRepeatableByKey(repeatableJob.key);
-                        logger.info(`Removed orphaned schedule job: ${repeatableJob.id}`);
-                    } catch (error) {
-                        logger.error(`Failed to remove orphaned job: ${repeatableJob.id}`, error);
-                    }
-                }
-            }
-
-            logger.info(`Synced schedule jobs for workflow: ${workflowId}`);
-        } catch (error) {
-            logger.error(`Failed to sync schedule jobs for workflow: ${workflowId}`, error);
-            throw error;
+        for (const entry of existing) {
+            if (entry.name !== 'scheduled-execution' || keep.has(entry.key)) continue;
+            if (workflowId !== undefined && !entry.key.startsWith(prefix(workflowId))) continue;
+            // Old repeatable keys do not encode the owning workflow. Only migrate
+            // those during a full reconciliation, after the replacements exist.
+            if (entry.key.startsWith('nd.')) await this.scheduleQueue.removeJobScheduler(entry.key);
+            else await this.scheduleQueue.removeRepeatableByKey(entry.key);
         }
     }
 }

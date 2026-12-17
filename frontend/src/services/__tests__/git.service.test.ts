@@ -76,11 +76,7 @@ describe('GitService', () => {
       const config = {
         repositoryUrl: 'https://github.com/user/repo.git',
         branch: 'main',
-        credentials: {
-          type: 'personal_access_token' as const,
-          token: 'test-token',
-          provider: 'github' as const,
-        },
+        credentialId: 'stored-git-credential',
       };
 
       const result = await gitService.connectRepository('workflow-1', config);
@@ -89,7 +85,7 @@ describe('GitService', () => {
         workflowId: 'workflow-1',
         repositoryUrl: config.repositoryUrl,
         branch: config.branch,
-        credentials: config.credentials,
+        credentialId: config.credentialId,
       });
       expect(result.connected).toBe(true);
       expect(result.repositoryUrl).toBe(config.repositoryUrl);
@@ -114,11 +110,14 @@ describe('GitService', () => {
         },
       };
 
-      vi.mocked(apiClient.get).mockResolvedValue(mockResponse);
+      vi.mocked(apiClient.post).mockResolvedValue(mockResponse);
 
-      const result = await gitService.getStatus('workflow-1');
+      const workflow = { id: 'workflow-1', nodes: [], connections: [] };
+      const result = await gitService.getStatus('workflow-1', workflow, 'staging');
 
-      expect(apiClient.get).toHaveBeenCalledWith('/git/status/workflow-1');
+      expect(apiClient.post).toHaveBeenCalledWith('/git/status', {
+        workflowId: 'workflow-1', workflow, environment: 'staging',
+      });
       expect(result.modified).toBe(true);
       expect(result.unpushedCommits).toBe(2);
       expect(result.changes).toHaveLength(1);

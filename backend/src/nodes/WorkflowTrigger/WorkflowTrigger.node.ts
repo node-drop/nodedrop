@@ -128,7 +128,7 @@ export const WorkflowTriggerNode: NodeDefinition = {
       if (typeof inputDataParam === "string") {
         try {
           parsedInputData = JSON.parse(inputDataParam);
-        } catch (error) {
+        } catch {
           throw new Error("Invalid input data JSON format");
         }
       } else {
@@ -151,23 +151,14 @@ export const WorkflowTriggerNode: NodeDefinition = {
         `Triggering workflow ${workflowId} with trigger ${triggerId}`
       );
 
-      // Get the target workflow to find its owner
-      const targetWorkflow = await WorkflowTriggerHelper.getWorkflowDetails(
-        workflowId
-      );
+      // Only the calling actor can authorize a nested execution.
+      if (!this.userId || !this.workspaceId) throw new Error("Missing workflow actor");
 
-      if (!targetWorkflow) {
-        throw new Error(`Workflow ${workflowId} not found`);
-      }
-
-      // Use the target workflow's userId
-      const userId = targetWorkflow.userId;
-
-      // Use WorkflowTriggerHelper to execute the workflow
       const result = await WorkflowTriggerHelper.executeWorkflow(
         workflowId,
         triggerId,
-        userId,
+        this.userId,
+        this.workspaceId,
         triggerData,
         waitForCompletion,
         timeout

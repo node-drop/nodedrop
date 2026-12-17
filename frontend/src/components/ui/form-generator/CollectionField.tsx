@@ -169,11 +169,9 @@ export function CollectionField({
                         {field.required && <span className="text-destructive ml-1">*</span>}
                         {field.tooltip ? (
                           <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button type="button" className="inline-flex items-center justify-center">
+                            <TooltipTrigger render={<button type="button" className="inline-flex items-center justify-center">
                                 <HelpCircle className="h-3 w-3 text-muted-foreground hover:text-foreground cursor-help transition-colors" />
-                              </button>
-                            </TooltipTrigger>
+                              </button>} />
                             <TooltipContent side="top" className="max-w-xs">
                               <p>{field.tooltip}</p>
                             </TooltipContent>

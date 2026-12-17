@@ -1,145 +1,55 @@
+import { showNode, action } from '../../support/node'
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { CustomNode } from '@/components/workflow/CustomNode'
-import { NodeProps } from '@xyflow/react'
+import { screen } from '@testing-library/react'
+import { NodeExecutionStatus } from '@/types'
 
-import { vi } from 'vitest'
-
-// Mock React Flow components
-vi.mock('reactflow', () => ({
-  Handle: ({ type, position }: { type: string; position: string }) => (
-    <div data-testid={`handle-${type}-${position}`} />
-  ),
-  Position: {
-    Left: 'left',
-    Right: 'right',
-    Top: 'top',
-    Bottom: 'bottom'
-  }
-}))
-
-const mockNodeProps: NodeProps = {
-  id: 'test-node',
-  data: {
-    label: 'Test Node',
-    nodeType: 'http-request',
-    parameters: { method: 'GET', url: 'https://api.example.com' },
-    disabled: false,
-    status: 'idle'
-  },
-  selected: false,
-  type: 'custom',
-  dragging: false,
-  isConnectable: true,
-  zIndex: 1,
-  positionAbsoluteX: 0,
-  positionAbsoluteY: 0
-}
-
-describe('CustomNode', () => {
-  it('should render node with label and type', () => {
-    render(<CustomNode {...mockNodeProps} />)
-    
-    expect(screen.getByText('Test Node')).toBeInTheDocument()
-    expect(screen.getByText('http-request')).toBeInTheDocument()
+describe('CustomNode on a React Flow canvas', () => {
+  it('renders the workflow label and executable type', () => {
+    const { element } = showNode()
+    expect(element()).toBeVisible()
+    expect(action()).toHaveAccessibleName(/http-request/)
   })
 
-  it('should render input and output handles', () => {
-    render(<CustomNode {...mockNodeProps} />)
-    
-    expect(screen.getByTestId('handle-target-left')).toBeInTheDocument()
-    expect(screen.getByTestId('handle-source-right')).toBeInTheDocument()
+  it('connects main input and output handles', () => {
+    const { container } = showNode()
+    expect(container.querySelector('.react-flow__handle.target')).toBeInTheDocument()
+    expect(container.querySelector('.react-flow__handle.source')).toBeInTheDocument()
   })
 
-  it('should show selected state', () => {
-    const selectedProps = { ...mockNodeProps, selected: true }
-    const { container } = render(<CustomNode {...selectedProps} />)
-    
-    const nodeElement = container.querySelector('.bg-blue-50.border-blue-500')
-    expect(nodeElement).toBeInTheDocument()
+  it('marks a selected node on the flow canvas', () => {
+    const { container } = showNode({ selected: true })
+    expect(container.querySelector('.react-flow__node.selected')).toBeInTheDocument()
   })
 
-  it('should show disabled state', () => {
-    const disabledProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, disabled: true }
-    }
-    const { container } = render(<CustomNode {...disabledProps} />)
-    
-    const nodeElement = container.querySelector('.opacity-60')
-    expect(nodeElement).toBeInTheDocument()
-    
-    // Check for pause icon (two rectangles)
-    const pauseIcon = container.querySelector('svg rect')
-    expect(pauseIcon).toBeInTheDocument()
+  it('shows a disabled action when the node is disabled', () => {
+    showNode({ disabled: true })
+    expect(action()).toBeDisabled()
+    expect(action()).toHaveAccessibleName(/disabled/)
   })
 
-  it('should show running status', () => {
-    const runningProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, status: 'running' as const }
-    }
-    const { container } = render(<CustomNode {...runningProps} />)
-    
-    // Check for play icon (polygon)
-    const playIcon = container.querySelector('svg polygon')
-    expect(playIcon).toBeInTheDocument()
-    const nodeElement = container.querySelector('.bg-blue-50.border-blue-300')
-    expect(nodeElement).toBeInTheDocument()
+  it.each([
+    [NodeExecutionStatus.RUNNING, /Executing/],
+    [NodeExecutionStatus.COMPLETED, /success/],
+    [NodeExecutionStatus.FAILED, /failed/]
+  ] as const)('shows %s status', (value, label) => {
+    const { status } = showNode()
+    status(value)
+    expect(action()).toHaveAccessibleName(label)
   })
 
-  it('should show success status', () => {
-    const successProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, status: 'success' as const }
-    }
-    const { container } = render(<CustomNode {...successProps} />)
-    
-    // Check for check-circle icon (has both path and circle elements)
-    const checkIcon = container.querySelector('svg path')
-    expect(checkIcon).toBeInTheDocument()
-    const nodeElement = container.querySelector('.bg-green-50.border-green-300')
-    expect(nodeElement).toBeInTheDocument()
+  it('renders the label in compact mode', () => {
+    const { element } = showNode({ compact: true })
+    expect(element()).toBeVisible()
   })
 
-  it('should show error status', () => {
-    const errorProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, status: 'error' as const }
-    }
-    const { container } = render(<CustomNode {...errorProps} />)
-    
-    // Check for alert-circle icon (has circle and line elements)
-    const alertIcon = container.querySelector('svg circle')
-    expect(alertIcon).toBeInTheDocument()
-    const nodeElement = container.querySelector('.bg-red-50.border-red-300')
-    expect(nodeElement).toBeInTheDocument()
+  it('exposes a named toolbar for a trigger', () => {
+    showNode({ type: 'manual-trigger', category: 'trigger' })
+    expect(screen.getByRole('toolbar')).toHaveAccessibleName('Controls for Test Node')
   })
 
-  it('should use custom color when provided', () => {
-    const colorProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, color: '#ff0000' }
-    }
-    const { container } = render(<CustomNode {...colorProps} />)
-    
-    const iconElement = container.querySelector('[style*="background-color: rgb(255, 0, 0)"]')
-    expect(iconElement).toBeInTheDocument()
-  })
-
-  it('should use first letter of nodeType as fallback icon', () => {
-    render(<CustomNode {...mockNodeProps} />)
-    
-    expect(screen.getByText('H')).toBeInTheDocument() // First letter of 'http-request'
-  })
-
-  it('should show custom icon when provided', () => {
-    const iconProps = {
-      ...mockNodeProps,
-      data: { ...mockNodeProps.data, icon: 'ðŸŒ' }
-    }
-    render(<CustomNode {...iconProps} />)
-    
-    expect(screen.getByText('ðŸŒ')).toBeInTheDocument()
+  it('keeps the node visible without an action in read-only mode', () => {
+    const { element } = showNode({ readOnly: true })
+    expect(element()).toBeVisible()
+    expect(screen.queryByRole('toolbar')).toBeNull()
   })
 })

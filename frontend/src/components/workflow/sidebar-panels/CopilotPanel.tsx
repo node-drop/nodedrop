@@ -152,7 +152,7 @@ export const CopilotPanel = memo(function CopilotPanel() {
           
           setMessages(mappedMessages);
           setActiveSessionId(sessionId);
-      } catch (err) {
+      } catch {
           toast.error("Failed to load chat history");
       } finally {
           setIsLoading(false);
@@ -176,7 +176,7 @@ export const CopilotPanel = memo(function CopilotPanel() {
           setMessages([{ role: 'assistant', content: 'Hi! I can help you build workflows. Describe what you want to achieve.' }]);
           setShowHistory(false);
           setCurrentThinkingEvents([]);
-      } catch (err) {
+      } catch {
           toast.error("Failed to create new chat");
       }
   };
@@ -191,7 +191,7 @@ export const CopilotPanel = memo(function CopilotPanel() {
               setMessages([{ role: 'assistant', content: 'Hi! I can help you build workflows. Describe what you want to achieve.' }]);
           }
           toast.success("Chat deleted");
-      } catch (err) {
+      } catch {
           toast.error("Failed to delete chat");
       }
   };
@@ -254,7 +254,7 @@ export const CopilotPanel = memo(function CopilotPanel() {
             const parsed = JSON.parse(workspaceStorage);
             workspaceId = parsed.state?.currentWorkspaceId || null;
         }
-      } catch (e) {
+      } catch {
         // Ignore
       }
 
@@ -598,12 +598,12 @@ export const CopilotPanel = memo(function CopilotPanel() {
                     <div className="prose prose-sm dark:prose-invert max-w-none">
                       <ReactMarkdown
                         components={{
-                          p: ({node, ref, ...props}: any) => <p className="my-1" {...props} />,
-                          ul: ({node, ref, ...props}: any) => <ul className="list-disc list-inside my-1" {...props} />,
-                          ol: ({node, ref, ...props}: any) => <ol className="list-decimal list-inside my-1" {...props} />,
-                          li: ({node, ref, ...props}: any) => <li className="my-0.5" {...props} />,
-                          strong: ({node, ref, ...props}: any) => <strong className="font-semibold" {...props} />,
-                          code: ({node, ref, ...props}: any) => <code className="bg-background/50 px-1 rounded text-xs" {...props} />,
+                          p: ({node: _node, ref: _ref, ...props}: any) => <p className="my-1" {...props} />,
+                          ul: ({node: _node, ref: _ref, ...props}: any) => <ul className="list-disc list-inside my-1" {...props} />,
+                          ol: ({node: _node, ref: _ref, ...props}: any) => <ol className="list-decimal list-inside my-1" {...props} />,
+                          li: ({node: _node, ref: _ref, ...props}: any) => <li className="my-0.5" {...props} />,
+                          strong: ({node: _node, ref: _ref, ...props}: any) => <strong className="font-semibold" {...props} />,
+                          code: ({node: _node, ref: _ref, ...props}: any) => <code className="bg-background/50 px-1 rounded text-xs" {...props} />,
                         }}
                       >
                         {msg.content}

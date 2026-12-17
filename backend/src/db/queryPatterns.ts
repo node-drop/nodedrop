@@ -137,7 +137,7 @@ export function buildOrderBy(
   const column = columnMap[sortBy];
   const order = sortOrder === 'asc' ? asc : desc;
 
-  return (table: any) => order(column);
+  return (_table: any) => order(column);
 }
 
 /**
@@ -541,7 +541,7 @@ export async function executeAggregationQuery<T>({
  * ```
  */
 export function buildGroupBy(columns: AnyColumn[]): ((table: any) => any)[] {
-  return columns.map((col) => (table: any) => col);
+  return columns.map((col) => (_table: any) => col);
 }
 
 /**

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { db } from "../db/client";
@@ -84,13 +83,7 @@ function sendWebhookResponse(
   testMode: boolean,
   webhookOptions: any = {}
 ): void {
-  console.log(`🔍 DEBUG sendWebhookResponse called:`, {
-    hasResponseData: !!result.responseData,
-    hasStatusCode: result.responseData?.statusCode,
-    testMode,
-    webhookOptions,
-  });
-  
+
   // Apply CORS headers from webhook options
   if (webhookOptions.allowedOrigins) {
     const origin = res.req.get('Origin');
@@ -101,7 +94,7 @@ function sendWebhookResponse(
       const allowedOrigins = webhookOptions.allowedOrigins
         .split(',')
         .map((o: string) => o.trim());
-      
+
       const isAllowed = allowedOrigins.some((allowed: string) => {
         if (allowed === origin) return true;
         if (allowed.startsWith('*.')) {
@@ -110,7 +103,7 @@ function sendWebhookResponse(
         }
         return false;
       });
-      
+
       if (isAllowed) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -119,7 +112,7 @@ function sendWebhookResponse(
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   }
-  
+
   // Apply custom response headers from webhook options
   if (webhookOptions.responseHeaders?.entries) {
     webhookOptions.responseHeaders.entries.forEach((header: any) => {
@@ -128,7 +121,7 @@ function sendWebhookResponse(
       }
     });
   }
-  
+
   // Determine content type
   let contentType = 'application/json';
   if (webhookOptions.responseContentType) {
@@ -138,13 +131,9 @@ function sendWebhookResponse(
       contentType = webhookOptions.responseContentType;
     }
   }
-  
+
   // Check if we have custom HTTP Response data
   if (result.responseData && result.responseData.statusCode) {
-    console.log(`📤 Using custom HTTP Response from workflow`, {
-      statusCode: result.responseData.statusCode,
-      hasBody: !!result.responseData.body,
-    });
 
     // Set cookies if provided
     if (result.responseData.cookies && Array.isArray(result.responseData.cookies)) {
@@ -166,7 +155,7 @@ function sendWebhookResponse(
         res.setHeader(key, value as string);
       });
     }
-    
+
     // Override content-type if not set by HTTP Response node
     if (!result.responseData.headers?.['Content-Type'] && !result.responseData.headers?.['content-type']) {
       res.setHeader('Content-Type', contentType);
@@ -177,21 +166,18 @@ function sendWebhookResponse(
     if (webhookOptions.propertyName && responseBody) {
       responseBody = extractProperty(responseBody, webhookOptions.propertyName);
     }
-    
+
     // Handle noResponseBody option
     if (webhookOptions.noResponseBody) {
       res.status(result.responseData.statusCode).end();
     } else {
-      console.log(`📤 Sending response:`, {
-        statusCode: result.responseData.statusCode,
-        body: responseBody,
-      });
+
       res.status(result.responseData.statusCode).send(responseBody);
     }
   } else {
     // Standard response (when no HTTP Response node or responseMode is "onReceived")
     res.setHeader('Content-Type', contentType);
-    
+
     const responseData = {
       success: true,
       message: testMode
@@ -201,13 +187,13 @@ function sendWebhookResponse(
       testMode,
       timestamp: new Date().toISOString(),
     };
-    
+
     // Extract specific property if propertyName is set
     let finalResponse: any = responseData;
     if (webhookOptions.propertyName) {
       finalResponse = extractProperty(responseData, webhookOptions.propertyName);
     }
-    
+
     // Handle noResponseBody option
     if (webhookOptions.noResponseBody) {
       res.status(200).end();
@@ -228,11 +214,11 @@ function sendWebhookResponse(
  */
 function extractProperty(obj: any, path: string): any {
   if (!path || !obj) return obj;
-  
+
   try {
     const keys = path.split('.');
     let result = obj;
-    
+
     for (const key of keys) {
       // Handle array notation: items[0]
       const arrayMatch = key.match(/^(\w+)\[(\d+)\]$/);
@@ -242,13 +228,12 @@ function extractProperty(obj: any, path: string): any {
       } else {
         result = result[key];
       }
-      
+
       if (result === undefined) return obj; // Return original if path not found
     }
-    
+
     return result;
-  } catch (error) {
-    console.error('Error extracting property:', error);
+  } catch {
     return obj; // Return original object on error
   }
 }
@@ -275,27 +260,27 @@ function buildWebhookRequest(req: Request): any {
   if ((req as any).binaryData) {
     const binaryFiles = (req as any).binaryData;
     let totalSize = 0;
-    
+
     if (Array.isArray(binaryFiles)) {
       webhookRequest.binary = {};
-      
+
       for (const file of binaryFiles) {
         // Check individual file size
         if (file.fileSize > MAX_FILE_SIZE) {
           throw new Error(`File ${file.fileName} exceeds maximum size of 10MB`);
         }
-        
+
         // Check total upload size
         totalSize += file.fileSize;
         if (totalSize > MAX_TOTAL_UPLOAD_SIZE) {
           throw new Error('Total upload size exceeds 50MB limit');
         }
-        
+
         // Convert buffer to base64 to avoid memory issues with large files
         const base64Data = Buffer.isBuffer(file.data) 
           ? file.data.toString('base64')
           : file.data;
-        
+
         webhookRequest.binary[file.fieldName] = {
           data: base64Data,
           mimeType: file.mimeType,
@@ -308,11 +293,11 @@ function buildWebhookRequest(req: Request): any {
       if (binaryFiles.fileSize > MAX_FILE_SIZE) {
         throw new Error(`File ${binaryFiles.fileName} exceeds maximum size of 10MB`);
       }
-      
+
       const base64Data = Buffer.isBuffer(binaryFiles.data)
         ? binaryFiles.data.toString('base64')
         : binaryFiles.data;
-      
+
       webhookRequest.binary = {
         ...binaryFiles,
         data: base64Data,
@@ -333,7 +318,9 @@ function buildWebhookRequest(req: Request): any {
  */
 function getStatusCodeFromError(errorMessage: string | undefined): number {
   if (!errorMessage) return 400;
-  
+  if (errorMessage === "Trigger busy. Retry when the workflow is available.") return 429;
+
+  if (errorMessage === "Idempotency key conflict" || errorMessage.startsWith("Dispatch pending or uncertain")) return 409;
   // Check for specific error types in order of priority
   if (errorMessage.includes("not found")) {
     return 404;
@@ -349,7 +336,7 @@ function getStatusCodeFromError(errorMessage: string | undefined): number {
   if (errorMessage.includes("authentication") || errorMessage.includes("Unauthorized")) {
     return 401;
   }
-  
+
   return 400; // Default bad request
 }
 
@@ -400,25 +387,6 @@ const ensureTriggerServiceInitialized = async () => {
 };
 
 /**
- * Debug endpoint - List all registered webhooks
- * MUST come before /:webhookId route to avoid pattern matching conflict
- */
-router.get(
-  "/debug/list",
-  asyncHandler(async (req: Request, res: Response) => {
-    const triggerService = await ensureTriggerServiceInitialized();
-    const webhooks = triggerService.getRegisteredWebhooks();
-
-    res.json({
-      success: true,
-      count: webhooks.length,
-      webhooks,
-      timestamp: new Date().toISOString(),
-    });
-  })
-);
-
-/**
  * Wait Resume Webhook Endpoint - resumes a paused workflow execution
  * Called when a Wait node is in "On Webhook Call" mode
  * 
@@ -431,10 +399,6 @@ router.all(
   "/wait/:waitId/resume",
   asyncHandler(async (req: Request, res: Response) => {
     const { waitId } = req.params;
-
-    console.log(`⏰ Wait resume webhook received: ${req.method} /webhook/wait/${waitId}/resume`);
-    console.log(`📝 Body:`, req.body);
-    console.log(`📝 Query:`, req.query);
 
     // Get WaitJobManager
     const { getWaitJobManager } = await import("../services/execution/WaitJobManager");
@@ -451,7 +415,7 @@ router.all(
 
     // Get the wait record to check options
     const waitRecord = await waitJobManager.getWait(waitId);
-    
+
     if (!waitRecord) {
       return res.status(404).json({
         success: false,
@@ -462,11 +426,11 @@ router.all(
     }
 
     const webhookOptions = (waitRecord.webhookOptions as any) || {};
-    
+
     // Apply CORS headers
     const allowedOrigins = webhookOptions.allowedOrigins || '*';
     const origin = req.get('Origin');
-    
+
     if (allowedOrigins === '*') {
       res.setHeader('Access-Control-Allow-Origin', '*');
     } else if (origin) {
@@ -478,7 +442,7 @@ router.all(
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key');
-    
+
     // Handle preflight OPTIONS request
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -502,7 +466,7 @@ router.all(
     if (ipWhitelist) {
       const clientIp = req.ip || req.connection?.remoteAddress || '';
       const allowedIps = ipWhitelist.split(',').map((ip: string) => ip.trim()).filter((ip: string) => ip);
-      
+
       const isIpAllowed = allowedIps.some((allowedIp: string) => {
         // Simple IP match (supports exact match and basic CIDR)
         if (allowedIp.includes('/')) {
@@ -512,9 +476,9 @@ router.all(
         }
         return clientIp === allowedIp || clientIp.endsWith(allowedIp);
       });
-      
+
       if (!isIpAllowed) {
-        console.log(`❌ IP ${clientIp} not in whitelist: ${ipWhitelist}`);
+
         return res.status(403).json({
           success: false,
           error: "Forbidden",
@@ -526,10 +490,10 @@ router.all(
 
     // Validate authentication using the same pattern as TriggerService
     const authConfig = webhookOptions.authConfig || { type: 'none' };
-    
+
     if (authConfig.type !== 'none') {
       let isAuthenticated = false;
-      
+
       switch (authConfig.type) {
         case 'basic': {
           // Validate Basic Authentication (username:password)
@@ -539,41 +503,41 @@ router.all(
               const base64Credentials = authHeader.substring(6);
               const credentials = Buffer.from(base64Credentials, 'base64').toString('utf-8');
               const [username, password] = credentials.split(':');
-              
+
               const expectedUsername = authConfig.settings?.username;
               const expectedPassword = authConfig.settings?.password;
-              
+
               isAuthenticated = username === expectedUsername && password === expectedPassword;
-            } catch (error) {
-              console.log(`❌ Basic auth decoding failed for wait ${waitId}`);
+            } catch {
+              isAuthenticated = false;
             }
           }
           break;
         }
-        
+
         case 'header': {
           // Validate custom header authentication
           const headerName = authConfig.settings?.headerName || 'Authorization';
           const expectedValue = authConfig.settings?.expectedValue;
           const headerValue = req.get(headerName) || '';
-          
+
           isAuthenticated = headerValue === expectedValue;
           break;
         }
-        
+
         case 'query': {
           // Validate query parameter authentication
           const queryParam = authConfig.settings?.queryParam || 'token';
           const expectedValue = authConfig.settings?.expectedValue;
           const queryValue = req.query[queryParam] as string || '';
-          
+
           isAuthenticated = queryValue === expectedValue;
           break;
         }
       }
-      
+
       if (!isAuthenticated) {
-        console.log(`❌ Authentication failed for wait ${waitId}, type: ${authConfig.type}`);
+
         return res.status(401).json({
           success: false,
           error: "Unauthorized",
@@ -598,7 +562,7 @@ router.all(
       const result = await waitJobManager.resumeWaitViaWebhook(waitId, webhookData);
 
       if (result.success) {
-        console.log(`✅ Wait resumed successfully: ${waitId}`);
+
         const responseMessage = webhookOptions.responseMessage || 'Workflow resumed successfully';
         res.json({
           success: true,
@@ -608,12 +572,12 @@ router.all(
           timestamp: new Date().toISOString(),
         });
       } else {
-        console.log(`❌ Wait resume failed: ${result.message}`);
+
         const statusCode = result.message.includes("not found") ? 404 
           : result.message.includes("expired") ? 410 
           : result.message.includes("already") ? 409 
           : 400;
-        
+
         res.status(statusCode).json({
           success: false,
           error: getErrorTitle(statusCode),
@@ -623,7 +587,7 @@ router.all(
         });
       }
     } catch (error: any) {
-      console.error(`❌ Wait resume error:`, error);
+
       res.status(500).json({
         success: false,
         error: "Internal Server Error",
@@ -666,22 +630,13 @@ router.all(
   webhookLimiter,
   asyncHandler(async (req: Request, res: Response) => {
     const { webhookId } = req.params;
-    
+
     // Extract the full path after /webhook/ for pattern matching
     // e.g., /webhook/users/123 -> users/123
     const fullPath = req.path.replace(/^\//, ''); // Remove leading slash
 
-    console.log(`📨 Webhook received: ${req.method} /webhook/${fullPath}`);
-    console.log(`📝 Headers:`, req.headers);
-    console.log(`📝 Body:`, req.body);
-    console.log(`📝 Query:`, req.query);
-    console.log(`📝 Path: ${req.path}, URL: ${req.url}, OriginalURL: ${req.originalUrl}`);
-    console.log(`📝 Binary Data:`, (req as any).binaryData ? 'Present' : 'Not present');
-
     // Check for test mode - if ?test=true or ?visualize=true, notify frontend before executing
     const testMode = req.query.test === 'true' || req.query.visualize === 'true';
-
-    console.log(`🔍 Test mode detection: req.query.test = "${req.query.test}", testMode = ${testMode}`);
 
     const webhookRequest = buildWebhookRequest(req);
 
@@ -694,13 +649,12 @@ router.all(
       );
 
       if (result.success) {
-        console.log(
-          `✅ Webhook processed successfully - Execution ID: ${result.executionId}`
-        );
+
         sendWebhookResponse(res, result, testMode, result.webhookOptions);
       } else {
-        console.error(`❌ Webhook processing failed: ${result.error}`);
+
         const statusCode = getStatusCodeFromError(result.error);
+        if (statusCode === 429) res.set("Retry-After", "1");
 
         sendErrorResponse(
           res,
@@ -710,15 +664,14 @@ router.all(
         );
       }
     } catch (error: any) {
-      console.error(`❌ Webhook error:`, error);
-      
+
       // Handle AppError with specific status codes
       const statusCode = error.statusCode || 500;
-      
+
       sendErrorResponse(
         res,
         statusCode,
-        error.message || "An unexpected error occurred while processing the webhook",
+        "An unexpected error occurred while processing the webhook",
         {
           webhookId,
           allowedMethods: error.allowedMethods,
@@ -734,24 +687,13 @@ router.all(
   webhookLimiter,
   asyncHandler(async (req: Request, res: Response) => {
     const { webhookId } = req.params;
-    const pathSuffix = req.params[0] || "";
-    
+
     // Extract the full path after /webhook/ for pattern matching
     // e.g., /webhook/users/123/posts -> users/123/posts
     const fullPath = req.path.replace(/^\//, ''); // Remove leading slash
 
-    console.log(
-      `📨 Webhook received: ${req.method} /webhook/${fullPath}`
-    );
-    console.log(`📝 Headers:`, req.headers);
-    console.log(`📝 Body:`, req.body);
-    console.log(`📝 Query:`, req.query);
-    console.log(`📝 Path: ${req.path}, URL: ${req.url}, OriginalURL: ${req.originalUrl}`);
-
     // Check for test mode - if ?test=true or ?visualize=true, notify frontend before executing
     const testMode = req.query.test === 'true' || req.query.visualize === 'true';
-
-    console.log(`🔍 Test mode detection: req.query.test = "${req.query.test}", testMode = ${testMode}`);
 
     const webhookRequest = buildWebhookRequest(req);
 
@@ -764,13 +706,12 @@ router.all(
       );
 
       if (result.success) {
-        console.log(
-          `✅ Webhook processed successfully - Execution ID: ${result.executionId}`
-        );
+
         sendWebhookResponse(res, result, testMode, result.webhookOptions);
       } else {
-        console.error(`❌ Webhook processing failed: ${result.error}`);
+
         const statusCode = getStatusCodeFromError(result.error);
+        if (statusCode === 429) res.set("Retry-After", "1");
 
         sendErrorResponse(
           res,
@@ -780,15 +721,14 @@ router.all(
         );
       }
     } catch (error: any) {
-      console.error(`❌ Webhook error:`, error);
-      
+
       // Handle AppError with specific status codes
       const statusCode = error.statusCode || 500;
-      
+
       sendErrorResponse(
         res,
         statusCode,
-        error.message || "An unexpected error occurred while processing the webhook",
+        "An unexpected error occurred while processing the webhook",
         {
           webhookId,
           allowedMethods: error.allowedMethods,
@@ -806,8 +746,6 @@ router.post(
   "/:webhookId/test",
   asyncHandler(async (req: Request, res: Response) => {
     const { webhookId } = req.params;
-
-    console.log(`🧪 Webhook test: ${webhookId}`);
 
     // Just validate the webhook exists without triggering
     const triggerService = await ensureTriggerServiceInitialized();
@@ -835,6 +773,4 @@ router.post(
 
 export { router as webhookRoutes };
 export default router;
-
-
 

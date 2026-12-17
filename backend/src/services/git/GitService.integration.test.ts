@@ -3,22 +3,23 @@
  * This test verifies the getStatus method works correctly with a real Git repository
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import * as fs from 'fs-extra';
-import * as git from 'isomorphic-git';
-import { GitService } from './GitService';
-import { db } from '../../db/client';
+
+import { scope, fakeDb as db } from './testFixture';
+const { GitService } = await import('./GitService');
+
 import { workflowGitConfigs } from '../../db/schema/git';
 import { eq, and } from 'drizzle-orm';
-import { getWorkflowRepoPath } from '../../config/git';
+const { getWorkflowRepoPath } = await import('../../config/git');
 
 describe('GitService.getStatus - Integration Test', () => {
-  let gitService: GitService;
+  let gitService: InstanceType<typeof GitService>;
   const testWorkflowId = 'integration-test-workflow-' + Date.now();
-  const testUserId = 'integration-test-user-' + Date.now();
+  const testUserId = 'test-user-456';
 
   beforeAll(async () => {
-    gitService = new GitService();
+    gitService = new GitService(scope);
   });
 
   afterAll(async () => {
@@ -27,14 +28,14 @@ describe('GitService.getStatus - Integration Test', () => {
       await db
         .delete(workflowGitConfigs)
         .where(eq(workflowGitConfigs.workflowId, testWorkflowId));
-    } catch (error) {
+    } catch {
       // Ignore
     }
 
     const repoPath = getWorkflowRepoPath(testWorkflowId);
     try {
       await fs.remove(repoPath);
-    } catch (error) {
+    } catch {
       // Ignore
     }
   });

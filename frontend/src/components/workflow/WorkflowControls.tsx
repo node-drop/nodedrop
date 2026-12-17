@@ -1,3 +1,5 @@
+import { persistWorkflow } from '@/hooks/workflow/persistWorkflow'
+import { toast } from 'sonner'
 import { NodeIcon } from '@/components/workflow/components/NodeIcon'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -399,62 +401,16 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
       const { userService } = await import('@/services/user')
       const preferences = await userService.getPreferences()
       
-      if (preferences.autoSave?.saveOnExecute && preferences.autoSave?.enabled) {
-        const { isDirty, isTitleDirty } = useWorkflowStore.getState()
-        
-        if (isDirty || isTitleDirty) {
-          console.log('[WorkflowControls] Saving before execution...')
-          
-          // Import workflowService directly instead of using the hook
-          const { workflowService } = await import('@/services')
-          const { setWorkflow, setDirty, saveTitle } = useWorkflowStore.getState()
-          const { user } = await import('@/stores').then(m => m.useAuthStore.getState())
-          
-          if (workflow && user) {
-            try {
-              // Save title changes first if needed
-              if (isTitleDirty) {
-                saveTitle()
-              }
-
-              // Build workflow data
-              const { extractTriggersFromNodes } = await import('@nodedrop/utils')
-              const { useNodeTypes } = await import('@/stores')
-              const activeNodeTypes = useNodeTypes().activeNodeTypes
-              
-              const triggers = extractTriggersFromNodes(workflow.nodes, activeNodeTypes)
-              const workflowData = {
-                name: workflow.name,
-                description: workflow.description,
-                nodes: workflow.nodes,
-                connections: workflow.connections,
-                triggers: triggers,
-                settings: workflow.settings,
-                active: workflow.active,
-                category: workflow.category || undefined,
-                tags: workflow.tags,
-                teamId: workflow.teamId !== undefined && workflow.teamId !== null ? workflow.teamId : undefined,
-              }
-
-              const isNewWorkflow = workflow.id === 'new' || !workflow.id
-              
-              // Save workflow
-              const savedWorkflow = isNewWorkflow
-                ? await workflowService.createWorkflow(workflowData)
-                : await workflowService.updateWorkflow(workflow.id, workflowData)
-
-              setWorkflow(savedWorkflow)
-              setDirty(false)
-              
-              console.log('[WorkflowControls] Saved successfully before execution')
-            } catch (error) {
-              console.error('[WorkflowControls] Failed to save before execution:', error)
-              // Continue with execution anyway
-            }
-          }
+      const current = useWorkflowStore.getState()
+      if (current.workflow?.id !== workflow.id) return
+      if (preferences.autoSave?.saveOnExecute && preferences.autoSave.enabled &&
+          (current.isDirty || current.isTitleDirty)) {
+        if (!(await persistWorkflow(true))) {
+          toast.error('The workflow changed while saving. Review your edits and run again.')
+          return
         }
       }
-      
+
       // Execute the workflow using the workflow store's executeNode method
       const { executeNode } = useWorkflowStore.getState()
       await executeNode(triggerNodeId || workflow.nodes.find(n => 
@@ -462,7 +418,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
         ['manual-trigger', 'webhook-trigger', 'schedule-trigger', 'workflow-called', 'error-trigger'].includes(n.type)
       )?.id || '', undefined, 'workflow')
     } catch (error) {
-      console.error('Failed to execute workflow:', error)
+      toast.error(error instanceof Error ? error.message : 'Failed to execute workflow')
     }
   }
 
@@ -489,8 +445,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
         <>
           {pinnedNodeTypes.map((nodeType) => (
             <ContextMenu key={nodeType.name}>
-              <ContextMenuTrigger asChild>
-                <div
+              <ContextMenuTrigger render={<div
                   draggable
                   onDragStart={(e) => handleDragStart(e, nodeType.name)}
                   onDragEnd={handleDragEnd}
@@ -504,8 +459,7 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
                   )}
                 >
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
+                    <TooltipTrigger render={<button
                         onClick={() => handleAddPinnedNode(nodeType)}
                         className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                         aria-label={`Add ${nodeType.displayName}`}
@@ -521,15 +475,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
                           }}
                           size="sm"
                         />
-                      </button>
-                    </TooltipTrigger>
+                      </button>} />
                     <TooltipContent side="top">
                       <p>Add {nodeType.displayName}</p>
                       <p className="text-xs text-muted-foreground">Drag to reorder</p>
                     </TooltipContent>
                   </Tooltip>
-                </div>
-              </ContextMenuTrigger>
+                </div>} />
               <ContextMenuContent className="w-32">
                 <ContextMenuItem 
                   onClick={() => handleMovePinnedNodeLeft(nodeType.name)}
@@ -579,32 +531,28 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
           {/* Group Selected Nodes / Add Group */}
           {selectedNodeCount >= 2 ? (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <button
+              <TooltipTrigger render={<button
                   onClick={handleGroupSelectedNodes}
                   className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   aria-label={`Group ${selectedNodeCount} selected nodes`}
                 >
                   <Box className="h-4 w-4" />
                   <span className="text-xs font-medium">{selectedNodeCount}</span>
-                </button>
-              </TooltipTrigger>
+                </button>} />
               <TooltipContent side="top">
                 <p>Group {selectedNodeCount} selected nodes</p>
               </TooltipContent>
             </Tooltip>
           ) : (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <button
+              <TooltipTrigger render={<button
                   onClick={handleAddGroup}
                   disabled={true}
                   className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   aria-label="Add Group (Select at least 2 nodes)"
                 >
                   <Box className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
+                </button>} />
               <TooltipContent side="top">
                 <p>Select at least 2 nodes to group</p>
               </TooltipContent>
@@ -613,15 +561,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
           {/* Add Annotation */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={handleAddAnnotation}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Add Annotation"
               >
                 <MessageSquare className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Add Annotation</p>
             </TooltipContent>
@@ -636,15 +582,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Zoom Out */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => zoomOut()}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Zoom Out"
           >
             <ZoomOut className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Zoom Out</p>
         </TooltipContent>
@@ -652,15 +596,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Zoom In */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => zoomIn()}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Zoom In"
           >
             <ZoomIn className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Zoom In</p>
         </TooltipContent>
@@ -668,15 +610,13 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
       {/* Fit View */}
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
+        <TooltipTrigger render={<button
             onClick={() => fitView({ padding: 0.1 })}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             aria-label="Fit View"
           >
             <Maximize2 className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
+          </button>} />
         <TooltipContent side="top">
           <p>Fit View</p>
         </TooltipContent>
@@ -689,16 +629,14 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
           
           {/* Undo */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={undo}
                 disabled={!canUndo()}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Undo"
               >
                 <Undo className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Undo (Ctrl+Z)</p>
             </TooltipContent>
@@ -706,16 +644,14 @@ export function WorkflowControls({ className, showAddNode = true, showExecute = 
 
           {/* Redo */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+            <TooltipTrigger render={<button
                 onClick={redo}
                 disabled={!canRedo()}
                 className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Redo"
               >
                 <Redo className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
+              </button>} />
             <TooltipContent side="top">
               <p>Redo (Ctrl+Y)</p>
             </TooltipContent>

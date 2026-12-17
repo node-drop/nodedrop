@@ -273,11 +273,9 @@ export function ExecutionDetailPage() {
             </div>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm">
                   <MoreHorizontal className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={handleRetry}>
                   <RefreshCw className="w-4 h-4 mr-2" />

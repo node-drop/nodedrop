@@ -18,6 +18,8 @@ export interface ExportOptions {
 }
 
 export interface ImportResult {
+  status?: 'complete' | 'partial'
+  linkedCredentials?: number
   workflows: { imported: number; errors: string[] }
   variables: { imported: number; errors: string[] }
   credentials: { imported: number; errors: string[] }
@@ -75,8 +77,13 @@ class BackupService {
       reader.onload = (e) => {
         try {
           const data = JSON.parse(e.target?.result as string)
+          if (data?.version !== '1.0.0' ||
+              !['workflows', 'variables', 'credentials', 'environments'].every(key => Array.isArray(data[key]))) {
+            reject(new Error('Unsupported backup version or missing record groups'))
+            return
+          }
           resolve(data)
-        } catch (error) {
+        } catch {
           reject(new Error('Invalid backup file format'))
         }
       }

@@ -1,33 +1,59 @@
-// @ts-nocheck
 import { Response, Router } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { 
-  AuthenticatedRequest, 
+
   requireAuth, 
   validateCredentialSharing 
 } from "../middleware/auth";
 import {
   WorkspaceRequest,
   requireWorkspace,
+  requireWorkspaceRole,
   checkWorkspaceLimit,
 } from "../middleware/workspace";
-import { AppError } from "../utils/errors";
+import { AppError } from "../middleware/errorHandler";
+import { db } from "../db/client";
+import { credentials, workspaceMembers } from "../db/schema";
+import { and, eq } from "drizzle-orm";
+import type { NextFunction } from "express";
 import {
   credentialCreateSchema,
   credentialUpdateSchema,
 } from "../utils/validation";
 
 const router = Router();
+const canWrite = requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]);
+
+// A share grants use only. Management and raw OAuth tokens remain owner-only.
+const owned = asyncHandler(async (req: WorkspaceRequest, _res: Response, next: NextFunction) => {
+  const credential = await db.query.credentials.findFirst({
+    columns: { id: true },
+    where: and(eq(credentials.id, req.params.id), eq(credentials.userId, req.user!.id),
+      eq(credentials.workspaceId, req.workspace!.workspaceId)),
+  });
+  if (!credential) throw new AppError("Credential not found", 404, "CREDENTIAL_NOT_FOUND");
+  next();
+});
+
+const memberTarget = asyncHandler(async (req: WorkspaceRequest, _res: Response, next: NextFunction) => {
+  const target = req.params.userId ?? req.body.userId;
+  if (typeof target !== "string" || !target) throw new AppError("User ID is required", 400);
+  const member = await db.query.workspaceMembers.findFirst({
+    columns: { id: true },
+    where: and(eq(workspaceMembers.workspaceId, req.workspace!.workspaceId), eq(workspaceMembers.userId, target)),
+  });
+  if (!member) throw new AppError("Member not found", 404, "MEMBER_NOT_FOUND");
+  next();
+});
 
 // Use global credential service instance (shared with NodeLoader)
-const getCredentialService = () => {
+const getCredentialService = (): import("../services/CredentialService.factory").ICredentialService => {
   if (!global.credentialService) {
     throw new Error("CredentialService not initialized");
   }
   return global.credentialService;
 };
 
-// Get all credentials for the authenticated user (owned + shared)
 router.get(
   "/",
   requireAuth,
@@ -46,10 +72,12 @@ router.get(
     // For each owned credential, get share information
     const ownedWithShares = await Promise.all(
       ownedCredentials.map(async (cred) => {
+        if (!cred.isOwner) return { ...cred, isShared: true };
         try {
           const shares = await getCredentialService().getCredentialShares(
             cred.id,
-            req.user!.id
+            req.user!.id,
+            req.workspace!.workspaceId
           );
           return {
             ...cred,
@@ -61,29 +89,20 @@ router.get(
             })),
             shareCount: shares.length
           };
-        } catch (err) {
+        } catch {
           // If getting shares fails, just return credential without share info
           return { ...cred, sharedWith: [], shareCount: 0 };
         }
       })
     );
 
-    // Get shared credentials
-    const sharedCredentials = await getCredentialService().getSharedCredentials(
-      req.user!.id
-    );
-
-    // Merge both lists
-    const allCredentials = [...ownedWithShares, ...sharedCredentials];
-
     res.json({
       success: true,
-      data: allCredentials,
+      data: ownedWithShares,
     });
   })
 );
 
-// Get available credential types
 router.get(
   "/types",
   requireAuth,
@@ -94,9 +113,9 @@ router.get(
     // Serialize credential types to evaluate getter functions
     const serializedTypes = credentialTypes.map(type => ({
       ...type,
-      properties: type.properties.map(prop => {
+      properties: type.properties.map((prop: Record<string, unknown>) => {
         const serializedProp: any = { ...prop };
-        
+
         // Evaluate getter functions for placeholder and default
         if (prop.placeholder !== undefined) {
           serializedProp.placeholder = prop.placeholder;
@@ -104,7 +123,7 @@ router.get(
         if (prop.default !== undefined) {
           serializedProp.default = prop.default;
         }
-        
+
         return serializedProp;
       })
     }));
@@ -126,33 +145,33 @@ router.get(
     const { nodeType } = req.query;
 
     const credentialType = getCredentialService().getCredentialType(typeName);
-    
+
     if (!credentialType) {
       throw new AppError("Credential type not found", 404);
     }
 
     // If nodeType is provided, get node-specific defaults and displayName
-    let defaults: Record<string, any> = {};
-    let contextualCredentialType = { ...credentialType };
-    
+    const defaults: Record<string, any> = {};
+    const contextualCredentialType = { ...credentialType };
+
     if (nodeType) {
       // Get node definition to extract credential properties
       const nodeService = global.nodeService;
       if (nodeService) {
         try {
           const nodeDefinition = await nodeService.getNodeDefinition(nodeType as string);
-          
+
           if (nodeDefinition?.credentials) {
             const credDef = nodeDefinition.credentials.find(
               (c: any) => c.name === typeName
             );
-            
+
             if (credDef) {
               // Use context-specific displayName if provided
               if (credDef.displayName) {
                 contextualCredentialType.displayName = credDef.displayName;
               }
-              
+
               // Extract default values from node's credential properties
               if (credDef.properties) {
                 credDef.properties.forEach((prop: any) => {
@@ -173,9 +192,9 @@ router.get(
     // Serialize credential type to evaluate getter functions
     const serializedType = {
       ...contextualCredentialType,
-      properties: contextualCredentialType.properties.map(prop => {
+      properties: contextualCredentialType.properties.map((prop: Record<string, unknown>) => {
         const serializedProp: any = { ...prop };
-        
+
         // Evaluate getter functions for placeholder and default
         if (prop.placeholder !== undefined) {
           serializedProp.placeholder = prop.placeholder;
@@ -183,7 +202,7 @@ router.get(
         if (prop.default !== undefined) {
           serializedProp.default = prop.default;
         }
-        
+
         return serializedProp;
       })
     };
@@ -213,7 +232,7 @@ router.get(
     const expiringCredentials =
       await getCredentialService().getExpiringCredentials(
         req.user!.id,
-        warningDays
+        warningDays, { workspaceId: req.workspace!.workspaceId }
       );
 
     res.json({
@@ -228,13 +247,16 @@ router.get(
 router.get(
   "/:id/access-token",
   requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspace,
+  canWrite,
+  owned,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
 
     // Get credential
     const credential = await getCredentialService().getCredential(
       id,
-      req.user!.id
+      req.user!.id, { workspaceId: req.workspace!.workspaceId }
     );
 
     if (!credential) {
@@ -252,6 +274,7 @@ router.get(
       throw new AppError("No access token found in credential", 400);
     }
 
+    res.set("Cache-Control", "no-store");
     res.json({
       success: true,
       accessToken,
@@ -259,7 +282,22 @@ router.get(
   })
 );
 
-// Get a specific credential
+router.get(
+  "/shared-with-me",
+  requireAuth,
+  requireWorkspace,
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const sharedCredentials = await getCredentialService().getSharedCredentials(
+      req.user!.id, { workspaceId: req.workspace!.workspaceId }
+    );
+
+    res.json({
+      success: true,
+      data: sharedCredentials,
+    });
+  })
+);
+
 router.get(
   "/:id",
   requireAuth,
@@ -269,7 +307,7 @@ router.get(
 
     const credential = await getCredentialService().getCredential(
       id,
-      req.user!.id
+      req.user!.id, { workspaceId: req.workspace!.workspaceId }
     );
 
     if (!credential) {
@@ -277,7 +315,7 @@ router.get(
     }
 
     // Don't return decrypted data in GET requests for security
-    const { data, ...credentialWithoutData } = credential;
+    const { data: _data, ...credentialWithoutData } = credential;
 
     res.json({
       success: true,
@@ -286,29 +324,13 @@ router.get(
   })
 );
 
-// Get credential for execution (internal endpoint)
-router.get(
-  "/:id/execution",
-  requireAuth,
-  requireWorkspace,
-  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const { id } = req.params;
+// Credential material is resolved only by server-side execution services.
 
-    const credentialData =
-      await getCredentialService().getCredentialForExecution(id, req.user!.id);
-
-    res.json({
-      success: true,
-      data: credentialData,
-    });
-  })
-);
-
-// Create a new credential
 router.post(
   "/",
   requireAuth,
   requireWorkspace,
+  canWrite,
   checkWorkspaceLimit("credential"),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const validatedData = credentialCreateSchema.parse(req.body);
@@ -324,7 +346,7 @@ router.post(
     );
 
     // Don't return decrypted data
-    const { data, ...credentialWithoutData } = credential;
+    const { data: _data, ...credentialWithoutData } = credential;
 
     res.status(201).json({
       success: true,
@@ -333,11 +355,12 @@ router.post(
   })
 );
 
-// Update a credential
 router.put(
   "/:id",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
     const validatedData = credentialUpdateSchema.parse(req.body);
@@ -349,11 +372,11 @@ router.put(
         name: validatedData.name,
         data: validatedData.data,
         expiresAt: validatedData.expiresAt,
-      }
+      }, req.workspace!.workspaceId
     );
 
     // Don't return decrypted data
-    const { data, ...credentialWithoutData } = credential;
+    const { data: _data, ...credentialWithoutData } = credential;
 
     res.json({
       success: true,
@@ -362,15 +385,16 @@ router.put(
   })
 );
 
-// Delete a credential
 router.delete(
   "/:id",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
 
-    await getCredentialService().deleteCredential(id, req.user!.id);
+    await getCredentialService().deleteCredential(id, req.user!.id, req.workspace!.workspaceId);
 
     res.json({
       success: true,
@@ -379,11 +403,11 @@ router.delete(
   })
 );
 
-// Test a credential
 router.post(
   "/test",
   requireAuth,
   requireWorkspace,
+  canWrite,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { type, data } = req.body;
 
@@ -405,6 +429,7 @@ router.post(
   "/test-saved",
   requireAuth,
   requireWorkspace,
+  canWrite,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { credentialId } = req.body;
 
@@ -415,7 +440,7 @@ router.post(
     // Get the credential from database
     const credential = await getCredentialService().getCredential(
       credentialId,
-      req.user!.id
+      req.user!.id, { workspaceId: req.workspace!.workspaceId }
     );
 
     if (!credential) {
@@ -440,6 +465,8 @@ router.post(
   "/:id/rotate",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
     const { data } = req.body;
@@ -451,11 +478,11 @@ router.post(
     const rotatedCredential = await getCredentialService().rotateCredential(
       id,
       req.user!.id,
-      data
+      data, req.workspace!.workspaceId
     );
 
     // Don't return decrypted data
-    const { data: credentialData, ...credentialWithoutData } =
+    const { data: _credentialData, ...credentialWithoutData } =
       rotatedCredential;
 
     res.json({
@@ -471,33 +498,20 @@ router.post(
 // ============================================
 
 // Get credentials shared WITH me
-router.get(
-  "/shared-with-me",
-  requireAuth,
-  requireWorkspace,
-  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
-    const sharedCredentials = await getCredentialService().getSharedCredentials(
-      req.user!.id
-    );
-
-    res.json({
-      success: true,
-      data: sharedCredentials,
-    });
-  })
-);
 
 // Get shares for a specific credential (who has access)
 router.get(
   "/:id/shares",
   requireAuth,
   requireWorkspace,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
 
     const shares = await getCredentialService().getCredentialShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({
@@ -507,12 +521,13 @@ router.get(
   })
 );
 
-// Share credential with a user
-// Requirements: 13.3 - Validates both users have valid sessions
 router.post(
   "/:id/share",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
+  memberTarget,
   validateCredentialSharing, // Validates target user has active session (Requirements: 13.3)
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
@@ -529,9 +544,9 @@ router.post(
     const share = await getCredentialService().shareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
-      permission,
-      req.user!.id
+      permission
     );
 
     res.status(201).json({
@@ -547,6 +562,9 @@ router.put(
   "/:id/share/:userId",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
+  memberTarget,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id, userId } = req.params;
     const { permission } = req.body;
@@ -558,6 +576,7 @@ router.put(
     const updatedShare = await getCredentialService().updateSharePermission(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId,
       permission
     );
@@ -575,12 +594,15 @@ router.delete(
   "/:id/share/:userId",
   requireAuth,
   requireWorkspace,
+  canWrite,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id, userId } = req.params;
 
     await getCredentialService().unshareCredential(
       id,
       req.user!.id,
+      req.workspace!.workspaceId,
       userId
     );
 
@@ -600,15 +622,17 @@ router.get(
   "/:id/teams",
   requireAuth,
   requireWorkspace,
+  owned,
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { id } = req.params;
 
     // Import TeamService
     const { TeamService } = await import("../services/TeamService");
-    
+
     const shares = await TeamService.getCredentialTeamShares(
       id,
-      req.user!.id
+      req.user!.id,
+      req.workspace!.workspaceId
     );
 
     res.json({

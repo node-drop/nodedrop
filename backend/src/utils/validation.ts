@@ -152,7 +152,7 @@ export const nodeTypeCreateSchema = z.object({
   group: z.array(z.string()),
   version: z.number().positive(),
   description: z.string(),
-  defaults: z.record(z.any()),
+  defaults: z.record(z.string(), z.any()),
   inputs: z.array(z.string()),
   outputs: z.array(z.string()),
   properties: z.array(NodePropertySchema),

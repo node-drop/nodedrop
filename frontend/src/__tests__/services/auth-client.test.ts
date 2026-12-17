@@ -10,7 +10,7 @@
  * Requirements: 10.1, 10.2, 10.3
  */
 
-import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 
 // Store the captured config
 let capturedConfig: any = null;

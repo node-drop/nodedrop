@@ -75,68 +75,59 @@ export function ExecutionPanelHeader({
         </div>
         <div className="flex items-center space-x-2">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={() => openRightSidebar('executions')}
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
               >
                 <Activity className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>View execution history</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={() => openRightSidebar('git')}
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
               >
                 <GitBranch className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>Git version control</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={() => openRightSidebar('copilot')}
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
               >
                 <Bot className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>Copilot AI assistant</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={validateAndShowResult}
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
               >
                 <CheckCircle className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>Validate workflow</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={() => openRightSidebar('template')}
                 variant="ghost"
                 size="sm"
@@ -144,23 +135,20 @@ export function ExecutionPanelHeader({
                 disabled={!hasSelectedNodes}
               >
                 <PackagePlus className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>{hasSelectedNodes ? `Create custom node from ${selectedNodesCount} selected node${selectedNodesCount !== 1 ? 's' : ''}` : 'Select nodes to create custom node'}</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
+            <TooltipTrigger render={<Button
                 onClick={toggleRightSidebar}
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
               >
                 <PanelRight className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+              </Button>} />
             <TooltipContent>
               <p>{showRightSidebar ? 'Hide sidebar' : 'Show sidebar'}</p>
             </TooltipContent>
@@ -185,8 +173,7 @@ export function ExecutionPanelHeader({
             </div>
             <div className="flex items-center gap-1">
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     onClick={copyResumeUrl}
                     variant="ghost"
                     size="sm"
@@ -194,15 +181,13 @@ export function ExecutionPanelHeader({
                   >
                     <Copy className="h-3.5 w-3.5 mr-1" />
                     Copy URL
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Copy resume webhook URL</p>
                 </TooltipContent>
               </Tooltip>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
+                <TooltipTrigger render={<Button
                     onClick={openResumeUrl}
                     variant="ghost"
                     size="sm"
@@ -210,8 +195,7 @@ export function ExecutionPanelHeader({
                   >
                     <ExternalLink className="h-3.5 w-3.5 mr-1" />
                     Resume Now
-                  </Button>
-                </TooltipTrigger>
+                  </Button>} />
                 <TooltipContent>
                   <p>Open resume URL (triggers webhook)</p>
                 </TooltipContent>

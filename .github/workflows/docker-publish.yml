@@ -13,7 +13,11 @@ env:
   IMAGE_NAME: node-drop/nodedrop
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
   build-and-push:
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,19 +27,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Get version from package.json
         id: package-version
         run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (tags, labels)
         id: meta
@@ -52,14 +53,14 @@ jobs:
             # Tag with git SHA for traceability
             type=sha,prefix=sha-,format=short
 
-      - name: Build and push Docker image
+      - name: Build release image
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          tags: nodedrop-candidate:local
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -70,5 +71,39 @@ jobs:
             VERSION=${{ github.ref_type == 'tag' && github.ref_name || steps.package-version.outputs.version }}
           provenance: false
 
-      - name: Image digest
-        run: echo "Image published with digest ${{ steps.build.outputs.digest }}"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Set up Chromium
+        run: |
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          node tests/browser/node_modules/playwright/cli.js install --with-deps chromium
+
+      - name: Verify the candidate
+        id: verified
+        run: node tests/verify-candidate.mjs --release
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the verified image
+        env:
+          VERIFIED_ID: ${{ steps.verified.outputs.image_id }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          test -n "$IMAGE_TAGS"
+          [[ "$VERIFIED_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect nodedrop-candidate:local --format '{{.Id}}')" = "$VERIFIED_ID"
+          while IFS= read -r tag; do
+            test -n "$tag" || continue
+            docker tag "$VERIFIED_ID" "$tag"
+            docker push "$tag"
+          done <<< "$IMAGE_TAGS"
+          docker image inspect "$VERIFIED_ID" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

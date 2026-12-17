@@ -12,7 +12,7 @@ export function useReactFlowStyles() {
 
   const edgeStyle = useMemo(
     () => ({
-      stroke: isDarkMode ? "hsl(var(--border))" : "#b1b1b7",
+      stroke: isDarkMode ? "var(--border)" : "#b1b1b7",
       strokeWidth: 2,
     }),
     [isDarkMode]
@@ -20,7 +20,7 @@ export function useReactFlowStyles() {
 
   const connectionLineStyle = useMemo(
     () => ({
-      stroke: isDarkMode ? "hsl(var(--primary))" : "#5865f2",
+      stroke: isDarkMode ? "var(--primary)" : "#5865f2",
       strokeWidth: 2,
     }),
     [isDarkMode]

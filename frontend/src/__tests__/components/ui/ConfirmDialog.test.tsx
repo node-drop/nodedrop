@@ -167,7 +167,7 @@ describe('ConfirmDialog Component', () => {
       it('should show loading state on confirm button', () => {
         render(<ConfirmDialog {...defaultProps} loading />)
         
-        const confirmButton = screen.getByText('Processing...')
+        const confirmButton = screen.getByRole('button', { name: /Processing/ })
         expect(confirmButton).toBeDisabled()
         expect(confirmButton).toHaveClass('opacity-50', 'cursor-not-allowed')
       })
@@ -233,6 +233,7 @@ describe('ConfirmDialog Component', () => {
 
   describe('useConfirmDialog Hook', () => {
     function TestComponent() {
+      const [decision, setDecision] = React.useState<boolean>()
       const { showConfirm, ConfirmDialog } = useConfirmDialog()
       
       const handleShowConfirm = async () => {
@@ -241,17 +242,14 @@ describe('ConfirmDialog Component', () => {
           message: 'Test message'
         })
         
-        // Add result to DOM for testing
-        const resultDiv = document.createElement('div')
-        resultDiv.textContent = `Result: ${result}`
-        resultDiv.setAttribute('data-testid', 'confirm-result')
-        document.body.appendChild(resultDiv)
+        setDecision(result)
       }
       
       return (
         <div>
           <button onClick={handleShowConfirm}>Show Confirm</button>
           <ConfirmDialog />
+          {decision !== undefined && <output data-testid="confirm-result">Result: {String(decision)}</output>}
         </div>
       )
     }

@@ -116,8 +116,7 @@ export const TagsTrigger = ({
   children,
   ...props
 }: TagsTriggerProps) => (
-  <PopoverTrigger asChild>
-    <Button
+  <PopoverTrigger render={<Button
       className={cn('h-auto w-full justify-between p-2', className)}
       // biome-ignore lint/a11y/useSemanticElements: "Required"
       role="combobox"
@@ -130,8 +129,7 @@ export const TagsTrigger = ({
           Select a tag...
         </span>
       </div>
-    </Button>
-  </PopoverTrigger>
+    </Button>} />
 );
 
 export type TagsValueProps = ComponentProps<typeof Badge>;
@@ -201,7 +199,7 @@ export type TagsEmptyProps = ComponentProps<typeof CommandEmpty>;
 
 export const TagsEmpty = ({
   children,
-  className,
+  className: _className,
   ...props
 }: TagsEmptyProps) => (
   <CommandEmpty {...props}>{children ?? 'No tags found.'}</CommandEmpty>

@@ -1,6 +1,11 @@
-import { Router } from "express";
+import { Router, type Response, type NextFunction } from "express";
 import { requireAuth } from "../middleware/auth";
-import { requireWorkspace } from "../middleware/workspace";
+import { and, eq } from "drizzle-orm";
+import { db } from "../db/client";
+import { teams } from "../db/schema/teams";
+import { asyncHandler } from "../middleware/errorHandler";
+import { AppError } from "../utils/errors";
+import { requireWorkspace, type WorkspaceRequest } from "../middleware/workspace";
 import { requireEditionFeature } from "../middleware/edition";
 import {
   addTeamMember,
@@ -35,16 +40,31 @@ const router = Router();
  */
 
 // All team routes require the teamCollaboration feature (Cloud Pro+)
-const teamFeatureGate = requireEditionFeature('teamCollaboration');
+const teamFeatureGate = [
+  requireEditionFeature('teamCollaboration'),
+  asyncHandler(async (req: WorkspaceRequest, _res: Response, next: NextFunction) => {
+    const { workspaceId, userRole } = req.workspace!;
+    if (userRole === "VIEWER" && !["GET", "HEAD"].includes(req.method) &&
+        !["/:id/switch", "/clear-context"].includes(req.route.path)) {
+      throw new AppError("Workspace is read-only", 403);
+    }
+    if (req.params.id) {
+      const team = await db.query.teams.findFirst({
+        columns: { id: true },
+        where: and(eq(teams.id, req.params.id), eq(teams.workspaceId, workspaceId)),
+      });
+      if (!team) throw new AppError("Team not found", 404);
+    }
+    next();
+  }),
+];
 
 // ============================================
 // TEAM CRUD ROUTES
 // ============================================
 
-// GET /api/teams - Get all teams for current user
 router.get("/", requireAuth, requireWorkspace, teamFeatureGate, getUserTeams);
 
-// POST /api/teams - Create a new team
 router.post("/", requireAuth, requireWorkspace, teamFeatureGate, createTeam);
 
 // GET /api/teams/:id - Get team by ID

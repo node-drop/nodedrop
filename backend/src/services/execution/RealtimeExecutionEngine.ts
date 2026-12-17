@@ -1,3 +1,10 @@
+import { DeadlineError, workflowTimeout } from "./Limits";
+import { observeTrigger } from "./TriggerResultObserver";
+import { claimPause, persistPause, readPause, stopPausedRun } from "./WaitLifecycle";
+import { carriesData, planDataFlow } from "./DataFlowPlan";
+import { DuplicateRetryError, RUN_SNAPSHOT_VERSION } from "./RunSnapshot";
+import { queueRequired } from "../../config/execution";
+import { cloud } from "../../cloud/domains";
 /**
  * RealtimeExecutionEngine - WebSocket-first execution engine
  * 
@@ -10,18 +17,18 @@
  */
 
 import { buildNodeIdToNameMap } from "@nodedrop/utils";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { EventEmitter } from "events";
 import { v4 as uuidv4 } from "uuid";
 import * as schema from "../../db/schema";
-import { ExecutionStatus, NodeExecutionStatus } from "../../types/database";
+import { type ExecutionResult, ExecutionStatus, NodeExecutionStatus } from "../../types/database";
 import { buildCredentialsMapping, extractCredentialProperties } from "../../utils/credentialHelpers";
 import { logger } from "../../utils/logger";
 import { NodeService } from "../nodes/NodeService";
 import { ExecutionQueueService, getExecutionQueueService } from "./ExecutionQueueService";
 import { ExecutionPauseError } from "../../errors/ExecutionPauseError";
-import { getWaitJobManager } from "./WaitJobManager";
+
 import { StoredExecutionState } from "../../db/schema/scheduled-waits";
 import { WaitStateManager } from "./WaitStateManager";
 
@@ -44,7 +51,19 @@ interface WorkflowConnection {
     targetInput?: string;
 }
 
+interface DirectOptions {
+    captureSnapshot?: boolean;
+    retryOf?: string;
+    saveToDatabase?: boolean;
+    workspaceId?: string | null;
+    singleNodeMode?: boolean;
+    trigger?: { id: string; finish: (result: ExecutionResult) => void };
+}
+
 interface ExecutionContext {
+    segmentStartedAt: number;
+    workspaceId?: string | null;
+    finish?: (result: ExecutionResult) => void;
     executionId: string;
     workflowId: string;
     userId: string;
@@ -67,6 +86,15 @@ export class RealtimeExecutionEngine extends EventEmitter {
     private activeExecutions: Map<string, ExecutionContext> = new Map();
     private queueService: ExecutionQueueService | null = null;
     private queueInitialized: boolean = false;
+    private draining = false;
+
+    beginDrain(): void {
+        this.draining = true;
+    }
+
+    hasRunningExecutions(): boolean {
+        return Array.from(this.activeExecutions.values()).some(context => context.status === "running");
+    }
     
     // Memory leak prevention
     private readonly MAX_ACTIVE_EXECUTIONS = 50;
@@ -102,7 +130,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Check if queue service is available
      */
     isQueueAvailable(): boolean {
-        return this.queueInitialized && this.queueService !== null;
+        return this.queueInitialized && this.queueService?.isConnected() === true;
     }
 
     /**
@@ -110,7 +138,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Maps credential type to credential ID for node execution
      * Uses shared utility from credentialHelpers
      */
-    private async buildNodeCredentialsMapping(node: WorkflowNode, userId: string): Promise<Record<string, string>> {
+    private async buildNodeCredentialsMapping(node: WorkflowNode, userId: string, workspaceId?: string): Promise<Record<string, string>> {
         logger.info(`[RealtimeExecution] Building credentials mapping for node ${node.id}`, {
             nodeType: node.type,
             nodeParameters: Object.keys(node.parameters || {}),
@@ -121,8 +149,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // Get node type definition for credential properties
         let nodeTypeProperties: any[] = [];
         try {
-            const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === node.type);
+            const nodeTypeInfo = await this.nodeService.executionDefinition(node.type, workspaceId);
             nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
         } catch (error) {
             logger.error(`[RealtimeExecution] Failed to get node type definition`, { error });
@@ -143,8 +170,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         }
 
         logger.info(`[RealtimeExecution] Final credentials mapping for node ${node.id}:`, {
-            mappingKeys: Object.keys(mapping),
-            mapping,
+            count: Object.keys(mapping).length,
         });
 
         return mapping;
@@ -165,12 +191,17 @@ export class RealtimeExecutionEngine extends EventEmitter {
         triggerData: any,
         nodes: WorkflowNode[],
         connections: WorkflowConnection[],
-        options?: { saveToDatabase?: boolean; workspaceId?: string | null; singleNodeMode?: boolean; useQueue?: boolean }
+        options?: DirectOptions & { useQueue?: boolean }
     ): Promise<string> {
-        const useQueue = options?.useQueue ?? false;
+        if (this.draining) throw new Error("Execution service shutting down");
+        if (!triggerNodeId || !Array.isArray(nodes) || !nodes.some(node => node.id === triggerNodeId) ||
+            !Array.isArray(connections)) throw new Error("Invalid execution graph or start node");
+        const useQueue = queueRequired(options?.useQueue);
+
 
         // If queue mode is requested and queue is available, use queue-based execution
-        if (useQueue && this.isQueueAvailable() && this.queueService) {
+        if (useQueue) {
+            if (!this.isQueueAvailable() || !this.queueService) throw new Error("Execution queue unavailable");
             logger.info("[RealtimeExecution] Using queue-based execution", {
                 workflowId,
                 triggerNodeId,
@@ -178,6 +209,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
             try {
                 const executionId = await this.queueService.createExecutionJob({
+                    triggerExecutionId: options?.trigger?.id,
                     workflowId,
                     userId,
                     triggerNodeId,
@@ -188,9 +220,12 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         saveToDatabase: options?.saveToDatabase,
                         workspaceId: options?.workspaceId,
                         singleNodeMode: options?.singleNodeMode,
+                        captureSnapshot: options?.captureSnapshot,
+                        retryOf: options?.retryOf,
                     },
                 });
 
+                if (options?.trigger) observeTrigger(executionId, options.trigger.finish);
                 // Emit execution started event for WebSocket notification
                 this.emit("execution-started", {
                     executionId,
@@ -202,8 +237,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
                 return executionId;
             } catch (error) {
-                logger.error("[RealtimeExecution] Queue execution failed, falling back to direct execution", { error });
-                // Fall through to direct execution
+                logger.error("[RealtimeExecution] Queue submission failed", { error });
+                throw error;
             }
         }
 
@@ -230,14 +265,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
         triggerData: any,
         nodes: WorkflowNode[],
         connections: WorkflowConnection[],
-        options?: { saveToDatabase?: boolean; workspaceId?: string | null; singleNodeMode?: boolean }
+        options?: DirectOptions
     ): Promise<string> {
         // Check limit before creating new execution to prevent memory leaks
         if (this.activeExecutions.size >= this.MAX_ACTIVE_EXECUTIONS) {
             // Clean up oldest completed/failed executions
             const toDelete: string[] = [];
             for (const [id, ctx] of this.activeExecutions.entries()) {
-                if (ctx.status !== 'running') {
+                if (ctx.status === 'completed' || ctx.status === 'cancelled' || ctx.status === 'failed') {
                     toDelete.push(id);
                     if (toDelete.length >= 10) break; // Remove 10 at a time
                 }
@@ -253,7 +288,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
             }
         }
 
-        const executionId = uuidv4();
+        const executionId = options?.trigger?.id ?? uuidv4();
+        if (this.activeExecutions.has(executionId)) throw new Error("Execution already active");
 
         logger.info(`[RealtimeExecution] Starting execution ${executionId}`, {
             workflowId,
@@ -268,9 +304,11 @@ export class RealtimeExecutionEngine extends EventEmitter {
         const nodeIdToName = buildNodeIdToNameMap(nodes);
         
         const context: ExecutionContext = {
+            segmentStartedAt: Date.now(),
             executionId,
             workflowId,
             userId,
+            workspaceId: options?.workspaceId,
             triggerData,
             nodeOutputs: new Map(),
             nodeIdToName, // Map nodeId -> nodeName for $node["Name"] support
@@ -278,15 +316,13 @@ export class RealtimeExecutionEngine extends EventEmitter {
             nodes, // Store nodes for service input resolution
             status: "running",
             startTime: Date.now(),
+            finish: options?.trigger?.finish,
             saveToDatabase, // Store in context for later use
             singleNodeMode: options?.singleNodeMode || false, // Flag for single node execution
         };
 
-        this.activeExecutions.set(executionId, context);
-
-        // Create execution record in database (unless saveToDatabase is false)
-        if (saveToDatabase) {
-            await this.db
+        const insert = async (client: Pick<typeof this.db, "insert">) => {
+            const inserted = await client
                 .insert(schema.executions)
                 .values({
                     id: executionId,
@@ -294,8 +330,23 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     workspaceId: options?.workspaceId || null, // Denormalized for efficient workspace-level queries
                     status: ExecutionStatus.RUNNING,
                     startedAt: new Date(),
-                    triggerData: triggerData || null,
-                });
+                    triggerData: triggerData ?? null,
+                    retryOf: options?.retryOf,
+                    ...(options?.captureSnapshot && {
+                        workflowSnapshot: { nodes, connections, triggerNodeId, queued: false },
+                        snapshotVersion: RUN_SNAPSHOT_VERSION,
+                    }),
+                }).onConflictDoNothing({ target: schema.executions.retryOf }).returning({ id: schema.executions.id });
+            if (!inserted.length) throw new DuplicateRetryError();
+        };
+        if (cloud) {
+            const { reserveCloudRun } = await import("../../cloud/quota");
+            await this.db.transaction(async tx => {
+                if (saveToDatabase) await insert(tx);
+                await reserveCloudRun(options?.workspaceId, userId, tx);
+            });
+        } else if (saveToDatabase) {
+            await insert(this.db);
         } else {
             logger.info(`⏭️  Skipping database save for realtime execution ${executionId} (saveToDatabase: false)`, {
                 executionId,
@@ -303,6 +354,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             });
         }
 
+        this.activeExecutions.set(executionId, context);
         // Emit execution started event
         this.emit("execution-started", {
             executionId,
@@ -341,16 +393,26 @@ export class RealtimeExecutionEngine extends EventEmitter {
             const nodeMap = new Map(nodes.map((n) => [n.id, n]));
             const graph = this.buildExecutionGraph(nodes, connections);
             
-            // DEBUG: Log the execution graph
-            console.log(`[DEBUG-EXEC] Execution graph for ${executionId}:`);
-            console.log(`[DEBUG-EXEC] Start node: ${startNodeId}`);
-            console.log(`[DEBUG-EXEC] All nodes:`, nodes.map(n => `${n.id}(${n.type})`).join(', '));
-            graph.forEach((downstream, nodeId) => {
-                console.log(`[DEBUG-EXEC]   ${nodeId} -> [${downstream.join(', ')}]`);
-            });
-
-            // Execute nodes in order starting from trigger
-            await this.executeNode(executionId, startNodeId, nodeMap, graph, context);
+            // Waits, loops, nested services and single-node actions retain
+            // their dedicated control paths and resume semantics.
+            let plan: ReturnType<typeof planDataFlow> | undefined;
+            if (!context.singleNodeMode) {
+                try {
+                    plan = planDataFlow(nodes, connections, startNodeId);
+                } catch {
+                    // A direct workflow can contain disconnected triggers or service inputs.
+                }
+            }
+            if (plan) {
+                for (const id of plan.sequence(context.nodeOutputs)) {
+                    if (context.status !== "running") break;
+                    if (plan.active(id, context.nodeOutputs)) {
+                        await this.executeNode(executionId, id, nodeMap, graph, context, true);
+                    }
+                }
+            } else {
+                await this.executeNode(executionId, startNodeId, nodeMap, graph, context);
+            }
 
             // Check if execution was paused (webhook wait)
             if (context.status === "paused") {
@@ -365,6 +427,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
             // Don't throw - just mark execution as failed
             // This prevents the error from propagating and marking completed nodes as failed
             await this.failExecution(executionId, error);
+        } finally {
+            this.nodeService.clearExecutionState(executionId);
         }
     }
 
@@ -374,10 +438,9 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Excludes trigger nodes (like chat, webhook) which have no inputs but should execute
      */
     // TODO: We want change types, (dont do it automatically)
-    private async isServiceNode(nodeType: string): Promise<boolean> {
+    private async isServiceNode(nodeType: string, workspaceId?: string): Promise<boolean> {
         try {
-            const allNodeTypes = await this.nodeService.getNodeTypes();
-            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === nodeType);
+            const nodeTypeInfo = await this.nodeService.executionDefinition(nodeType, workspaceId);
             
             if (!nodeTypeInfo) {
                 return false;
@@ -403,7 +466,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
     private validateServiceNode(
         serviceNode: any,
         nodeDefinition: any,
-        inputName: string
+        _inputName: string
     ): { valid: boolean; errors: string[] } {
         const errors: string[] = [];
         
@@ -474,16 +537,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
         nodeId: string,
         nodeMap: Map<string, WorkflowNode>,
         graph: Map<string, string[]>,
-        context: ExecutionContext
+        context: ExecutionContext,
+        planned = false
     ): Promise<void> {
         const node = nodeMap.get(nodeId);
         
-        // DEBUG: Log every executeNode call
-        console.log(`[DEBUG-EXEC] executeNode called for nodeId=${nodeId}, type=${node?.type}, name=${node?.name}`);
         
         if (!node) {
-            logger.warn(`[RealtimeExecution] Node ${nodeId} not found`);
-            return;
+            throw new Error("Execution graph contains an unknown node");
         }
 
         // Skip disabled nodes
@@ -495,13 +556,13 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // Skip service nodes (they are called by other nodes, not executed directly)
         // Service nodes are identified by having no inputs (inputs: [])
         // This includes model nodes, memory nodes, and tool nodes
-        const isServiceNode = await this.isServiceNode(node.type);
+        const isServiceNode = await this.isServiceNode(node.type, context.workspaceId ?? undefined);
         
-        console.log(`[DEBUG-EXEC] Node ${nodeId} (${node.type}): isServiceNode=${isServiceNode}`);
         
         if (isServiceNode) {
             logger.info(`[RealtimeExecution] Skipping service node ${nodeId} (${node.type}) - will be called by parent node`);
             
+            if (planned) return;
             // Still execute downstream nodes
             const downstreamNodes = graph.get(nodeId) || [];
             for (const downstreamNodeId of downstreamNodes) {
@@ -518,7 +579,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         }
 
         // Check if this is a loop node - handle specially
-        if (node.type === "loop") {
+        if (!planned && node.type === "loop") {
             await this.executeLoopNode(executionId, nodeId, node, nodeMap, graph, context);
             return;
         }
@@ -526,7 +587,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         // ⚠️ CRITICAL FIX: Wait for ALL upstream nodes to complete before executing
         // This prevents race conditions where a node executes before all its inputs are ready
         // Skip upstream node checks in single node mode
-        if (!context.singleNodeMode) {
+        if (!planned && !context.singleNodeMode) {
             // Example: If a node uses {{ $node["A"].value }} and {{ $node["B"].value }},
             // we must wait for BOTH A and B to complete, not just one of them
             const incomingConnections = context.connections.filter(
@@ -554,7 +615,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 for (const upstreamId of upstreamNodeIds) {
                     const upstreamNode = nodeMap.get(upstreamId);
                     if (upstreamNode) {
-                        const isService = await this.isServiceNode(upstreamNode.type);
+                        const isService = await this.isServiceNode(upstreamNode.type, context.workspaceId ?? undefined);
                         if (!isService) {
                             nonServiceUpstreamNodeIds.push(upstreamId);
                         } else {
@@ -620,6 +681,15 @@ export class RealtimeExecutionEngine extends EventEmitter {
             nodeExecution = result[0];
         }
 
+        const cancelled = async () => {
+            if (context.status !== "cancelled") return false;
+            if (nodeExecution) {
+                await this.db.update(schema.nodeExecutions)
+                    .set({ status: NodeExecutionStatus.CANCELLED, finishedAt: new Date() })
+                    .where(and(eq(schema.nodeExecutions.id, nodeExecution.id), eq(schema.nodeExecutions.status, NodeExecutionStatus.RUNNING)));
+            }
+            return true;
+        };
         try {
             // Get input data from connected nodes
             const inputData = await this.getNodeInputData(nodeId, graph, context);
@@ -628,8 +698,9 @@ export class RealtimeExecutionEngine extends EventEmitter {
             const startTime = Date.now();
 
             // Build credentials mapping from node's credential IDs
-            const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId);
+            const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId, context.workspaceId ?? undefined);
 
+            if (await cancelled()) return;
             const result = await this.nodeService.executeNode(
                 node.type,
                 node.parameters,
@@ -637,13 +708,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 credentialsMapping, // Pass credentials mapping
                 executionId,
                 context.userId,
-                { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
+                { timeout: workflowTimeout - (Date.now() - context.segmentStartedAt), nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for logging
                 context.workflowId,
                 node.settings, // Pass node settings (includes continueOnFail)
                 context.nodeOutputs, // Pass node outputs for $node expression resolution
                 context.nodeIdToName // Pass nodeId -> nodeName mapping for $node["Name"] support
             );
 
+            if (await cancelled()) return;
             const duration = Date.now() - startTime;
 
             logger.debug(`[RealtimeExecution] Node ${nodeId} execution result`, {
@@ -696,22 +768,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             for (const conn of allConnections) {
                 const outputBranch = conn.sourceOutput || "main";
 
-                // Check if this branch has data
-                let hasData = false;
-
-                if (result.data?.branches) {
-                    // Branching node - check specific branch
-                    const branchData = result.data.branches[outputBranch];
-                    hasData = Array.isArray(branchData) && branchData.length > 0;
-                } else if (result.data?.main) {
-                    // Non-branching node - check main output
-                    hasData = Array.isArray(result.data.main) && result.data.main.length > 0;
-                } else {
-                    // No data structure, assume has data
-                    hasData = true;
-                }
-
-                if (hasData) {
+                if (carriesData(result.data, outputBranch)) {
                     activeConnections.push({
                         id: conn.id,
                         sourceNodeId: conn.sourceNodeId,
@@ -746,6 +803,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
             // Execute downstream nodes (outside try-catch so errors don't affect this node)
         } catch (error: any) {
+            if (await cancelled()) return;
             // Check if this is a pause error (webhook wait)
             if (ExecutionPauseError.isExecutionPauseError(error)) {
                 logger.info(`[RealtimeExecution] Node ${nodeId} paused for webhook wait`, {
@@ -756,27 +814,10 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 // Save execution state for later resume
                 await this.saveExecutionStateForResume(context, error.waitId, nodeId, nodeMap);
 
-                // Update node execution record to PAUSED status
                 if (context.saveToDatabase !== false && nodeExecution) {
-                    await this.db
-                        .update(schema.nodeExecutions)
-                        .set({
-                            status: 'PAUSED' as any,
-                            outputData: error.outputData ? { main: [{ json: error.outputData }] } : null,
-                            finishedAt: new Date(),
-                        })
-                        .where(eq(schema.nodeExecutions.id, nodeExecution.id));
-                }
-
-                // Update execution status to PAUSED
-                if (context.saveToDatabase !== false) {
-                    await this.db
-                        .update(schema.executions)
-                        .set({
-                            status: 'PAUSED',
-                            pausedAt: new Date(),
-                        })
-                        .where(eq(schema.executions.id, executionId));
+                    const changed = await persistPause(executionId, nodeExecution.id, error.waitId,
+                        error.outputData ? { main: [{ json: error.outputData }] } : null);
+                    if (!changed) return;
                 }
 
                 // Emit node-paused event
@@ -809,7 +850,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 // The state is saved in DB, so we don't need to keep it in memory
                 setTimeout(() => {
                     const ctx = this.activeExecutions.get(executionId);
-                    if (ctx && ctx.status === "paused") {
+                    if (ctx === context && ctx.status === "paused") {
                         this.activeExecutions.delete(executionId);
                         logger.debug(`[RealtimeExecution] Cleaned up paused execution context: ${executionId}`);
                     }
@@ -828,7 +869,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         status: NodeExecutionStatus.ERROR,
                         error: {
                             message: error.message,
-                            stack: error.stack,
+                            ...(error instanceof DeadlineError ? { code: "OUTCOME_UNKNOWN" } : {}),
                         },
                         finishedAt: new Date(),
                     })
@@ -852,6 +893,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             throw error;
         }
 
+        if (planned) return;
         // Execute downstream nodes AFTER try-catch
         // This way, if a downstream node fails, it doesn't affect this node's status
         
@@ -965,7 +1007,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 const startTime = Date.now();
 
                 // Build credentials mapping from node's credential IDs
-                const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId);
+                const credentialsMapping = await this.buildNodeCredentialsMapping(node, context.userId, context.workspaceId ?? undefined);
 
                 const result = await this.nodeService.executeNode(
                     node.type,
@@ -974,7 +1016,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     credentialsMapping, // Pass credentials mapping
                     executionId,
                     context.userId,
-                    { timeout: 30000, nodeId, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
+                    { timeout: workflowTimeout - (Date.now() - context.segmentStartedAt), nodeId, workspaceId: context.workspaceId ?? undefined, isCancelled: () => context.status === "cancelled" }, // Pass nodeId for state management
                     context.workflowId,
                     node.settings,
                     context.nodeOutputs // Pass node outputs for $node expression resolution
@@ -1169,7 +1211,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
         context: ExecutionContext,
         waitId: string,
         pausedAtNodeId: string,
-        nodeMap: Map<string, WorkflowNode>
+        _nodeMap: Map<string, WorkflowNode>
     ): Promise<void> {
         await WaitStateManager.saveExecutionState({
             waitId,
@@ -1295,8 +1337,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         // Build credentials mapping
                         let credentialsMapping: Record<string, string> = {};
                         try {
-                            const allNodeTypes = await this.nodeService.getNodeTypes();
-                            const nodeTypeInfo = allNodeTypes.find((nt) => nt.name === sourceNode.type);
+                            const nodeTypeInfo = await this.nodeService.executionDefinition(sourceNode.type, context.workspaceId ?? undefined);
                             const nodeTypeProperties = extractCredentialProperties(nodeTypeInfo);
                             
                             const { mapping } = await buildCredentialsMapping({
@@ -1430,7 +1471,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                         });
                         
                         // Get node definition from registry (synchronous access)
-                        const nodeDefinition = this.nodeService['nodeRegistry']?.get(sourceNode.type);
+                        const nodeDefinition = this.nodeService['nodeRegistry']?.get(sourceNode.type)?.definition;
                         
                         logger.info(`[RealtimeExecution] Node definition lookup`, {
                             sourceNodeType: sourceNode.type,
@@ -1479,12 +1520,12 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
                                         if (cred) {
                                             if (cred.userId !== context.userId) {
-                                                logger.warn(`[RealtimeExecution] Credential ${credentialId} does not belong to user ${context.userId}`);
+                                                logger.warn("Execution credential unavailable");
                                             } else {
                                                 // Map the actual credential type from the database to the credential ID
                                                 credentialsMapping[cred.type] = credentialId;
                                                 
-                                                logger.info(`[RealtimeExecution] ✅ Mapped credential type '${cred.type}' to ID '${credentialId}' from parameter '${property.name}'`, {
+                                                logger.debug("Mapped credential", {
                                                     nodeType: sourceNode.type,
                                                     parameterName: property.name,
                                                     credentialType: cred.type,
@@ -1492,7 +1533,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
                                                 });
                                             }
                                         } else {
-                                            logger.warn(`[RealtimeExecution] Credential ${credentialId} not found in database`);
+                                            logger.warn("Execution credential unavailable");
                                         }
                                     }
                                 }
@@ -1725,7 +1766,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
      */
     private async completeExecution(executionId: string): Promise<void> {
         const context = this.activeExecutions.get(executionId);
-        if (!context) return;
+        if (!context || context.status !== "running") return;
 
         context.status = "completed";
 
@@ -1736,9 +1777,16 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     status: ExecutionStatus.SUCCESS,
                     finishedAt: new Date(),
                 })
-                .where(eq(schema.executions.id, executionId));
+                .where(and(eq(schema.executions.id, executionId), inArray(schema.executions.status,
+                    [ExecutionStatus.RUNNING, ExecutionStatus.PAUSED])));
         }
 
+        context.finish?.({
+            success: true,
+            data: { executionId, executionData: {
+                nodeResults: Object.fromEntries([...context.nodeOutputs].map(([id, data]) => [id, { success: true, data }])),
+            } },
+        });
         this.emit("execution-completed", {
             executionId,
             duration: Date.now() - context.startTime,
@@ -1765,7 +1813,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
      */
     private async failExecution(executionId: string, error: any, failedNodeId?: string): Promise<void> {
         const context = this.activeExecutions.get(executionId);
-        if (!context) return;
+        if (!context || context.status !== "running") return;
 
         context.status = "failed";
 
@@ -1805,12 +1853,17 @@ export class RealtimeExecutionEngine extends EventEmitter {
                     finishedAt: new Date(),
                     error: {
                         message: error.message,
-                        stack: error.stack,
+                        ...(error instanceof DeadlineError ? { code: "OUTCOME_UNKNOWN" } : {}),
                     },
                 })
-                .where(eq(schema.executions.id, executionId));
+                .where(and(eq(schema.executions.id, executionId), inArray(schema.executions.status,
+                    [ExecutionStatus.RUNNING, ExecutionStatus.PAUSED])));
         }
 
+        context.finish?.({
+            success: false,
+            error: { message: error instanceof Error ? error.message : String(error), timestamp: new Date(), nodeId: failedNodeId },
+        });
         // Emit detailed execution-failed event for error triggers
         this.emit("execution-failed", {
             executionId,
@@ -1852,9 +1905,16 @@ export class RealtimeExecutionEngine extends EventEmitter {
      * Supports both direct (in-memory) and queue-based executions
      */
     async cancelExecution(executionId: string): Promise<void> {
-        // First, try to cancel via queue if available
-        if (this.isQueueAvailable() && this.queueService) {
-            try {
+        const local = this.activeExecutions.get(executionId);
+        if ((!local || local.status === "paused") && await stopPausedRun(executionId)) {
+            if (local) local.status = "cancelled";
+            this.activeExecutions.delete(executionId);
+            this.emit("execution-cancelled", { executionId, timestamp: new Date() });
+            return;
+        }
+        // Local runs stay owned by this engine even when the queue is connected.
+        if (!this.activeExecutions.has(executionId) && this.isQueueAvailable() && this.queueService) {
+            {
                 await this.queueService.cancelExecution(executionId);
                 
                 this.emit("execution-cancelled", {
@@ -1864,9 +1924,6 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
                 logger.info(`[RealtimeExecution] Queue execution ${executionId} cancelled`);
                 return;
-            } catch (error) {
-                // If queue cancellation fails, try direct cancellation
-                logger.warn(`[RealtimeExecution] Queue cancellation failed, trying direct cancellation`, { error });
             }
         }
 
@@ -1876,6 +1933,7 @@ export class RealtimeExecutionEngine extends EventEmitter {
             throw new Error(`Execution ${executionId} not found`);
         }
 
+        if (context.status !== "running" && context.status !== "paused") throw new Error("Execution already finished");
         context.status = "cancelled";
 
         if (context.saveToDatabase !== false) {
@@ -1883,11 +1941,14 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 .update(schema.executions)
                 .set({
                     status: ExecutionStatus.CANCELLED,
+                    cancelledAt: new Date(),
                     finishedAt: new Date(),
                 })
-                .where(eq(schema.executions.id, executionId));
+                .where(and(eq(schema.executions.id, executionId), inArray(schema.executions.status,
+                    [ExecutionStatus.RUNNING, ExecutionStatus.PAUSED])));
         }
 
+        context.finish?.({ success: false, error: { message: "Execution cancelled", timestamp: new Date() } });
         this.emit("execution-cancelled", {
             executionId,
             timestamp: new Date(),
@@ -1935,6 +1996,20 @@ export class RealtimeExecutionEngine extends EventEmitter {
         executionState: StoredExecutionState | null,
         webhookData?: any
     ): Promise<void> {
+        const pause = await readPause(waitId);
+        if (!pause || pause.run.id !== executionId || pause.run.workflowId !== workflowId ||
+            pause.wait.nodeId !== nodeId) return;
+        if (pause.snapshot.queued) {
+            if (!this.queueService) throw new Error("Resume queue unavailable");
+            await this.queueService.resumeTimer(pause);
+            return;
+        }
+        if (queueRequired()) {
+            await stopPausedRun(executionId, "Direct wait requires the original execution mode", waitId);
+            return;
+        }
+        const waitNodeOutput = await claimPause(pause, webhookData);
+        if (!waitNodeOutput) return;
         logger.info("[RealtimeExecution] Resuming execution from wait", {
             waitId,
             executionId,
@@ -1944,31 +2019,9 @@ export class RealtimeExecutionEngine extends EventEmitter {
         });
 
         try {
-            // Load the workflow from database
-            const workflow = await this.db.query.workflows.findFirst({
-                where: eq(schema.workflows.id, workflowId),
-            });
-
-            if (!workflow) {
-                throw new Error(`Workflow ${workflowId} not found`);
-            }
-
-            // Get the execution record
-            const executionRecord = await this.db.query.executions.findFirst({
-                where: eq(schema.executions.id, executionId),
-            });
-
-            if (!executionRecord) {
-                throw new Error(`Execution ${executionId} not found`);
-            }
-
-            // Parse workflow data
-            const nodes = Array.isArray(workflow.nodes)
-                ? workflow.nodes
-                : JSON.parse(workflow.nodes as string);
-            const connections = Array.isArray(workflow.connections)
-                ? workflow.connections
-                : JSON.parse(workflow.connections as string);
+            // Use the immutable run snapshot. Never run edits saved during a wait.
+            const nodes = pause.snapshot.nodes;
+            const connections = pause.snapshot.connections;
 
             // Build node ID to name mapping
             const nodeIdToName = buildNodeIdToNameMap(nodes);
@@ -1978,8 +2031,8 @@ export class RealtimeExecutionEngine extends EventEmitter {
             let startTime = Date.now();
             let saveToDatabase = true;
 
-            if (executionState) {
-                const restoredData = WaitStateManager.restoreContextFromState(executionState);
+            if (pause.state) {
+                const restoredData = WaitStateManager.restoreContextFromState(pause.state);
                 restoredNodeOutputs = restoredData.nodeOutputs;
                 startTime = restoredData.startTime;
                 saveToDatabase = restoredData.executionOptions?.saveToDatabase !== false;
@@ -1987,10 +2040,12 @@ export class RealtimeExecutionEngine extends EventEmitter {
 
             // Reconstruct execution context
             const context: ExecutionContext = {
+            segmentStartedAt: Date.now(),
                 executionId,
                 workflowId,
-                userId: executionRecord.workspaceId || 'system',
-                triggerData: executionState?.triggerData || {},
+                userId: pause.userId,
+                workspaceId: pause.workspaceId,
+                triggerData: pause.run.triggerData ?? {},
                 nodeOutputs: restoredNodeOutputs,
                 nodeIdToName,
                 connections,
@@ -2001,20 +2056,10 @@ export class RealtimeExecutionEngine extends EventEmitter {
             };
 
             // Add the Wait node's output with webhook data using WaitStateManager
-            const waitNodeOutput = WaitStateManager.createWaitNodeOutput(waitId, inputData, webhookData);
             context.nodeOutputs.set(nodeId, waitNodeOutput);
 
             // Register this context
             this.activeExecutions.set(executionId, context);
-
-            // Update execution status in database
-            await this.db
-                .update(schema.executions)
-                .set({
-                    status: ExecutionStatus.RUNNING,
-                    resumedAt: new Date(),
-                })
-                .where(eq(schema.executions.id, executionId));
 
             // Emit execution resumed event
             this.emit("execution-resumed", {
@@ -2075,10 +2120,11 @@ export class RealtimeExecutionEngine extends EventEmitter {
                 .update(schema.executions)
                 .set({
                     status: ExecutionStatus.ERROR,
-                    error: { message: error instanceof Error ? error.message : 'Unknown error' },
+                    error: { message: "Failed to resume execution" },
                     finishedAt: new Date(),
                 })
-                .where(eq(schema.executions.id, executionId));
+                .where(and(eq(schema.executions.id, executionId), inArray(schema.executions.status,
+                    [ExecutionStatus.RUNNING, ExecutionStatus.PAUSED])));
 
             // Emit failure event
             this.emit("execution-failed", {

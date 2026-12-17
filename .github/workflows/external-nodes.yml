@@ -24,9 +24,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:shared
       - run: bun run test:nodes
-      - run: bun run --cwd frontend test --run CustomNodesPage.test CustomNodeList.test CustomNodeSystem.test
+      - run: bun test ./tests/cloud-domains.test.ts ./backend/src/rate-limit/__tests__/login.test.ts
+      - run: bun run --cwd frontend test --run LoginForm.test CustomNodesPage.test CustomNodeList.test CustomNodeSystem.test
       - run: docker build -t nodedrop-nodes:review .
       - run: node tests/production-smoke.mjs nodedrop-nodes:review --catalog
+      - run: node tests/production-smoke.mjs nodedrop-nodes:review --cloud
       - run: npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
       - run: node tests/browser/node_modules/playwright/cli.js install --with-deps chromium
       - run: node tests/production-smoke.mjs nodedrop-nodes:review --marketplace --ui

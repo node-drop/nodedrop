@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { WorkflowFileService, workflowFileService, WorkflowExportFormat } from '../../services/workflowFile'
+import { WorkflowFileService, WorkflowExportFormat } from '../../services/workflowFile'
 import { Workflow } from '../../types'
 
 // Mock DOM APIs
@@ -43,6 +43,7 @@ Object.defineProperty(global, 'document', {
     createElement: vi.fn(() => ({
       href: '',
       download: '',
+      remove: mockRemoveChild,
       click: mockClick
     })),
     body: {

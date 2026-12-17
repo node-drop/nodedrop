@@ -1,3 +1,4 @@
+import { onCloudLogin } from "@/config/edition"
 import { createContext, useContext, useEffect, ReactNode } from 'react'
 import { useTeamStore } from '@/stores/team'
 import { useAuthStore } from '@/stores/auth'
@@ -34,7 +35,7 @@ export function TeamProvider({ children }: TeamProviderProps) {
 
   // Load teams when user is authenticated (only if team collaboration feature is enabled)
   useEffect(() => {
-    if (isAuthenticated && editionConfig.isFeatureEnabled('teamCollaboration')) {
+    if (!onCloudLogin() && isAuthenticated && editionConfig.isFeatureEnabled('teamCollaboration')) {
       fetchTeams()
     }
   }, [isAuthenticated, fetchTeams])

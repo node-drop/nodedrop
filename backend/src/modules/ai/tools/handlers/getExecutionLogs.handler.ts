@@ -5,7 +5,7 @@
  * Fetches logs from context or database.
  */
 
-import { db } from '@/db/client';
+import type { db as database } from '@/db/client';
 import { logger } from '@/utils/logger';
 import { ToolContext, ToolHandler, ToolResult } from './types';
 
@@ -41,15 +41,23 @@ export const getExecutionLogsHandler: ToolHandler = {
       // Fallback: Query Database for latest execution
       const workflowIdToQuery = request.currentWorkflow?.id || request.workflowId;
       
-      if (workflowIdToQuery) {
+      if (workflowIdToQuery && request.workspaceId && request.userId) {
+        const db: typeof database = context.db;
         try {
           const { executions, nodeExecutions } = await import('@/db/schema/executions');
-          const { desc, eq } = await import('drizzle-orm');
+          const { desc, eq, and } = await import('drizzle-orm');
+          const { workflows } = await import('@/db/schema/workflows');
+          const workflow = await db.query.workflows.findFirst({
+            columns: { id: true },
+            where: and(eq(workflows.id, workflowIdToQuery), eq(workflows.userId, request.userId),
+              eq(workflows.workspaceId, request.workspaceId)),
+          });
+          if (!workflow) return { data: { status: 'not_found', source: 'none' } };
           
           logger.info(`[AI] Querying DB for executions of workflow: ${workflowIdToQuery}`);
           
           const latestExec = await db.query.executions.findFirst({
-            where: eq(executions.workflowId, workflowIdToQuery),
+            where: and(eq(executions.workflowId, workflowIdToQuery), eq(executions.workspaceId, request.workspaceId)),
             orderBy: [desc(executions.createdAt)],
           });
 

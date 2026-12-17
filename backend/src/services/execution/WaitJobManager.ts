@@ -1,3 +1,6 @@
+import { drainWorker } from "../../utils/drainWorker";
+import { workflowScope } from "./ExecutionAccess";
+import { redisConnection } from "../../config/execution";
 /**
  * WaitJobManager - Manages scheduled wait operations using BullMQ
  * 
@@ -10,7 +13,7 @@
 
 import { Queue, Worker, Job } from 'bullmq';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { eq, and, lte } from 'drizzle-orm';
+import { eq, and, lte, inArray } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { StoredExecutionState } from '../../db/schema/scheduled-waits';
 import { logger } from '../../utils/logger';
@@ -80,7 +83,7 @@ export type ResumeExecutionCallback = (
 
 export class WaitJobManager {
   private waitQueue: Queue<WaitJobData>;
-  private worker: Worker<WaitJobData>;
+  private worker?: Worker<WaitJobData>;
   private db: NodePgDatabase<typeof schema>;
   private resumeCallback?: ResumeExecutionCallback;
   private cleanupInterval?: NodeJS.Timeout;
@@ -91,14 +94,14 @@ export class WaitJobManager {
 
   constructor(
     db: NodePgDatabase<typeof schema>,
-    redisConfig?: { host?: string; port?: number; password?: string }
+    redisConfig?: { host?: string; port?: number; password?: string },
+    producerOnly = false
   ) {
     this.db = db;
 
     const connection = {
-      host: redisConfig?.host || process.env.REDIS_HOST || 'localhost',
-      port: redisConfig?.port || parseInt(process.env.REDIS_PORT || '6379'),
-      password: redisConfig?.password || process.env.REDIS_PASSWORD,
+      ...redisConnection(),
+      ...redisConfig,
     };
 
     // Initialize BullMQ queue for wait jobs
@@ -119,13 +122,14 @@ export class WaitJobManager {
       },
     });
 
+    if (producerOnly) return;
     // Initialize worker
     this.worker = new Worker<WaitJobData>(
       'wait-jobs',
       async (job: Job<WaitJobData>) => {
         await this.processWaitJob(job);
       },
-      { connection }
+      { connection, drainDelay: 1 }
     );
 
     this.setupWorkerHandlers();
@@ -139,13 +143,13 @@ export class WaitJobManager {
   }
 
   private setupWorkerHandlers(): void {
-    this.worker.on('failed', (job: Job<WaitJobData> | undefined, err: Error) => {
+    this.worker?.on('failed', (job: Job<WaitJobData> | undefined, err: Error) => {
       if (job) {
         logger.error(`Wait job failed: ${job.data.waitId}`, { error: err.message });
       }
     });
 
-    this.worker.on('completed', (job: Job<WaitJobData>) => {
+    this.worker?.on('completed', (job: Job<WaitJobData>) => {
       logger.info(`Wait job completed: ${job.data.waitId}`);
     });
   }
@@ -154,7 +158,7 @@ export class WaitJobManager {
    * Process a wait job - resume the execution or handle timeout
    */
   private async processWaitJob(job: Job<WaitJobData>): Promise<void> {
-    const { waitId, executionId, workflowId, nodeId, inputData, jobType } = job.data;
+    const { waitId, executionId, workflowId, nodeId, jobType } = job.data;
 
     try {
       logger.info(`Processing wait job: ${waitId}`, { executionId, nodeId, jobType });
@@ -178,39 +182,17 @@ export class WaitJobManager {
         return;
       }
 
-      // For webhook waits, this job firing means timeout (expiry)
+      if (wait.executionId !== executionId || wait.workflowId !== workflowId || wait.nodeId !== nodeId) {
+        throw new Error("Wait metadata does not match the saved record");
+      }
+      if (wait.resumeAt.getTime() > Date.now() + 10) throw new Error("Wait fired before its deadline");
       if (wait.waitType === 'webhook') {
-        logger.info(`Webhook wait timed out: ${waitId}`);
-        await this.db
-          .update(schema.scheduledWaits)
-          .set({
-            status: 'expired',
-            cancelledAt: new Date(),
-          })
-          .where(eq(schema.scheduledWaits.id, waitId));
-        
-        // Update execution status to failed due to timeout
-        await this.db
-          .update(schema.executions)
-          .set({
-            status: 'ERROR',
-            error: { message: 'Webhook wait timed out', waitId },
-            finishedAt: new Date(),
-          })
-          .where(eq(schema.executions.id, executionId));
-        
+        const { stopPausedRun } = await import("./WaitLifecycle");
+        await stopPausedRun(executionId, "Webhook wait timed out", waitId);
         return;
       }
 
-      // For time-based waits, resume the execution
-      await this.db
-        .update(schema.scheduledWaits)
-        .set({
-          status: 'resumed',
-          resumedAt: new Date(),
-        })
-        .where(eq(schema.scheduledWaits.id, waitId));
-
+      // Leave the wait pending until the execution owner claims it.
       // Call the resume callback if set
       if (this.resumeCallback) {
         const executionState = wait.executionState as StoredExecutionState | null;
@@ -219,12 +201,12 @@ export class WaitJobManager {
           executionId,
           workflowId,
           nodeId,
-          inputData,
+          wait.inputData,
           executionState,
           undefined // No webhook data for time-based waits
         );
       } else {
-        logger.warn(`No resume callback set for wait job: ${waitId}`);
+        throw new Error("Resume handler not ready");
       }
 
       logger.info(`Wait job resumed execution: ${waitId}`);
@@ -668,13 +650,15 @@ export class WaitJobManager {
   /**
    * Get pending waits for a workflow (all executions)
    */
-  async getPendingWaitsForWorkflow(workflowId: string): Promise<any[]> {
+  async getPendingWaitsForWorkflow(workflowId: string, userId: string, workspaceId: string): Promise<any[]> {
     const results = await this.db
       .select()
       .from(schema.scheduledWaits)
       .where(
         and(
           eq(schema.scheduledWaits.workflowId, workflowId),
+          inArray(schema.scheduledWaits.workflowId, this.db.select({ id: schema.workflows.id })
+            .from(schema.workflows).where(workflowScope(userId, workspaceId))),
           eq(schema.scheduledWaits.status, 'pending')
         )
       );
@@ -741,17 +725,10 @@ export class WaitJobManager {
         };
       }
 
-      // Check if expired (for webhook waits)
-      if (waitRecord.waitType === 'webhook' && waitRecord.resumeAt < new Date()) {
-        // Mark as expired
-        await this.db
-          .update(schema.scheduledWaits)
-          .set({
-            status: 'expired',
-            cancelledAt: new Date(),
-          })
-          .where(eq(schema.scheduledWaits.id, waitId));
-
+      if (waitRecord.waitType !== 'webhook') return { success: false, message: 'Not a webhook wait' };
+      if (waitRecord.resumeAt < new Date()) {
+        const { stopPausedRun } = await import("./WaitLifecycle");
+        await stopPausedRun(waitRecord.executionId, "Webhook wait timed out", waitId);
         logger.info(`Wait expired: ${waitId}`);
         return {
           success: false,
@@ -768,47 +745,16 @@ export class WaitJobManager {
         _resumedVia: 'webhook',
       };
 
-      // Update wait status to resumed AND store webhook data
-      await this.db
-        .update(schema.scheduledWaits)
-        .set({
-          status: 'resumed',
-          resumedAt: new Date(),
-          webhookData,
-          inputData: mergedData,
-        })
-        .where(eq(schema.scheduledWaits.id, waitId));
-
-      // Remove from BullMQ queue (cancel the timeout job)
+      if (!this.resumeCallback) return { success: false, message: "Resume handler unavailable" };
+      await this.resumeCallback(waitId, waitRecord.executionId, waitRecord.workflowId,
+        waitRecord.nodeId, mergedData, waitRecord.executionState as StoredExecutionState | null, webhookData);
+      const current = await this.getWait(waitId);
+      if (current?.status !== "resumed") return { success: false, message: "Wait could not be claimed" };
       try {
-        const job = await this.waitQueue.getJob(`wait-${waitId}`);
-        if (job) {
-          await job.remove();
-        }
-      } catch (error) {
-        logger.warn(`Failed to remove timeout job from queue: ${waitId}`, { error });
-      }
-
-      // Call the resume callback if set - this will resume the execution
-      if (this.resumeCallback) {
-        try {
-          const executionState = waitRecord.executionState as StoredExecutionState | null;
-          await this.resumeCallback(
-            waitId,
-            waitRecord.executionId,
-            waitRecord.workflowId,
-            waitRecord.nodeId,
-            mergedData,
-            executionState,
-            webhookData
-          );
-        } catch (error) {
-          logger.error(`Resume callback failed for wait: ${waitId}`, { error });
-          // Don't fail the webhook call, the wait is already marked as resumed
-          // The execution will be in a failed state but webhook caller gets success
-        }
-      } else {
-        logger.warn(`No resume callback set - execution will not resume: ${waitId}`);
+        const job = await this.waitQueue.getJob("wait-" + waitId);
+        if (job) await job.remove();
+      } catch {
+        logger.warn("Wait timeout job already claimed");
       }
 
       logger.info(`Wait resumed via webhook: ${waitId}`, {
@@ -847,7 +793,7 @@ export class WaitJobManager {
         logger.info('Stopped cleanup job');
       }
 
-      await this.worker.close();
+      if (this.worker) await drainWorker(this.worker);
       await this.waitQueue.close();
       logger.info('WaitJobManager shut down');
     } catch (error) {

@@ -71,7 +71,7 @@ describe('CredentialRotationModal', () => {
       />
     )
 
-    expect(screen.getByText('Rotate Credential')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Rotate Credential' })).toBeInTheDocument()
     expect(screen.getByText('Update "Test API Key" with new values')).toBeInTheDocument()
   })
 
@@ -127,7 +127,7 @@ describe('CredentialRotationModal', () => {
       />
     )
 
-    const rotateButton = screen.getByText('Rotate Credential')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate Credential' })
     fireEvent.click(rotateButton)
 
     await waitFor(() => {
@@ -152,7 +152,7 @@ describe('CredentialRotationModal', () => {
     const apiKeyInput = screen.getByLabelText(/API Key/)
     fireEvent.change(apiKeyInput, { target: { value: 'new-api-key-123' } })
 
-    const rotateButton = screen.getByText('Rotate Credential')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate Credential' })
     fireEvent.click(rotateButton)
 
     await waitFor(() => {
@@ -178,7 +178,7 @@ describe('CredentialRotationModal', () => {
     const apiKeyInput = screen.getByLabelText(/API Key/)
     fireEvent.change(apiKeyInput, { target: { value: 'new-api-key-123' } })
 
-    const rotateButton = screen.getByText('Rotate Credential')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate Credential' })
     fireEvent.click(rotateButton)
 
     await waitFor(() => {
@@ -207,7 +207,7 @@ describe('CredentialRotationModal', () => {
     const apiKeyInput = screen.getByLabelText(/API Key/)
     fireEvent.change(apiKeyInput, { target: { value: 'new-api-key-123' } })
 
-    const rotateButton = screen.getByText('Rotate Credential')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate Credential' })
     fireEvent.click(rotateButton)
 
     await waitFor(() => {
@@ -349,7 +349,7 @@ describe('CredentialRotationModal', () => {
       />
     )
 
-    const rotateButton = screen.getByText('Rotate Credential')
+    const rotateButton = screen.getByRole('button', { name: 'Rotate Credential' })
     expect(rotateButton).toBeDisabled()
   })
 })

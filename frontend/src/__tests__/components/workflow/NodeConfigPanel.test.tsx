@@ -1,31 +1,41 @@
-import { NodeConfigPanel } from '@/components/workflow/NodeConfigPanel'
-import { useCredentialStore, useWorkflowStore } from '@/stores'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NodeConfigDialog } from '@/components/workflow/NodeConfigDialog'
+import { useNodeConfigDialogStore } from '@/stores/nodeConfigDialog'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Mock the stores
-vi.mock('@/stores', () => ({
-  useWorkflowStore: vi.fn(),
-  useCredentialStore: vi.fn()
+const { workflow, credentialStore, remove } = vi.hoisted(() => ({
+  workflow: { updateNode: vi.fn(), executeNode: vi.fn(), getNodeExecutionResult: vi.fn(), executionState: { status: 'idle' } },
+  credentialStore: {
+    fetchCredentials: vi.fn(), fetchCredentialTypes: vi.fn(),
+    credentials: ['first', 'second'].map(id => ({ id, type: 'httpBasicAuth' })),
+  },
+  remove: vi.fn(),
 }))
-
-// Mock the child components
-vi.mock('@/components/credential/CredentialSelector', () => ({
-  CredentialSelector: ({ value, onChange, credentialType }: any) => (
-    <div data-testid={`credential-selector-${credentialType}`}>
-      <button onClick={() => onChange('test-credential-id')}>
-        {value || 'Select credential'}
-      </button>
-    </div>
-  )
+vi.mock('@/stores', async () => ({
+  useNodeConfigDialogStore: (await import('@/stores/nodeConfigDialog')).useNodeConfigDialogStore,
+  useCredentialStore: Object.assign(() => credentialStore, { getState: () => credentialStore }),
+  useWorkflowStore: () => workflow,
 }))
-
-vi.mock('@/components/node/NodeTester', () => ({
-  NodeTester: () => <div data-testid="node-tester">Node Tester</div>
-}))
-
-vi.mock('@/components/node/NodeDocumentation', () => ({
-  NodeDocumentation: () => <div data-testid="node-documentation">Node Documentation</div>
+vi.mock('@/hooks/workflow', () => ({ useDeleteNodes: () => remove }))
+vi.mock('@/components/workflow/node-config/InputsColumn', () => ({ InputsColumn: () => null }))
+vi.mock('@/components/workflow/node-config/OutputColumn', () => ({ OutputColumn: () => null }))
+vi.mock('@/components/workflow/node-config/tabs/DocsTab', () => ({ DocsTab: () => null }))
+vi.mock('@/components/workflow/node-config/tabs/SettingsTab', () => ({ SettingsTab: () => null }))
+vi.mock('@/components/workflow/node-config/tabs/TestTab', () => ({ TestTab: () => null }))
+vi.mock('@/components/workflow/components/NodeIcon', () => ({ NodeIcon: () => null }))
+// Keep the real dialog, tabs, credential mapping, validation and store. Substitute only field widgets.
+vi.mock('@/components/ui/form-generator', () => ({
+  createField: (field: unknown) => field,
+  getCustomComponent: vi.fn(),
+  FormGenerator: ({ fields, values, onChange, disabled }: {
+    fields: { name: string; displayName: string }[]
+    values: Record<string, string>
+    onChange: (field: string, value: string) => void
+    disabled: boolean
+  }) => <>{fields.map(field => <input key={field.name} disabled={disabled}
+    aria-label={field.displayName} value={values[field.name] ?? ''}
+    onChange={event => onChange(field.name, event.target.value)} />)}</>,
 }))
 
 const mockNode = {
@@ -52,6 +62,7 @@ const mockNodeType = {
   inputs: ['main'],
   outputs: ['main'],
   properties: [
+    { name: 'account', displayName: 'Account', type: 'credential' as const, allowedTypes: ['httpBasicAuth'] },
     {
       displayName: 'Method',
       name: 'method',
@@ -80,389 +91,137 @@ const mockNodeType = {
   ]
 }
 
-const mockWorkflowStore = {
-  updateNode: vi.fn(),
-  removeNode: vi.fn(),
-  getNodeExecutionResult: vi.fn()
+function open(options: { readOnly?: boolean; ids?: string[] } = {}) {
+  const close = vi.fn()
+  const user = userEvent.setup()
+  const node = { ...mockNode, credentials: options.ids ?? [] }
+  render(<NodeConfigDialog isOpen node={node} nodeType={mockNodeType} onClose={close} readOnly={options.readOnly} />)
+  const actions = async () => {
+    const trigger = screen.getByRole('button', { name: 'Node actions' })
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    await screen.findByRole('menu')
+  }
+  const choose = async (name: string) => {
+    await actions()
+    await user.click(screen.getByRole('menuitem', { name }))
+  }
+  return { close, actions, choose }
 }
 
-const mockCredentialStore = {
-  fetchCredentials: vi.fn(),
-  fetchCredentialTypes: vi.fn()
-}
+const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const dismiss = () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+const saved = (updates: object) => expect(workflow.updateNode).toHaveBeenCalledWith(mockNode.id, expect.objectContaining(updates))
 
-describe('NodeConfigPanel', () => {
+describe('Node configuration dialog', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(useWorkflowStore).mockReturnValue(mockWorkflowStore as any)
-    vi.mocked(useCredentialStore).mockReturnValue(mockCredentialStore as any)
+    vi.resetAllMocks()
+    useNodeConfigDialogStore.getState().resetState()
   })
+  afterEach(() => vi.unstubAllGlobals())
 
-  it('should render node configuration panel', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    expect(screen.getByText('Node Settings')).toBeInTheDocument()
-    expect(screen.getByText('HTTP Request')).toBeInTheDocument()
-    expect(screen.getByText('Make HTTP requests')).toBeInTheDocument()
+  it('identifies the node being configured', () => {
+    open()
+    expect(screen.getByRole('dialog', { name: 'HTTP Request Configuration' })).toBeVisible()
   })
-
-  it('should show node name input with current value', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const nameInput = screen.getByDisplayValue('HTTP Request')
-    expect(nameInput).toBeInTheDocument()
+  it('opens the current name for editing', () => {
+    open()
+    fireEvent.click(screen.getByText('HTTP Request'))
+    expect(screen.getByLabelText('Node name')).toHaveValue('HTTP Request')
   })
-
-  it('should show enable/disable checkbox', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const enableCheckbox = screen.getByLabelText('Enable Node')
-    expect(enableCheckbox).toBeInTheDocument()
-    expect(enableCheckbox).toBeChecked() // Node is not disabled
+  it('offers the disable action for an enabled node', async () => {
+    await open().actions()
+    expect(screen.getByRole('menuitem', { name: 'Disable Node' })).toBeVisible()
   })
-
-  it('should render property inputs based on node type', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    expect(screen.getByText('Method')).toBeInTheDocument()
-    expect(screen.getByText('URL')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('GET')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('https://api.example.com')).toBeInTheDocument()
+  it('maps properties to the current parameters', () => {
+    open()
+    expect(screen.getByLabelText('Method')).toHaveValue('GET')
+    expect(screen.getByLabelText('URL')).toHaveValue(mockNode.parameters.url)
   })
-
-  it('should render credential selectors for required credentials', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    expect(screen.getByText('Credentials')).toBeInTheDocument()
-    expect(screen.getByText('HTTP Basic Auth')).toBeInTheDocument()
-    expect(screen.getByTestId('credential-selector-httpBasicAuth')).toBeInTheDocument()
+  it('resolves a saved credential by type', () => {
+    open({ ids: ['first'] })
+    expect(screen.getByLabelText('Account')).toHaveValue('first')
   })
-
-  it('should update node when name changes', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const nameInput = screen.getByDisplayValue('HTTP Request')
-    fireEvent.change(nameInput, { target: { value: 'New Name' } })
-
-    expect(mockWorkflowStore.updateNode).toHaveBeenCalledWith('node-1', { name: 'New Name' })
+  it('saves a renamed node when the dialog closes', () => {
+    open()
+    fireEvent.click(screen.getByText('HTTP Request'))
+    change('Node name', 'Request 2')
+    dismiss()
+    saved({ name: 'Request 2' })
   })
-
-  it('should update node when parameter changes', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const urlInput = screen.getByDisplayValue('https://api.example.com')
-    fireEvent.change(urlInput, { target: { value: 'https://new-api.com' } })
-
-    expect(mockWorkflowStore.updateNode).toHaveBeenCalledWith('node-1', {
-      parameters: {
-        method: 'GET',
-        url: 'https://new-api.com'
-      }
-    })
+  it('persists edited parameters and keeps the remaining values', () => {
+    open()
+    change('Method', 'POST')
+    dismiss()
+    saved({ parameters: { ...mockNode.parameters, method: 'POST' } })
   })
-
-  it('should update node when disabled state changes', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const enableCheckbox = screen.getByLabelText('Enable Node')
-    fireEvent.click(enableCheckbox)
-
-    expect(mockWorkflowStore.updateNode).toHaveBeenCalledWith('node-1', { disabled: true })
+  it('disables the node on save', async () => {
+    await open().choose('Disable Node')
+    dismiss()
+    saved({ disabled: true })
   })
-
-  it('should switch between tabs', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    // Should start on config tab
-    expect(screen.getByText('Method')).toBeInTheDocument()
-
-    // Switch to test tab
-    fireEvent.click(screen.getByText('Test'))
-    expect(screen.getByTestId('node-tester')).toBeInTheDocument()
-
-    // Switch to docs tab
-    fireEvent.click(screen.getByText('Docs'))
-    expect(screen.getByTestId('node-documentation')).toBeInTheDocument()
-
-    // Switch to response tab
-    fireEvent.click(screen.getByText('Response'))
-    expect(screen.getByText('No execution data')).toBeInTheDocument()
-
-    // Switch back to config tab
-    fireEvent.click(screen.getByText('Config'))
-    expect(screen.getByText('Method')).toBeInTheDocument()
+  it('retains the unsaved form across tab switches', async () => {
+    const { choose } = open()
+    change('Method', 'POST')
+    await choose('Response')
+    await choose('Config')
+    expect(screen.getByLabelText('Method')).toHaveValue('POST')
   })
-
-  it('should show validation errors', async () => {
-    const nodeWithEmptyName = { ...mockNode, name: '' }
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={nodeWithEmptyName}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText('Node name is required')).toBeInTheDocument()
-      expect(screen.getByText('1 validation error')).toBeInTheDocument()
-    })
+  it('shows validation errors for an empty required URL', () => {
+    open()
+    change('URL', '')
+    expect(screen.getByText(/validation error/i)).toBeVisible()
   })
-
-  it('should show success indicator when configuration is valid', async () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    // Make a change to trigger hasUnsavedChanges
-    const nameInput = screen.getByDisplayValue('HTTP Request')
-    fireEvent.change(nameInput, { target: { value: 'Updated Name' } })
-
-    await waitFor(() => {
-      expect(screen.getByText('Configuration is valid')).toBeInTheDocument()
-    })
+  it('shows a success indicator for valid parameters', () => {
+    open()
+    expect(screen.getByText('Configuration is valid')).toBeVisible()
   })
-
-  it('should handle credential selection', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const credentialSelector = screen.getByTestId('credential-selector-httpBasicAuth')
-    const selectButton = credentialSelector.querySelector('button')
-    
-    if (selectButton) {
-      fireEvent.click(selectButton)
-    }
-
-    expect(mockWorkflowStore.updateNode).toHaveBeenCalledWith('node-1', {
-      credentials: ['test-credential-id']
-    })
+  it('replaces an existing credential of the same type', () => {
+    open({ ids: ['first'] })
+    change('Account', 'second')
+    dismiss()
+    saved({ credentials: ['second'] })
   })
-
-  it('should delete node when delete button is clicked', () => {
-    const onClose = vi.fn()
-    // Mock window.confirm
+  it('deletes only after confirmation and never saves a deleted node', async () => {
     vi.stubGlobal('confirm', vi.fn(() => true))
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const deleteButton = screen.getByText('Delete Node')
-    fireEvent.click(deleteButton)
-
-    expect(mockWorkflowStore.removeNode).toHaveBeenCalledWith('node-1')
-    expect(onClose).toHaveBeenCalled()
+    const { choose, close } = open()
+    change('Method', 'POST')
+    await choose('Delete Node')
+    expect(remove).toHaveBeenCalledExactlyOnceWith([mockNode.id])
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(workflow.updateNode).not.toHaveBeenCalled()
   })
-
-  it('should not delete node when confirmation is cancelled', () => {
-    const onClose = vi.fn()
-    // Mock window.confirm to return false
+  it('leaves the node open when deletion is cancelled', async () => {
     vi.stubGlobal('confirm', vi.fn(() => false))
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const deleteButton = screen.getByText('Delete Node')
-    fireEvent.click(deleteButton)
-
-    expect(mockWorkflowStore.removeNode).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
+    const { choose, close } = open()
+    await choose('Delete Node')
+    expect(remove).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
   })
-
-  it('should close panel when close button is clicked', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    const closeButton = screen.getByRole('button', { name: '' }) // X button
-    fireEvent.click(closeButton)
-
-    expect(onClose).toHaveBeenCalled()
+  it('closes without saving an unchanged configuration', () => {
+    const { close } = open()
+    dismiss()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(workflow.updateNode).not.toHaveBeenCalled()
   })
-
-  it('should fetch credentials and credential types on mount', () => {
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    expect(mockCredentialStore.fetchCredentials).toHaveBeenCalled()
-    expect(mockCredentialStore.fetchCredentialTypes).toHaveBeenCalled()
+  it('requests credentials and credential types on mount', () => {
+    open()
+    expect(credentialStore.fetchCredentials).toHaveBeenCalled()
+    expect(credentialStore.fetchCredentialTypes).toHaveBeenCalled()
   })
-
-  it('should show response data when execution result is available', () => {
-    const mockExecutionResult = {
-      nodeId: 'node-1',
-      nodeName: 'HTTP Request',
-      status: 'success' as const,
-      startTime: Date.now(),
-      endTime: Date.now() + 1000,
-      duration: 1000,
-      data: {
-        main: [{
-          json: {
-            status: 200,
-            data: { message: 'Success' }
-          }
-        }]
-      }
-    }
-
-    // Mock the execution result
-    mockWorkflowStore.getNodeExecutionResult.mockReturnValue(mockExecutionResult)
-    
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    // Switch to response tab
-    fireEvent.click(screen.getByText('Response'))
-    
-    expect(screen.getByText('Execution Response')).toBeInTheDocument()
-    expect(screen.getByText('SUCCESS')).toBeInTheDocument()
-    expect(screen.getByText('1000ms')).toBeInTheDocument()
-    expect(screen.getByText('Response Data')).toBeInTheDocument()
-    expect(screen.getByText('Copy Response')).toBeInTheDocument()
+  it('displays the execution response', async () => {
+    workflow.getNodeExecutionResult.mockReturnValue({ nodeId: mockNode.id, status: 'success', data: 'test-output' })
+    await open().choose('Response')
+    expect(screen.getByText(/test-output/)).toBeInTheDocument()
   })
-
-  it('should show no execution data message when no result is available', () => {
-    // Mock no execution result
-    mockWorkflowStore.getNodeExecutionResult.mockReturnValue(undefined)
-    
-    const onClose = vi.fn()
-    
-    render(
-      <NodeConfigPanel
-        node={mockNode}
-        nodeType={mockNodeType}
-        onClose={onClose}
-      />
-    )
-
-    // Switch to response tab
-    fireEvent.click(screen.getByText('Response'))
-    
-    expect(screen.getByText('No execution data')).toBeInTheDocument()
-    expect(screen.getByText('Execute the workflow to see the response data for this node')).toBeInTheDocument()
+  it('shows an empty state without an execution', async () => {
+    await open().choose('Response')
+    expect(screen.getByText('No Execution Data')).toBeVisible()
   })
-
-  it.skip('should handle conditional property display', async () => {
-    // Skipping this test as it has complex timing issues with conditional rendering
-    // The conditional logic works in practice but is difficult to test reliably
-    // TODO: Investigate and fix the test timing issues
+  it('prevents read-only changes and deletion', async () => {
+    const { actions } = open({ readOnly: true })
+    expect(screen.getByLabelText('URL')).toBeDisabled()
+    await actions()
+    expect(screen.queryByRole('menuitem', { name: 'Delete Node' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Disable Node' })).toBeNull()
   })
 })

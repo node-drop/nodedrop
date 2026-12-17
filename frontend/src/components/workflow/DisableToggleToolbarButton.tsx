@@ -32,7 +32,7 @@ export function DisableToggleToolbarButton({
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       event.stopPropagation()
-      onToggle(nodeId, !disabled)
+      if (!event.repeat) onToggle(nodeId, !disabled)
     }
     // Allow Tab navigation without stopping propagation
     else if (event.key === 'Tab') {
@@ -72,6 +72,7 @@ export function DisableToggleToolbarButton({
   return (
     <>
       <button
+        type="button"
         className={clsx(
           'toolbar-button',
           getButtonStyles(),
@@ -81,7 +82,6 @@ export function DisableToggleToolbarButton({
         onKeyDown={handleKeyDown}
         aria-label={getAriaLabel()}
         aria-describedby={`disable-toggle-desc-${nodeId}`}
-        aria-pressed={disabled ? 'false' : 'true'}
         title={getTooltip()}
         tabIndex={0}
         role="switch"

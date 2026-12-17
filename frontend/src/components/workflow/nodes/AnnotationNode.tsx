@@ -173,8 +173,8 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
     if (currentStyle === 'text') {
       return {
         backgroundColor: 'transparent',
-        borderColor: selected ? 'hsl(var(--border))' : 'transparent',
-        color: 'hsl(var(--foreground))',
+        borderColor: selected ? 'var(--border)' : 'transparent',
+        color: 'var(--foreground)',
       }
     }
     return {
@@ -195,9 +195,8 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
         onResize={handleResize}
         onResizeEnd={handleResizeEnd}
       />
-      <ContextMenu>
-        <ContextMenuTrigger asChild disabled={isEditing}>
-          <div 
+      <ContextMenu onOpenChange={(open, details) => { if (open && isEditing) details.cancel() }}>
+        <ContextMenuTrigger render={<div
             className={`annotation-wrapper ${currentStyle === 'text' ? 'annotation-text-style' : ''}`}
             style={getWrapperStyle()}
             onContextMenu={isEditing ? stopPropagation : undefined}
@@ -227,30 +226,29 @@ function AnnotationNode({ id, data, selected, parentId }: NodeProps) {
                 <ReactMarkdown 
                   remarkPlugins={[remarkGfm]}
                   components={{
-                    h1: ({node, ref, ...props}) => <h1 className="text-2xl font-bold mb-2" {...props} />,
-                    h2: ({node, ref, ...props}) => <h2 className="text-xl font-bold mb-2" {...props} />,
-                    h3: ({node, ref, ...props}) => <h3 className="text-lg font-bold mb-1" {...props} />,
-                    p: ({node, ref, ...props}) => <p className="mb-2 last:mb-0" {...props} />,
-                    ul: ({node, ref, ...props}) => <ul className="list-disc list-inside mb-2" {...props} />,
-                    ol: ({node, ref, ...props}) => <ol className="list-decimal list-inside mb-2" {...props} />,
-                    li: ({node, ref, ...props}) => <li className="ml-2" {...props} />,
-                    code: ({node, ref, inline, ...props}: any) => 
+                    h1: ({node: _node, ref: _ref, ...props}) => <h1 className="text-2xl font-bold mb-2" {...props} />,
+                    h2: ({node: _node, ref: _ref, ...props}) => <h2 className="text-xl font-bold mb-2" {...props} />,
+                    h3: ({node: _node, ref: _ref, ...props}) => <h3 className="text-lg font-bold mb-1" {...props} />,
+                    p: ({node: _node, ref: _ref, ...props}) => <p className="mb-2 last:mb-0" {...props} />,
+                    ul: ({node: _node, ref: _ref, ...props}) => <ul className="list-disc list-inside mb-2" {...props} />,
+                    ol: ({node: _node, ref: _ref, ...props}) => <ol className="list-decimal list-inside mb-2" {...props} />,
+                    li: ({node: _node, ref: _ref, ...props}) => <li className="ml-2" {...props} />,
+                    code: ({node: _node, ref: _ref, inline, ...props}: any) =>
                       inline 
                         ? <code className="bg-black/10 px-1 rounded text-sm" {...props} />
                         : <code className="block bg-black/10 p-2 rounded text-sm my-2" {...props} />,
-                    pre: ({node, ref, ...props}) => <pre className="my-2" {...props} />,
-                    blockquote: ({node, ref, ...props}) => <blockquote className="border-l-4 border-current/30 pl-3 italic my-2" {...props} />,
-                    a: ({node, ref, ...props}) => <a className="underline hover:opacity-70" {...props} />,
-                    strong: ({node, ref, ...props}) => <strong className="font-bold" {...props} />,
-                    em: ({node, ref, ...props}) => <em className="italic" {...props} />,
+                    pre: ({node: _node, ref: _ref, ...props}) => <pre className="my-2" {...props} />,
+                    blockquote: ({node: _node, ref: _ref, ...props}) => <blockquote className="border-l-4 border-current/30 pl-3 italic my-2" {...props} />,
+                    a: ({node: _node, ref: _ref, ...props}) => <a className="underline hover:opacity-70" {...props} />,
+                    strong: ({node: _node, ref: _ref, ...props}) => <strong className="font-bold" {...props} />,
+                    em: ({node: _node, ref: _ref, ...props}) => <em className="italic" {...props} />,
                   }}
                 >
                   {currentLabel}
                 </ReactMarkdown>
               </div>
             )}
-          </div>
-        </ContextMenuTrigger>
+          </div>} />
         
         <ContextMenuContent className="w-48">
           <ContextMenuItem onClick={handleCopy} className="cursor-pointer">

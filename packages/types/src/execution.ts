@@ -36,7 +36,9 @@ export enum NodeExecutionStatus {
 /**
  * Overall status of a workflow execution
  */
-export type ExecutionStatus = 
+export type ExecutionStatus =
+  | "queued"
+  | "timeout"
   | "running" 
   | "success" 
   | "error" 
@@ -187,6 +189,8 @@ export interface NodeVisualState {
  * Used for tracking and displaying execution progress
  */
 export interface ExecutionProgress {
+  /** Only present on a terminal, non-persisted single-node preview. */
+  singleNodeResult?: SingleNodeExecutionResult;
   /** Unique identifier of the execution */
   executionId: string;
   /** Total number of nodes in the workflow */
@@ -471,8 +475,8 @@ export interface ExecutionRequest {
 export interface ExecutionResponse {
   /** Unique identifier of the execution */
   executionId: string;
-  /** Final status of the execution */
-  status?: "completed" | "failed" | "cancelled" | "partial";
+  /** Initial acknowledgement or final result. */
+  status?: "queued" | "started" | "completed" | "failed" | "cancelled" | "partial";
   /** IDs of nodes that were executed */
   executedNodes?: string[];
   /** IDs of nodes that failed */

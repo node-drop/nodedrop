@@ -104,7 +104,7 @@ describe("WorkflowStore - executeNode", () => {
     expect(executionService.executeSingleNode).toHaveBeenCalledWith({
       workflowId: "workflow-1",
       nodeId: "node-1",
-      inputData: { main: [[]] },
+      inputData: { main: [[]], nodeOutputs: {} },
       parameters: {},
       mode: "single",
       workflowData: {

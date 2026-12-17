@@ -1,15 +1,16 @@
+import { ExecutionStatus } from "../db/types";
 import express, { Response } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
 import {
     WorkspaceRequest,
     requireWorkspace,
+    requireWorkspaceRole,
 } from "../middleware/workspace";
 import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
 import { workflowService } from "../services/WorkflowService";
 
 const router = express.Router();
-const executionService = getExecutionServiceInstance();
 
 /**
  * Start flow execution from a specific node
@@ -19,6 +20,7 @@ router.post(
   "/start",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { workflowId, startNodeId, triggerData } = req.body;
     const userId = req.user!.id;
@@ -36,19 +38,13 @@ router.post(
       return res.status(404).json({ error: "Workflow not found" });
     }
 
-    // Create execution record with flow execution fields
-    const execution = await executionService.createExecution(
-      workflowId,
-      userId,
-      "RUNNING",
-      triggerData || {},
-      undefined,
-      workspaceId
-    );
-
-    res.json({
+    const run = await getExecutionServiceInstance().executeWorkflow(workflowId, userId, triggerData,
+      { workspaceId }, startNodeId);
+    if (!run.data?.executionId) return res.status(422).json({ success: false, error: "Execution could not be started" });
+    res.status(202).json({
       success: true,
-      executionId: execution.id,
+      executionId: run.data.executionId,
+      status: run.data.status,
       message: "Flow execution started successfully",
       startNodeId,
     });
@@ -63,20 +59,21 @@ router.post(
   "/:executionId/cancel",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
     // Get execution
-    const execution = await executionService.getExecution(executionId, userId, { workspaceId });
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
     }
 
-    // Update execution status
-    await executionService.updateExecutionStatus(executionId, "CANCELLED", new Date());
+    const result = await getExecutionServiceInstance().cancelExecution(executionId, userId, workspaceId!);
+    if (!result.success) return res.status(409).json({ success: false, error: "Execution could not be cancelled" });
 
     res.json({
       success: true,
@@ -93,27 +90,28 @@ router.post(
   "/:executionId/pause",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
     // Get execution
-    const execution = await executionService.getExecution(executionId, userId, { workspaceId });
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
     }
 
     // Check if execution can be paused
-    if (execution.status !== "RUNNING") {
+    if (execution.status !== ExecutionStatus.RUNNING) {
       return res
         .status(400)
         .json({ error: "Only running executions can be paused" });
     }
 
     // Update execution status to paused
-    await executionService.updateExecutionStatus(executionId, "PAUSED");
+    await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.PAUSED, { userId, workspaceId: workspaceId! });
 
     res.json({
       success: true,
@@ -130,22 +128,23 @@ router.post(
   "/:executionId/resume",
   requireAuth,
   requireWorkspace,
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
   asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
     // Get execution
-    const execution = await executionService.getExecution(executionId, userId, { workspaceId });
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
     }
 
     // Check if execution can be resumed
-    if (execution.status === "PAUSED") {
+    if (execution.status === ExecutionStatus.PAUSED) {
       // Update execution status back to running
-      await executionService.updateExecutionStatus(executionId, "RUNNING");
+      await getExecutionServiceInstance().updateExecutionStatus(executionId, ExecutionStatus.RUNNING, { userId, workspaceId: workspaceId! });
 
       res.json({
         success: true,
@@ -170,7 +169,7 @@ router.get(
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
-    const execution = await executionService.getExecution(executionId, userId, { workspaceId });
+    const execution = await getExecutionServiceInstance().getExecution(executionId, userId, { workspaceId });
 
     if (!execution) {
       return res.status(404).json({ error: "Execution not found" });
@@ -211,7 +210,7 @@ router.get(
       return res.status(404).json({ error: "Workflow not found" });
     }
 
-    const result = await executionService.listExecutions(userId, {
+    const result = await getExecutionServiceInstance().listExecutions(userId, {
       workflowId,
       limit: parseInt(limit as string),
       offset: parseInt(offset as string),
@@ -241,8 +240,8 @@ router.get(
     const userId = req.user!.id;
     const workspaceId = req.workspace?.workspaceId;
 
-    const result = await executionService.listExecutions(userId, {
-      status: "RUNNING",
+    const result = await getExecutionServiceInstance().listExecutions(userId, {
+      status: ExecutionStatus.RUNNING,
     }, { workspaceId });
 
     const activeExecutions = result.executions || [];

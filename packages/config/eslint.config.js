@@ -1,9 +1,17 @@
 import js from '@eslint/js';
+import globals from 'globals';
 import tsPlugin from '@typescript-eslint/eslint-plugin';
 import tsParser from '@typescript-eslint/parser';
 
 export const baseConfig = [
   js.configs.recommended,
+  {
+    files: ['**/*.{js,mjs,cjs}'],
+    languageOptions: { globals: globals.node },
+  },
+  // TypeScript checks names. Use the TS-aware equivalents of core rules
+  // so declarations, signatures and type-only parameters are interpreted correctly.
+  tsPlugin.configs['flat/eslint-recommended'],
   {
     files: ['**/*.{ts,tsx}'],
     languageOptions: {
@@ -17,7 +25,8 @@ export const baseConfig = [
       '@typescript-eslint': tsPlugin,
     },
     rules: {
-      '@typescript-eslint/no-unused-vars': ['warn', { 
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', {
         argsIgnorePattern: '^_',
         varsIgnorePattern: '^_' 
       }],

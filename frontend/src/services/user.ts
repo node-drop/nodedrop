@@ -1,3 +1,4 @@
+import { onCloudLogin } from "@/config/edition";
 import { apiClient } from "./api";
 
 export interface UserPreferences {
@@ -62,6 +63,7 @@ export class UserService {
    * Get current user's preferences
    */
   async getPreferences(): Promise<UserPreferences> {
+    if (onCloudLogin()) return {};
     const response = await apiClient.get<{ preferences: UserPreferences }>(
       "/users/preferences"
     );

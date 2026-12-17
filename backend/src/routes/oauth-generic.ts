@@ -1,39 +1,67 @@
+import { getRedisClient } from "../config/redis"
+import { credentialKey, decryptCredential, encryptCredential } from "../utils/credentialCipher"
+import { cloud } from "../cloud/domains"
 import { Router, Response } from "express"
 import { oauthProviderRegistry } from "../oauth/OAuthProviderRegistry"
-import { CredentialService } from "../services/CredentialService"
+
 import { AppError } from "../utils/errors"
 import { logger } from "../utils/logger"
 import * as crypto from "crypto"
-import { requireAuth, AuthenticatedRequest } from "../middleware/auth"
+import { requireWorkspace, requireWorkspaceRole, type WorkspaceRequest } from "../middleware/workspace"
+import { requireAuth } from "../middleware/auth"
 
 const router = Router()
+const canManage = [requireAuth, requireWorkspace, requireWorkspaceRole(["OWNER","ADMIN","MEMBER"])]
 // Use the global credential service instance (has core credentials registered)
 const getCredentialService = () => global.credentialService
 
-// Store pending OAuth sessions (in production, use Redis)
-const pendingOAuthSessions = new Map<string, {
+interface OAuthSession {
   provider: string
   clientId: string
   clientSecret: string
   credentialName: string
   credentialType: string
   userId: string
-  workspaceId?: string
+  credentialId?: string
+  workspaceId: string
   scopes?: string[]
   expiresAt: number
-}>()
+  redirectUri: string
+}
 
-// Expose for debugging (remove in production)
-;(global as any).pendingOAuthSessions = pendingOAuthSessions
+function oauthRedirect(req: WorkspaceRequest) {
+  const host = cloud?.host(req.headers.host)
+  if (cloud && host?.kind !== "workspace") throw new AppError("Workspace required", 403)
+  const origin = cloud && host?.kind === "workspace"
+    ? cloud.origin(host.slug) : process.env.FRONTEND_URL || "http://localhost:3000"
+  return origin + "/oauth/callback"
+}
+
+// Store only ciphertext, with a short TTL. The key binds the state to this
+// caller and workspace. A different API replica can complete the callback.
+function sessionKey(state: string, user: string, workspace: string) {
+  return "nodedrop:oauth:" + crypto.createHash("sha256")
+    .update(JSON.stringify([state, user, workspace])).digest("hex")
+}
 
 /**
  * Generic OAuth authorization endpoint
  * Works with any registered OAuth provider
  */
-router.get("/oauth/:provider/authorize", requireAuth, async (req: AuthenticatedRequest, res: Response, next) => {
+router.post("/oauth/:provider/authorize", ...canManage, async (req: WorkspaceRequest, res: Response, next) => {
   try {
     const { provider } = req.params
-    const { clientId, clientSecret, credentialName, credentialType, credentialId, services, useCustomScopes, customScopes, workspaceId } = req.query
+    const workspaceId = req.workspace!.workspaceId
+    const { credentialId, services, useCustomScopes, customScopes } = req.body
+    if (req.body.workspaceId && req.body.workspaceId !== workspaceId) throw new AppError("Workspace mismatch", 403)
+    const existing = credentialId && await getCredentialService().getCredential(credentialId, req.user!.id, {workspaceId})
+    if (credentialId && existing?.userId !== req.user!.id) throw new AppError("Credential not found", 404)
+    const { clientId, clientSecret } = existing?.data ?? req.body
+    const credentialName = existing?.name ?? req.body.credentialName
+    const credentialType = existing?.type ?? req.body.credentialType
+    if (!clientId || !clientSecret || !credentialType) throw new AppError("OAuth credentials required", 400)
+    const definition = getCredentialService().getCredentialType(credentialType)
+    if (!definition || definition.oauthProvider !== provider) throw new AppError("Provider mismatch", 400)
 
     // Get OAuth provider
     const oauthProvider = oauthProviderRegistry.get(provider)
@@ -58,7 +86,7 @@ router.get("/oauth/:provider/authorize", requireAuth, async (req: AuthenticatedR
       scopes = getScopesForServices(provider, serviceList)
     }
 
-    // Store session data
+    const redirectUri = oauthRedirect(req)
     const sessionData = {
       provider,
       clientId: clientId as string,
@@ -66,24 +94,14 @@ router.get("/oauth/:provider/authorize", requireAuth, async (req: AuthenticatedR
       credentialName: credentialName as string || `${oauthProvider.displayName} - ${new Date().toLocaleDateString()}`,
       credentialType: credentialType as string,
       userId,
-      workspaceId: workspaceId as string | undefined,
+      workspaceId, credentialId, redirectUri,
       scopes,
       expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
     }
-    pendingOAuthSessions.set(state, sessionData)
-    
-    logger.info(`OAuth session created`, {
-      state,
-      provider,
-      credentialType: credentialType as string,
-      sessionCount: pendingOAuthSessions.size
-    })
+    const redis = await getRedisClient()
+    const ciphertext = encryptCredential(sessionData, credentialKey(process.env.CREDENTIAL_ENCRYPTION_KEY))
+    await redis.set(sessionKey(state, userId, workspaceId), ciphertext, { EX: 600 })
 
-    // Build redirect URI - frontend callback URL (frontend handles the OAuth popup)
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000"
-    const redirectUri = `${frontendUrl}/oauth/callback`
-
-    // Get authorization URL
     const authorizationUrl = oauthProvider.getAuthorizationUrl({
       clientId: clientId as string,
       redirectUri,
@@ -104,61 +122,31 @@ router.get("/oauth/:provider/authorize", requireAuth, async (req: AuthenticatedR
 })
 
 /**
- * OAuth callback endpoint - NOT USED
- * Google/Microsoft redirect to the FRONTEND /oauth/callback page
- * The frontend then POSTs to /oauth/:provider/callback with the code
- */
-
-/**
  * Backend endpoint to exchange OAuth code for tokens
  * Called by the frontend after receiving the code from OAuth provider
  */
-router.post("/oauth/:provider/callback", async (req, res, next) => {
+router.post(["/oauth/:provider/callback", "/oauth/callback"], ...canManage, async (req: WorkspaceRequest, res, next) => {
   try {
-    const { provider } = req.params
     const { code, state } = req.body
-
-    logger.info(`OAuth callback received`, {
-      provider,
-      hasCode: !!code,
-      hasState: !!state,
-      stateLength: state?.length,
-      sessionCount: pendingOAuthSessions.size,
-      availableStates: Array.from(pendingOAuthSessions.keys()).map(s => s.substring(0, 8) + '...')
-    })
-
-    if (!code || !state) {
-      throw new AppError("Missing authorization code or state", 400)
+    if (typeof state !== "string" || !/^[a-f0-9]{64}$/.test(state) || typeof code !== "string" || !code) {
+      throw new AppError("Invalid or expired OAuth state", 400)
     }
-
-    // Get OAuth provider
+    const key = sessionKey(state, req.user!.id, req.workspace!.workspaceId)
+    const redis = await getRedisClient()
+    const ciphertext = await redis.get(key)
+    if (!ciphertext?.startsWith("v2:")) throw new AppError("Invalid or expired OAuth state", 400)
+    const session = decryptCredential(ciphertext, credentialKey(process.env.CREDENTIAL_ENCRYPTION_KEY)) as unknown as OAuthSession
+    const redirectUri = oauthRedirect(req)
+    if (session.redirectUri !== redirectUri || session.expiresAt <= Date.now() ||
+        session.userId !== req.user!.id || session.workspaceId !== req.workspace!.workspaceId ||
+        (req.params.provider && req.params.provider !== session.provider)) {
+      throw new AppError("Invalid or expired OAuth state", 400)
+    }
+    const provider = session.provider
     const oauthProvider = oauthProviderRegistry.get(provider)
-    if (!oauthProvider) {
-      throw new AppError(`OAuth provider '${provider}' not found`, 400)
-    }
-
-    // Retrieve session data
-    const session = pendingOAuthSessions.get(state)
-    if (!session) {
-      logger.error(`OAuth session not found`, {
-        state: state.substring(0, 8) + '...',
-        sessionCount: pendingOAuthSessions.size
-      })
-      throw new AppError("Invalid or expired OAuth session", 400)
-    }
-
-    // Check expiration
-    if (Date.now() > session.expiresAt) {
-      pendingOAuthSessions.delete(state)
-      throw new AppError("OAuth session expired", 400)
-    }
-
-    // Don't delete session yet - only delete after successful credential creation
-    // This prevents issues with duplicate requests
-
-    // Exchange code for tokens - must match the redirectUri used in authorization
-    const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000"
-    const redirectUri = `${frontendUrl}/oauth/callback`
+    if (!oauthProvider) throw new AppError("Invalid provider", 400)
+    // Only the first valid callback can redeem the provider code.
+    if (await redis.getDel(key) !== ciphertext) throw new AppError("Invalid or expired OAuth state", 400)
     const tokens = await oauthProvider.exchangeCodeForTokens({
       code,
       clientId: session.clientId,
@@ -176,7 +164,9 @@ router.post("/oauth/:provider/callback", async (req, res, next) => {
       expiresIn: tokens.expiresIn,
     }
 
-    const credential = await getCredentialService().createCredential(
+    const credential = session.credentialId
+      ? await getCredentialService().updateCredential(session.credentialId, session.userId, {data: credentialData}, session.workspaceId)
+      : await getCredentialService().createCredential(
       session.userId,
       session.credentialName,
       session.credentialType,
@@ -185,8 +175,7 @@ router.post("/oauth/:provider/callback", async (req, res, next) => {
       { workspaceId: session.workspaceId }
     )
 
-    // Clean up session after successful credential creation
-    pendingOAuthSessions.delete(state)
+
     
     logger.info(`OAuth credential created successfully`, {
       credentialId: credential.id,
@@ -198,7 +187,7 @@ router.post("/oauth/:provider/callback", async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        credential
+        credential: { id: credential.id, name: credential.name, type: credential.type, isOwner: true }
       }
     })
   } catch (error) {
@@ -211,7 +200,7 @@ router.post("/oauth/:provider/callback", async (req, res, next) => {
  * Refresh OAuth token
  * POST /oauth/:provider/refresh
  */
-router.post("/:provider/refresh", async (req, res, next) => {
+router.post(["/oauth/:provider/refresh", "/:provider/refresh"], ...canManage, async (req: WorkspaceRequest, res, next) => {
   try {
     const { provider } = req.params
     const { credentialId } = req.body
@@ -237,8 +226,8 @@ router.post("/:provider/refresh", async (req, res, next) => {
       throw new AppError("Credential service not initialized", 500)
     }
 
-    const credential = await credentialService.getCredential(credentialId, "default-user") // TODO: Get user from auth
-    if (!credential) {
+    const credential = await credentialService.getCredential(credentialId, req.user!.id, {workspaceId: req.workspace!.workspaceId})
+    if (!credential || credential.userId !== req.user!.id || credentialService.getCredentialType(credential.type)?.oauthProvider !== provider) {
       throw new AppError("Credential not found", 404)
     }
 
@@ -263,7 +252,7 @@ router.post("/:provider/refresh", async (req, res, next) => {
       tokenObtainedAt: new Date().toISOString(),
     }
 
-    await credentialService.updateCredential(credentialId, "default-user", { data: updatedData })
+    await credentialService.updateCredential(credentialId, req.user!.id, { data: updatedData }, req.workspace!.workspaceId)
 
     res.json({
       success: true,
@@ -364,15 +353,5 @@ function getScopesForServices(provider: string, services: string[]): string[] {
   
   return Array.from(allScopes);
 }
-
-// Cleanup expired sessions periodically
-setInterval(() => {
-  const now = Date.now()
-  for (const [state, session] of pendingOAuthSessions.entries()) {
-    if (now > session.expiresAt) {
-      pendingOAuthSessions.delete(state)
-    }
-  }
-}, 60 * 1000) // Every minute
 
 export default router

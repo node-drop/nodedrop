@@ -58,7 +58,7 @@ export function NodeContextMenu({
   nodeType,
 }: NodeContextMenuProps) {
   // Check if node is executable (not service or tool type)
-  const canExecute = nodeType ? isNodeExecutable(nodeType) : true
+  const canExecute = !nodeType || (isNodeExecutable(nodeType) && nodeType.canExecuteIndividually !== false)
 
   return (
     <ContextMenuContent className="w-48">
@@ -74,7 +74,7 @@ export function NodeContextMenu({
       {canExecute && (
         <ContextMenuItem
           onClick={onExecute}
-          disabled={readOnly}
+          disabled={readOnly || isDisabled}
           className="cursor-pointer"
         >
           <Play className="mr-2 h-4 w-4" />
@@ -102,7 +102,7 @@ export function NodeContextMenu({
         )}
       </ContextMenuItem>
 
-      {onToggleDisabled && (
+      {onToggleDisabled && nodeType?.canBeDisabled !== false && (
         <ContextMenuItem
           onClick={onToggleDisabled}
           disabled={readOnly}

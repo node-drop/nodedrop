@@ -22,7 +22,7 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
-import { signIn, signUp, signOut } from '@/lib/auth-client'
+import { signIn, signOut } from '@/lib/auth-client'
 import { apiClient } from '@/services/api'
 
 describe('Auth Store', () => {
@@ -133,7 +133,7 @@ describe('Auth Store', () => {
       id: 'guest',
       email: 'guest@example.com',
       name: 'Guest User',
-      role: 'USER',
+      role: 'user',
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     })

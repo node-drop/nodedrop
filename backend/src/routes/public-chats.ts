@@ -1,16 +1,14 @@
-// @ts-nocheck
 import { Request, Response, Router } from "express";
 import rateLimit from "express-rate-limit";
-import { createServer } from "http";
+
 import { asyncHandler } from "../middleware/asyncHandler";
 import {
     rateLimitConfig,
     shouldSkipRateLimit,
 } from "../rate-limit/rate-limit.config";
-import { CredentialService } from "../services/CredentialService";
-import ExecutionHistoryService from "../services/execution/ExecutionHistoryService";
+
 import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
-import { SocketService } from "../services/SocketService";
+
 import { workflowService } from "../services/WorkflowService";
 
 const router = Router();
@@ -22,12 +20,12 @@ router.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept');
-  
+
   // Handle preflight
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }
-  
+
   next();
 });
 
@@ -67,27 +65,6 @@ const chatSubmitLimiter = rateLimit({
   },
 });
 
-
-
-
-// Use lazy initialization to get services when needed
-const getNodeService = () => {
-  if (!global.nodeService) {
-    throw new Error(
-      "NodeService not initialized. Make sure the server is properly started."
-    );
-  }
-  return global.nodeService;
-};
-
-// Initialize non-dependent services
-const executionHistoryService = new ExecutionHistoryService();
-const { getCredentialService } = require("../services/CredentialService.factory");
-const credentialService = getCredentialService();
-const httpServer = createServer();
-const socketService = new SocketService(httpServer);
-
-// Use Drizzle-based execution service
 const getExecutionService = () => {
   return getExecutionServiceInstance();
 };
@@ -110,7 +87,6 @@ router.get(
 
       let chatConfig = null;
       let workflowId = null;
-      let workflowName = null;
 
       // Search through workflows for matching chatId
       for (const workflow of workflows) {
@@ -145,7 +121,6 @@ router.get(
           };
 
           workflowId = workflow.id;
-          workflowName = workflow.name;
           break;
         }
       }
@@ -290,95 +265,59 @@ router.post(
         submittedAt: timestamp,
       };
 
-      // Build workflowData structure
-      const workflowData = {
-        nodes: workflowNodes,
-        connections:
-          typeof targetWorkflow.connections === "string"
-            ? JSON.parse(targetWorkflow.connections as string)
-            : (targetWorkflow.connections as any[]) || [],
-        settings:
-          typeof targetWorkflow.settings === "string"
-            ? JSON.parse(targetWorkflow.settings as string)
-            : (targetWorkflow.settings as any) || {},
-      };
-
-      // Update the chat node parameters with submitted message
-      const updatedNodes = workflowData.nodes.map((node: any) => {
-        if (node.id === chatNode.id) {
-          return {
-            ...node,
-            parameters: {
-              ...node.parameters,
-              userMessage: message,
-              lastMessage: message,
-              submittedAt: timestamp,
-            },
-          };
-        }
-        return node;
-      });
-
-      workflowData.nodes = updatedNodes;
-
-      // Execute workflow using ExecutionService
       const executionResult = await getExecutionService().executeWorkflow(
         targetWorkflow.id,
         targetWorkflow.userId, // Use actual workflow owner's user ID
         triggerData,
         {
+          workspaceId: targetWorkflow.workspaceId ?? undefined,
           timeout: 300000, // 5 minutes timeout
           manual: true, // Mark as manual-like execution
         },
-        chatNode.id, // triggerNodeId
-        workflowData // Pass the workflow data with updated node parameters
+        chatNode.id
       );
 
       // Check execution result
-      if (!executionResult.success) {
+      if (!executionResult.data?.executionId) {
         return res.status(500).json({
           success: false,
           error: "Failed to process message",
-          message: executionResult.error?.message || "Unknown error",
+          message: 'Execution could not be started',
         });
       }
 
-      console.log("Execution result:", JSON.stringify(executionResult, null, 2));
-
       // Extract AI response from execution result
       let aiResponse = "Message received successfully";
-      
-      const executionId = executionResult.data?.executionId;
-      
 
-      
+      const executionId = executionResult.data?.executionId;
+
       // Try to extract response from execution data
       try {
         // Check multiple possible paths for the execution data
         let runData = null;
-        
+
         // Path 1: Direct from executionData
         if (executionResult.data?.executionData?.resultData?.runData) {
           runData = executionResult.data.executionData.resultData.runData;
         }
-        
+
         // Path 2: Check if it's directly in data
         else if (executionResult.data?.runData) {
           runData = executionResult.data.runData;
         }
-        
+
         if (runData) {
           const nodeIds = Object.keys(runData);
-          
+
           // Try each node to find a response
           for (const nodeId of nodeIds) {
             const nodeData = runData[nodeId];
-            
+
             if (nodeData && nodeData[0] && nodeData[0].data && nodeData[0].data.main) {
               const mainData = nodeData[0].data.main;
               if (mainData && mainData[0] && mainData[0].json) {
                 const output = mainData[0].json;
-                
+
                 // Look for response fields
                 if (output.response && typeof output.response === 'string') {
                   aiResponse = output.response;
@@ -391,8 +330,8 @@ router.post(
             }
           }
         }
-      } catch (error) {
-        console.error("Error extracting response:", error);
+      } catch {
+        // Keep the fallback response when a node returns an unexpected shape.
       }
 
       res.json({
@@ -414,6 +353,4 @@ router.post(
 
 export { router as publicChatsRoutes };
 export default router;
-
-
 

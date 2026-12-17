@@ -5,53 +5,53 @@
 
 /* MiniMap in dark mode */
 .dark .react-flow__minimap {
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
+  background-color: var(--card);
+  border: 1px solid var(--border);
 }
 
 .dark .react-flow__minimap-mask {
-  fill: hsl(var(--background));
+  fill: var(--background);
   fill-opacity: 0.6;
 }
 
 .dark .react-flow__minimap-node {
-  fill: hsl(var(--muted));
-  stroke: hsl(var(--border));
+  fill: var(--muted);
+  stroke: var(--border);
 }
 
 /* Attribution in dark mode */
 .dark .react-flow__attribution {
-  background: hsl(var(--card));
-  color: hsl(var(--muted-foreground));
-  border-top: 1px solid hsl(var(--border));
+  background: var(--card);
+  color: var(--muted-foreground);
+  border-top: 1px solid var(--border);
 }
 
 .dark .react-flow__attribution a {
-  color: hsl(var(--primary));
+  color: var(--primary);
 }
 
 /* Panel in dark mode */
 .dark .react-flow__panel {
-  color: hsl(var(--foreground));
+  color: var(--foreground);
 }
 
 /* Edges in dark mode */
 .dark .react-flow__edge-path {
-  stroke: hsl(var(--border));
+  stroke: var(--border);
   stroke-width: 2;
 }
 
 .dark .react-flow__edge-path:hover {
-  stroke: hsl(var(--primary));
+  stroke: var(--primary);
 }
 
 .dark .react-flow__edge.selected .react-flow__edge-path {
-  stroke: hsl(var(--primary));
+  stroke: var(--primary);
   stroke-width: 2.5;
 }
 
 .dark .react-flow__edge.animated .react-flow__edge-path {
-  stroke: hsl(var(--primary));
+  stroke: var(--primary);
   stroke-dasharray: 5;
   animation: dashdraw 0.5s linear infinite;
 }
@@ -63,16 +63,16 @@
 
 /* Edge buttons in dark mode */
 .dark .react-flow__edge-textbg {
-  fill: hsl(var(--card));
+  fill: var(--card);
 }
 
 .dark .react-flow__edge-text {
-  fill: hsl(var(--foreground));
+  fill: var(--foreground);
 }
 
 /* Connection line while dragging */
 .dark .react-flow__connection-path {
-  stroke: hsl(var(--primary));
+  stroke: var(--primary);
   stroke-width: 2;
   stroke-dasharray: 5;
 }
@@ -80,17 +80,17 @@
 /* Edge markers (arrows) in dark mode */
 .dark .react-flow__arrowhead,
 .dark .react-flow__edge-marker {
-  fill: hsl(var(--border));
+  fill: var(--border);
 }
 
 .dark .react-flow__edge.selected .react-flow__arrowhead,
 .dark .react-flow__edge.selected .react-flow__edge-marker {
-  fill: hsl(var(--primary));
+  fill: var(--primary);
 }
 
 .dark .react-flow__edge.animated .react-flow__arrowhead,
 .dark .react-flow__edge.animated .react-flow__edge-marker {
-  fill: hsl(var(--primary));
+  fill: var(--primary);
 }
 
 /* Animation for edge flow */
@@ -231,7 +231,7 @@
 
 .dark .react-flow__node-group .react-flow__resize-control.handle {
   background-color: #9e86ed;
-  border-color: hsl(var(--background));
+  border-color: var(--background);
 }
 
 /* Group node button styling */
@@ -242,9 +242,9 @@
   height: 2.5rem;
   padding: 0 1rem;
   border-radius: 100px;
-  border: 1px solid hsl(var(--primary));
-  background-color: hsl(var(--background));
-  color: hsl(var(--primary));
+  border: 1px solid var(--primary);
+  background-color: var(--background);
+  color: var(--primary);
   font-size: 0.875rem;
   font-weight: 500;
   transition: background-color 0.2s ease, border-color 0.2s ease;
@@ -254,19 +254,19 @@
 }
 
 .group-node-button:hover {
-  background-color: hsl(var(--accent));
+  background-color: var(--accent);
 }
 
 .group-node-button:active {
-  background-color: hsl(var(--accent));
+  background-color: var(--accent);
   opacity: 0.9;
 }
 
 .group-node-button:disabled {
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   opacity: 0.5;
   cursor: not-allowed;
-  border: 1px solid hsl(var(--muted-foreground));
+  border: 1px solid var(--muted-foreground);
 }
 
 .dark .group-node-button {
@@ -296,7 +296,7 @@
 .group-node-label {
   font-size: 14px;
   font-weight: 600;
-  color: hsl(var(--foreground));
+  color: var(--foreground);
   opacity: 0.7;
   text-align: left;
 }
@@ -309,7 +309,7 @@
 .group-node-description {
   margin-top: 2px;
   font-size: 11px;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   opacity: 0.8;
   line-height: 1.3;
   word-wrap: break-word;
@@ -367,7 +367,7 @@
 }
 
 .react-flow__node-annotation.selected .annotation-wrapper.annotation-text-style {
-  border-color: hsl(var(--border));
+  border-color: var(--border);
 }
 
 .react-flow__node-annotation .annotation-display,
@@ -479,7 +479,7 @@
 }
 
 .react-flow__edge circle.nopan.nodrag:focus-visible {
-  outline: 2px solid hsl(var(--primary));
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 

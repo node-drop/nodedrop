@@ -1,4 +1,5 @@
-import { canNodeExecuteIndividually, shouldShowExecuteButton } from '@/utils/nodeTypeClassification'
+import { DisableToggleToolbarButton } from '../DisableToggleToolbarButton'
+import { shouldShowDisableButton, shouldShowExecuteButton } from '@/utils/nodeTypeClassification'
 import { NodeToolbar, Position, useStore } from '@xyflow/react'
 import { memo, useMemo } from 'react'
 import { ExecuteToolbarButton } from '../ExecuteToolbarButton'
@@ -18,6 +19,7 @@ interface NodeToolbarContentProps {
   workflowExecutionStatus: string
   onExecute: (nodeId: string, nodeType: string) => void
   onRetry: (nodeId: string, nodeType: string) => void
+  onToggleDisabled?: (nodeId: string, disabled: boolean) => void
   isReadOnly?: boolean
 }
 
@@ -33,6 +35,7 @@ export const NodeToolbarContent = memo(function NodeToolbarContent({
   workflowExecutionStatus,
   onExecute,
   onRetry,
+  onToggleDisabled,
   isReadOnly = false
 }: NodeToolbarContentProps) {
   const { nodeTypes } = useNodeTypes()
@@ -52,8 +55,9 @@ export const NodeToolbarContent = memo(function NodeToolbarContent({
   // Determine if we should show any buttons
   // Hide execute button in readonly mode (execution routes)
   const showExecuteButton = !isReadOnly && shouldShowExecuteButton(nodeType)
-  const showConfigButton = nodeTypeDefinition && isNodeSelected
-  const hasAnyButtons = showExecuteButton || showConfigButton
+  const showConfigButton = !isReadOnly && nodeTypeDefinition && isNodeSelected
+  const showToggle = !isReadOnly && onToggleDisabled && shouldShowDisableButton(nodeType)
+  const hasAnyButtons = showExecuteButton || showConfigButton || showToggle
 
   // Don't render toolbar if there are no buttons to show
   if (!hasAnyButtons) {
@@ -80,7 +84,6 @@ export const NodeToolbarContent = memo(function NodeToolbarContent({
             nodeType={nodeType}
             isExecuting={isExecuting}
             canExecute={
-              canNodeExecuteIndividually(nodeType) && 
               !disabled && 
               workflowExecutionStatus !== 'running'
             }
@@ -92,6 +95,15 @@ export const NodeToolbarContent = memo(function NodeToolbarContent({
           />
         )}
         
+        {showToggle && (
+          <DisableToggleToolbarButton
+            nodeId={nodeId}
+            nodeLabel={nodeLabel}
+            disabled={disabled}
+            onToggle={onToggleDisabled}
+          />
+        )}
+
         {/* Config button - visible when selected */}
         {showConfigButton && (
           <ConfigToolbarButton

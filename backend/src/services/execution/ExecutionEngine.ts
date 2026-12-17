@@ -31,6 +31,8 @@ export class ExecutionEngine extends EventEmitter {
   private nodeService: NodeService;
   private executionQueue: Queue<ExecutionJobData>;
   private nodeQueue: Queue<NodeExecutionJob>;
+  private executionWorker: Worker<ExecutionJobData>;
+  private nodeWorker: Worker<NodeExecutionJob>;
   private activeExecutions: Map<string, ExecutionContext>;
   private retryConfig: RetryConfig;
 
@@ -52,17 +54,20 @@ export class ExecutionEngine extends EventEmitter {
     };
 
     // Initialize Bull queues
-    this.executionQueue = new Bull("execution-queue", {
-      redis: queueConfig.redis,
+    this.executionQueue = new Queue("execution-queue", {
+      connection: queueConfig.redis,
       defaultJobOptions: queueConfig.defaultJobOptions,
     });
 
-    this.nodeQueue = new Bull("node-queue", {
-      redis: queueConfig.redis,
+    this.nodeQueue = new Queue("node-queue", {
+      connection: queueConfig.redis,
       defaultJobOptions: queueConfig.defaultJobOptions,
     });
 
-    this.setupQueueProcessors();
+    this.executionWorker = new Worker<ExecutionJobData>("execution-queue",
+      job => this.processWorkflowExecution(job), { connection: queueConfig.redis, concurrency: queueConfig.concurrency });
+    this.nodeWorker = new Worker<NodeExecutionJob>("node-queue",
+      job => this.processNodeExecution(job), { connection: queueConfig.redis, concurrency: 10 });
     this.setupQueueEvents();
   }
 
@@ -144,7 +149,6 @@ export class ExecutionEngine extends EventEmitter {
           retryCount: 0,
         },
         {
-          timeout: options.timeout || 300000, // 5 minutes default
           attempts: 1, // Workflow-level retries handled separately
         }
       );
@@ -316,42 +320,26 @@ export class ExecutionEngine extends EventEmitter {
     }
   }
 
-  /**
-   * Setup queue processors
-   */
-  private setupQueueProcessors(): void {
-    // Process workflow execution jobs
-    this.executionQueue.process(
-      "execute-workflow",
-      async (job: Job<ExecutionJobData>) => {
-        return this.processWorkflowExecution(job);
-      }
-    );
 
-    // Process node execution jobs
-    this.nodeQueue.process(10, async (job: Job<NodeExecutionJob>) => {
-      return this.processNodeExecution(job);
-    });
-  }
 
   /**
    * Setup queue event handlers
    */
   private setupQueueEvents(): void {
-    this.executionQueue.on("completed", (job, result) => {
+    this.executionWorker.on("completed", (job, _result) => {
       logger.info(`Execution job ${job.id} completed`);
     });
 
-    this.executionQueue.on("failed", (job, err) => {
-      logger.error(`Execution job ${job.id} failed:`, err);
+    this.executionWorker.on("failed", (job, err) => {
+      logger.error(`Execution job ${job?.id} failed:`, err);
     });
 
-    this.nodeQueue.on("completed", (job, result) => {
+    this.nodeWorker.on("completed", (job, _result) => {
       logger.debug(`Node execution job ${job.id} completed`);
     });
 
-    this.nodeQueue.on("failed", (job, err) => {
-      logger.error(`Node execution job ${job.id} failed:`, err);
+    this.nodeWorker.on("failed", (job, err) => {
+      logger.error(`Node execution job ${job?.id} failed:`, err);
     });
   }
 
@@ -361,7 +349,7 @@ export class ExecutionEngine extends EventEmitter {
   private async processWorkflowExecution(
     job: Job<ExecutionJobData>
   ): Promise<void> {
-    const { executionId, workflowId, userId, triggerData } = job.data;
+    const { executionId, workflowId, userId, triggerData: _triggerData } = job.data;
 
     try {
       if (!workflowId) {
@@ -788,7 +776,7 @@ export class ExecutionEngine extends EventEmitter {
         // Regular node execution
         const inputData = await this.prepareNodeInputData(nodeId, graph, context);
 
-        await this.nodeQueue.add({
+        await this.nodeQueue.add("execute-node", {
           nodeId,
           executionId: context.executionId,
           inputData,
@@ -838,7 +826,7 @@ export class ExecutionEngine extends EventEmitter {
       const inputData = await this.prepareNodeInputData(nodeId, graph, context);
 
       // Execute the loop node
-      await this.nodeQueue.add({
+      await this.nodeQueue.add("execute-node", {
         nodeId,
         executionId: context.executionId,
         inputData,
@@ -892,7 +880,7 @@ export class ExecutionEngine extends EventEmitter {
               context
             );
 
-            await this.nodeQueue.add({
+            await this.nodeQueue.add("execute-node", {
               nodeId: conn.targetNodeId,
               executionId: context.executionId,
               inputData: targetInputData,
@@ -969,7 +957,7 @@ export class ExecutionEngine extends EventEmitter {
 
       const inputData = await this.prepareNodeInputData(nodeId, graph, context);
 
-      await this.nodeQueue.add({
+      await this.nodeQueue.add("execute-node", {
         nodeId,
         executionId: context.executionId,
         inputData,
@@ -1602,7 +1590,7 @@ export class ExecutionEngine extends EventEmitter {
             context
           );
 
-          await this.nodeQueue.add({
+          await this.nodeQueue.add("execute-node", {
             nodeId,
             executionId,
             inputData,
@@ -1743,6 +1731,8 @@ export class ExecutionEngine extends EventEmitter {
     logger.info("Shutting down execution engine...");
 
     // Close queues
+    await this.executionWorker.close();
+    await this.nodeWorker.close();
     await this.executionQueue.close();
     await this.nodeQueue.close();
 

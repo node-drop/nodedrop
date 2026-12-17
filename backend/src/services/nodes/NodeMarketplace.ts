@@ -536,9 +536,6 @@ export class NodeMarketplace {
         // Upload package
         const uploadResult = await this.uploadPackage(archivePath, options);
 
-        if (uploadResult.success) {
-
-        }
 
         return uploadResult;
       } finally {
@@ -873,7 +870,7 @@ export class NodeMarketplace {
   private async createPackageArchive(packagePath: string): Promise<string> {
     // This is a simplified implementation
     // In a real implementation, you would create a tar.gz archive
-    const archivePath = path.join(packagePath, '..', `${path.basename(packagePath)}.tar.gz`);
+    path.join(packagePath, '..', `${path.basename(packagePath)}.tar.gz`);
 
     // For now, just return the package path
     // In production, implement actual archiving logic

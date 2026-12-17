@@ -56,7 +56,7 @@ export const DataPreviewNode = memo(function DataPreviewNode({ data, selected, i
     const nodeResult = realTimeResults?.get(id)
 
     if (nodeResult && nodeResult.data) {
-      let execData = nodeResult.data
+      const execData = nodeResult.data
 
       // If data has a 'main' output array, get the first item
       if (execData.main && Array.isArray(execData.main) && execData.main.length > 0) {

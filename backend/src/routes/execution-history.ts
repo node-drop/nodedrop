@@ -1,14 +1,18 @@
 import express, { Response } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { requireAuth } from "../middleware/auth";
 import ExecutionHistoryService, {
     ExecutionHistoryQuery,
 } from "../services/execution/ExecutionHistoryService";
-import { getExecutionServiceInstance } from "../services/execution/ExecutionService.factory";
+import { requireWorkspace, requireWorkspaceRole, WorkspaceRequest } from "../middleware/workspace";
 
 const router = express.Router();
 const historyService = new ExecutionHistoryService();
-const executionService = getExecutionServiceInstance();
+router.use(requireAuth, requireWorkspace);
+if (process.env.NODE_ENV === "production") {
+  router.get(["/:executionId/debug", "/:executionId/export"], (_req, res) => res.sendStatus(404));
+  router.post("/:executionId/logs", (_req, res) => res.sendStatus(404));
+}
 
 /**
  * Query execution history with filtering
@@ -16,9 +20,8 @@ const executionService = getExecutionServiceInstance();
  */
 router.get(
   "/",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.user!.id;
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
     const {
       workflowId,
       status,
@@ -33,9 +36,9 @@ router.get(
 
     try {
       const query: ExecutionHistoryQuery = {
-        userId,
-        limit: parseInt(limit as string),
-        offset: parseInt(offset as string),
+        ...scope,
+        limit: Math.min(200, Math.max(1, Number.parseInt(String(limit), 10) || 50)),
+        offset: Math.max(0, Number.parseInt(String(offset), 10) || 0),
         sortBy: sortBy as any,
         sortOrder: sortOrder as any,
       };
@@ -65,11 +68,9 @@ router.get(
         success: true,
         ...result,
       });
-    } catch (error: any) {
-      console.error("Error querying execution history:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to query execution history",
-        details: error.message,
       });
     }
   })
@@ -81,9 +82,8 @@ router.get(
  */
 router.get(
   "/analytics",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.user!.id;
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
     const { workflowId, startDate, endDate } = req.query;
 
     try {
@@ -96,7 +96,7 @@ router.get(
           : undefined;
 
       const analytics = await historyService.getExecutionAnalytics(
-        userId,
+        scope,
         workflowId as string,
         timeRange
       );
@@ -105,11 +105,9 @@ router.get(
         success: true,
         analytics,
       });
-    } catch (error: any) {
-      console.error("Error getting execution analytics:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to get execution analytics",
-        details: error.message,
       });
     }
   })
@@ -121,20 +119,12 @@ router.get(
  */
 router.get(
   "/:executionId/debug",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
-    const userId = req.user!.id;
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
 
     try {
-      // Check if execution belongs to user
-      const execution = await executionService.getExecution(executionId, userId);
-
-      if (!execution) {
-        return res.status(404).json({ error: "Execution not found" });
-      }
-
-      const debugInfo = await historyService.getExecutionDebugInfo(executionId);
+      const debugInfo = await historyService.getExecutionDebugInfo(executionId, scope);
 
       if (!debugInfo) {
         return res.status(404).json({ error: "Debug information not found" });
@@ -144,11 +134,9 @@ router.get(
         success: true,
         debugInfo,
       });
-    } catch (error: any) {
-      console.error("Error getting debug information:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to get debug information",
-        details: error.message,
       });
     }
   })
@@ -160,15 +148,14 @@ router.get(
  */
 router.get(
   "/:executionId/logs",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const { level, nodeId } = req.query;
-    const userId = req.user!.id;
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
 
     try {
       // Check if execution belongs to user
-      const execution = await executionService.getExecution(executionId, userId);
+      const execution = await historyService.canRead(executionId, scope);
 
       if (!execution) {
         return res.status(404).json({ error: "Execution not found" });
@@ -185,11 +172,9 @@ router.get(
         logs,
         count: logs.length,
       });
-    } catch (error: any) {
-      console.error("Error getting execution logs:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to get execution logs",
-        details: error.message,
       });
     }
   })
@@ -201,20 +186,13 @@ router.get(
  */
 router.get(
   "/:executionId/export",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
-    const userId = req.user!.id;
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
 
     try {
-      // Check if execution belongs to user
-      const execution = await executionService.getExecution(executionId, userId);
-
-      if (!execution) {
-        return res.status(404).json({ error: "Execution not found" });
-      }
-
-      const exportData = await historyService.exportExecutionData(executionId);
+      const exportData = await historyService.exportExecutionData(executionId, scope);
+      if (!exportData) return res.status(404).json({ error: "Execution not found" });
 
       // Set headers for file download
       res.setHeader("Content-Type", "application/json");
@@ -224,11 +202,9 @@ router.get(
       );
 
       res.json(exportData);
-    } catch (error: any) {
-      console.error("Error exporting execution data:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to export execution data",
-        details: error.message,
       });
     }
   })
@@ -240,9 +216,8 @@ router.get(
  */
 router.get(
   "/search/errors",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.user!.id;
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
     const { pattern, limit = "50" } = req.query;
 
     if (!pattern) {
@@ -252,8 +227,8 @@ router.get(
     try {
       const executions = await historyService.searchExecutionsByError(
         pattern as string,
-        userId,
-        parseInt(limit as string)
+        scope,
+        Math.min(200, Math.max(1, Number.parseInt(String(limit), 10) || 50))
       );
 
       res.json({
@@ -262,11 +237,9 @@ router.get(
         count: executions.length,
         pattern,
       });
-    } catch (error: any) {
-      console.error("Error searching executions by error:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to search executions by error",
-        details: error.message,
       });
     }
   })
@@ -278,11 +251,11 @@ router.get(
  */
 router.post(
   "/:executionId/logs",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
     const { level, message, nodeId, metadata } = req.body;
-    const userId = req.user!.id;
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
 
     if (!level || !message) {
       return res.status(400).json({ error: "level and message are required" });
@@ -290,7 +263,7 @@ router.post(
 
     try {
       // Check if execution belongs to user
-      const execution = await executionService.getExecution(executionId, userId);
+      const execution = await historyService.canRead(executionId, scope);
 
       if (!execution) {
         return res.status(404).json({ error: "Execution not found" });
@@ -309,11 +282,9 @@ router.post(
         success: true,
         message: "Log entry added successfully",
       });
-    } catch (error: any) {
-      console.error("Error adding log entry:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to add log entry",
-        details: error.message,
       });
     }
   })
@@ -325,14 +296,14 @@ router.post(
  */
 router.delete(
   "/:executionId/logs",
-  requireAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  requireWorkspaceRole(["OWNER", "ADMIN", "MEMBER"]),
+  asyncHandler(async (req: WorkspaceRequest, res: Response) => {
     const { executionId } = req.params;
-    const userId = req.user!.id;
+    const scope = { userId: req.user!.id, workspaceId: req.workspace!.workspaceId };
 
     try {
       // Check if execution belongs to user
-      const execution = await executionService.getExecution(executionId, userId);
+      const execution = await historyService.canRead(executionId, scope);
 
       if (!execution) {
         return res.status(404).json({ error: "Execution not found" });
@@ -344,11 +315,9 @@ router.delete(
         success: true,
         message: "Execution logs cleared successfully",
       });
-    } catch (error: any) {
-      console.error("Error clearing logs:", error);
+    } catch {
       res.status(500).json({
         error: "Failed to clear logs",
-        details: error.message,
       });
     }
   })

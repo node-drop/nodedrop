@@ -26,7 +26,7 @@ export const TeamSchema = z.object({
   description: z.string().optional(),
   color: z.string(),
   ownerId: z.string(),
-  settings: z.record(z.any()).optional(),
+  settings: z.record(z.string(), z.any()).optional(),
   createdAt: z.union([z.string(), z.date()]),
   updatedAt: z.union([z.string(), z.date()]),
   owner: z.object({
@@ -101,7 +101,7 @@ export const UpdateTeamRequestSchema = z.object({
   slug: z.string().optional(),
   description: z.string().optional(),
   color: z.string().optional(),
-  settings: z.record(z.any()).optional(),
+  settings: z.record(z.string(), z.any()).optional(),
 });
 
 export const AddTeamMemberRequestSchema = z.object({

@@ -55,8 +55,7 @@ function GroupNode({ id, data }: NodeProps) {
   return (
     <>
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div className="group-node" onDoubleClick={onDoubleClick}>
+        <ContextMenuTrigger render={<div className="group-node" onDoubleClick={onDoubleClick}>
             <NodeResizer />
             
             {/* Group Label - only show if name is not empty */}
@@ -80,8 +79,7 @@ function GroupNode({ id, data }: NodeProps) {
                 </button>
               </NodeToolbar>
             )}
-          </div>
-        </ContextMenuTrigger>
+          </div>} />
         <ContextMenuContent className="w-48">
           <ContextMenuItem
             onClick={onEdit}

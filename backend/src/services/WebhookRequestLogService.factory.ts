@@ -12,18 +12,18 @@ export interface IWebhookRequestLogService {
   logRequest(data: any): Promise<void>;
   getLogsForWebhook(
     webhookId: string,
-    userId: string,
+    userId: string, workspaceId: string,
     options?: any
   ): Promise<any>;
-  getAllLogsForUser(userId: string, options?: any): Promise<any>;
+  getAllLogsForUser(userId: string, workspaceId: string, options?: any): Promise<any>;
   getLogsForWorkflow(
     workflowId: string,
-    userId: string,
+    userId: string, workspaceId: string,
     options?: any
   ): Promise<any>;
-  getLog(logId: string, userId: string): Promise<any>;
-  getWebhookStats(webhookId: string, userId: string): Promise<any>;
-  deleteLogsForWebhook(webhookId: string, userId: string): Promise<void>;
+  getLog(logId: string, userId: string, workspaceId: string): Promise<any>;
+  getWebhookStats(webhookId: string, userId: string, workspaceId: string): Promise<any>;
+  deleteLogsForWebhook(webhookId: string, userId: string, workspaceId: string): Promise<void>;
 }
 
 /**

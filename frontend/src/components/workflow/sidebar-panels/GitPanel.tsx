@@ -139,8 +139,7 @@ export const GitPanel = memo(function GitPanel({
           {/* Branch dropdown and connection settings */}
           <div className="flex items-center gap-2">
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="outline"
                   size="sm"
                   className="h-7 text-xs font-mono"
@@ -148,8 +147,7 @@ export const GitPanel = memo(function GitPanel({
                 >
                   {currentBranch || 'main'}
                   <ChevronDown className="ml-1 h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-48">
                 {branches.length > 0 ? (
                   branches.map((branch) => (
@@ -238,21 +236,21 @@ export const GitPanel = memo(function GitPanel({
           <TabsList className="h-9 bg-transparent p-0 gap-2 w-full justify-start">
             <TabsTrigger
               value="source-control"
-              className="h-8 px-3 text-xs data-[state=active]:bg-muted rounded-md"
+              className="h-8 px-3 text-xs data-active:bg-muted rounded-md"
             >
               <GitCommit className="h-3 w-3 mr-1.5" />
               Source Control
             </TabsTrigger>
             <TabsTrigger
               value="history"
-              className="h-8 px-3 text-xs data-[state=active]:bg-muted rounded-md"
+              className="h-8 px-3 text-xs data-active:bg-muted rounded-md"
             >
               <GitPullRequest className="h-3 w-3 mr-1.5" />
               History
             </TabsTrigger>
             <TabsTrigger
               value="branches"
-              className="h-8 px-3 text-xs data-[state=active]:bg-muted rounded-md"
+              className="h-8 px-3 text-xs data-active:bg-muted rounded-md"
             >
               <GitBranch className="h-3 w-3 mr-1.5" />
               Branches
@@ -287,3 +285,5 @@ export const GitPanel = memo(function GitPanel({
     </div>
   )
 })
+
+GitPanel.displayName = "GitPanel"

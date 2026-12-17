@@ -52,7 +52,7 @@ describe('Toolbar Button Styling', () => {
     it('has proper ARIA label', () => {
       render(<ExecuteToolbarButton {...defaultProps} />)
       const button = screen.getByRole('button')
-      expect(button).toHaveAttribute('aria-label', 'Execute Manual Trigger')
+      expect(button).toHaveAttribute('aria-label', 'Execute Manual Trigger - press Enter or Space to activate')
     })
 
     it('has proper tooltip', () => {
@@ -109,50 +109,50 @@ describe('Toolbar Button Styling', () => {
 
     it('applies base toolbar-button class', () => {
       render(<DisableToggleToolbarButton {...defaultProps} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveClass('toolbar-button')
     })
 
     it('applies enabled-node class when node is enabled', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={false} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveClass('enabled-node')
     })
 
     it('applies disabled-node class when node is disabled', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={true} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveClass('disabled-node')
     })
 
     it('has proper ARIA label for enabled node', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={false} />)
-      const button = screen.getByRole('button')
-      expect(button).toHaveAttribute('aria-label', 'Disable Test Node')
+      const button = screen.getByRole('switch')
+      expect(button).toHaveAttribute('aria-label', 'Disable Test Node - press Enter or Space to activate')
     })
 
     it('has proper ARIA label for disabled node', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={true} />)
-      const button = screen.getByRole('button')
-      expect(button).toHaveAttribute('aria-label', 'Enable Test Node')
+      const button = screen.getByRole('switch')
+      expect(button).toHaveAttribute('aria-label', 'Enable Test Node - press Enter or Space to activate')
     })
 
     it('has proper tooltip for enabled node', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={false} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveAttribute('title', 'Disable Test Node')
     })
 
     it('has proper tooltip for disabled node', () => {
       render(<DisableToggleToolbarButton {...defaultProps} disabled={true} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveAttribute('title', 'Enable Test Node')
     })
 
     it('calls onToggle with correct parameters when clicked', () => {
       const onToggle = vi.fn()
       render(<DisableToggleToolbarButton {...defaultProps} onToggle={onToggle} disabled={false} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
 
       fireEvent.click(button)
       expect(onToggle).toHaveBeenCalledWith('test-node', true)
@@ -161,7 +161,7 @@ describe('Toolbar Button Styling', () => {
     it('handles keyboard navigation', () => {
       const onToggle = vi.fn()
       render(<DisableToggleToolbarButton {...defaultProps} onToggle={onToggle} />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
 
       fireEvent.keyDown(button, { key: 'Enter' })
       expect(onToggle).toHaveBeenCalledWith('test-node', true)
@@ -173,7 +173,7 @@ describe('Toolbar Button Styling', () => {
 
     it('applies custom className when provided', () => {
       render(<DisableToggleToolbarButton {...defaultProps} className="custom-class" />)
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveClass('custom-class')
     })
   })
@@ -205,7 +205,7 @@ describe('Toolbar Button Styling', () => {
           className="additional-class"
         />
       )
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveClass('toolbar-button', 'disabled-node', 'additional-class')
     })
   })
@@ -234,7 +234,7 @@ describe('Toolbar Button Styling', () => {
           onToggle={vi.fn()}
         />
       )
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('switch')
       expect(button).toHaveAttribute('tabIndex', '0')
     })
 

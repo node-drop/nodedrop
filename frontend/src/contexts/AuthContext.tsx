@@ -11,6 +11,7 @@
  */
 
 import { signIn, signOut, signUp, useSession } from "@/lib/auth-client";
+import { SignInError } from "@/lib/sign-in-error";
 import { useAuthStore } from "@/stores";
 import { socketService } from "@/services/socket";
 import { User } from "@/types";
@@ -55,7 +56,7 @@ interface AuthContextType {
   /** Sign in with email and password */
   handleSignIn: (email: string, password: string) => Promise<void>;
   /** Sign up with email, password, and name */
-  handleSignUp: (email: string, password: string, name: string) => Promise<void>;
+  handleSignUp: (email: string, password: string, name: string, workspaceSlug?: string) => Promise<void>;
   /** Sign out and clear session */
   handleSignOut: () => Promise<void>;
   /** Refresh the current session */
@@ -239,45 +240,30 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
    * Sign in with email and password
    */
   const handleSignIn = useCallback(async (email: string, password: string) => {
-    try {
-      const result = await signIn.email({
-        email,
-        password,
-      });
-
-      console.log("[Auth] Sign in result:", result);
-
-      if (result.error) {
-        console.error("[Auth] Sign in error:", result.error);
-        throw new Error(result.error.message || "Sign in failed");
-      }
-
-      // Refetch session to update state after successful sign-in
-      console.log("[Auth] Sign in successful, refetching session...");
-      await refetch();
-      
-      console.log("[Auth] Session refetched");
-    } catch (error) {
-      console.error("[Auth] Sign in exception:", error);
-      throw error;
-    }
+    let retryHeader: string | null = null;
+    const result = await signIn.email({ email, password }, {
+      onResponse({ response }) {
+        retryHeader = response.headers.get("Retry-After") || response.headers.get("X-Retry-After");
+      },
+    });
+    if (result.error) throw new SignInError(result.error, retryHeader);
+    await refetch();
   }, [refetch]);
 
   /**
    * Sign up with email, password, and name
    */
-  const handleSignUp = useCallback(async (email: string, password: string, name: string) => {
+  const handleSignUp = useCallback(async (email: string, password: string, name: string, workspaceSlug?: string) => {
     const result = await signUp.email({
       email,
       password,
       name,
+      ...(workspaceSlug ? { workspaceSlug } : {}),
     });
 
-    console.log("[Auth] Sign up result:", result);
-
     if (result.error) {
-      console.error("[Auth] Sign up error:", result.error);
-      throw new Error(result.error.message || "Sign up failed");
+      const message = result.error.status === 429 ? "Too many registration attempts. Please try again later." : result.error.message;
+      throw Object.assign(new Error(message || "Sign up failed"), { code: result.error.code });
     }
 
     // Refetch session to update state

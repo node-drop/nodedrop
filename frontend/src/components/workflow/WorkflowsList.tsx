@@ -32,7 +32,7 @@ import { useLocation, useNavigate } from 'react-router'
 
 interface WorkflowsListProps { }
 
-export function WorkflowsList({ }: WorkflowsListProps) {
+export function WorkflowsList(_props: WorkflowsListProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const { currentTeamId } = useTeam()
@@ -58,7 +58,7 @@ export function WorkflowsList({ }: WorkflowsListProps) {
   // Extract the currently active workflow ID from URL if in editor
   const activeWorkflowId = useMemo(() => {
     // Check if we're in the workflow editor (path: /workflows/:id/edit or /workflows/:id)
-    const pathMatch = location.pathname.match(/^\/workflows\/([^\/]+)(?:\/edit)?$/)
+    const pathMatch = location.pathname.match(/^\/workflows\/([^/]+)(?:\/edit)?$/)
     return pathMatch ? pathMatch[1] : null
   }, [location.pathname])
 
@@ -108,7 +108,7 @@ export function WorkflowsList({ }: WorkflowsListProps) {
   // Filter workflows based on team and search term
   const filteredWorkflows = useMemo(() => {
     // First filter by team
-    let teamFilteredWorkflows = workflows.filter(workflow => {
+    const teamFilteredWorkflows = workflows.filter(workflow => {
       // If currentTeamId is null, show only personal workflows (teamId is null)
       // If currentTeamId is set, show only workflows for that team
       if (currentTeamId === null) {
@@ -378,15 +378,13 @@ export function WorkflowsList({ }: WorkflowsListProps) {
             </div>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+              <DropdownMenuTrigger render={<Button
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                 >
                   <MoreHorizontal className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
+                </Button>} />
               <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem
                   onClick={(e) => handleWorkflowAction('edit', workflow.id, workflow, e)}

@@ -31,7 +31,7 @@ function getNodeTypeData(nodeType: string): NodeType | null {
     nodeTypesCache.find(
       (nt) =>
         nt.name === nodeType ||
-        nt.name === nodeType ||
+        ("type" in nt && nt.type === nodeType) ||
         nt.displayName === nodeType
     ) || null
   );
